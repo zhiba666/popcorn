@@ -1,0 +1,20 @@
+{
+  "name": "popcorn",
+  "uuid": "12bee5b7-5717-4aac-b8fc-cf6f695cc874",
+  "private": true,
+  "creator": {
+    "version": "3.8.8"
+  },
+  "scripts": {
+    "test": "esbuild tests/*.test.ts --bundle --platform=node --tsconfig-raw={} --outdir=temp/tests && node --test \"temp/tests/*.test.js\"",
+    "build": "node preview/build.cjs",
+    "build:douyin": "node preview/build.cjs douyin",
+    "art:farm": "node preview/BakeFarm.cjs",
+    "art": "esbuild preview/Bake.ts --bundle --platform=node --packages=external --tsconfig-raw={} --outfile=temp/bake-atlas.cjs && node temp/bake-atlas.cjs"
+  },
+  "devDependencies": {
+    "esbuild": "^0.28.2",
+    "@napi-rs/canvas": "0.1.100",
+    "sharp": "0.35.5"
+  }
+}

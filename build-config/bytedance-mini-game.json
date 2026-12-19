@@ -1,0 +1,13 @@
+{
+  "mainBundleCompressionType": "merge_dep",
+  "packages": {
+    "bytedance-mini-game": {
+      "appid": "testappId",
+      "orientation": "portrait"
+    }
+  },
+  "debug": false,
+  "startScene": "fbac4a85-da64-4c77-b22b-67bce4879728",
+  "platform": "bytedance-mini-game",
+  "outputName": "cocos-douyin"
+}
