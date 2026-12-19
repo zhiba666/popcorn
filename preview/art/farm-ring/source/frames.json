@@ -1,0 +1,609 @@
+{
+  "rgLand": {
+    "file": "forest.png",
+    "rect": [
+      0,
+      0,
+      1254,
+      1254
+    ]
+  },
+  "rgBarn": {
+    "file": "buildings.png",
+    "rect": [
+      13,
+      49,
+      442,
+      348
+    ],
+    "pivot": [
+      0.545249,
+      0.945402
+    ]
+  },
+  "rgDairy": {
+    "file": "buildings.png",
+    "rect": [
+      490,
+      31,
+      366,
+      366
+    ],
+    "pivot": [
+      0.579235,
+      0.942623
+    ]
+  },
+  "rgPress": {
+    "file": "buildings.png",
+    "rect": [
+      917,
+      56,
+      402,
+      346
+    ],
+    "pivot": [
+      0.465174,
+      0.921965
+    ]
+  },
+  "rgStand": {
+    "file": "buildings.png",
+    "rect": [
+      1375,
+      63,
+      359,
+      327
+    ],
+    "pivot": [
+      0.501393,
+      0.978593
+    ]
+  },
+  "rgNutHut": {
+    "file": "buildings.png",
+    "rect": [
+      20,
+      482,
+      414,
+      360
+    ],
+    "pivot": [
+      0.497585,
+      0.930556
+    ]
+  },
+  "rgWindmill": {
+    "file": "buildings.png",
+    "rect": [
+      474,
+      452,
+      381,
+      401
+    ],
+    "pivot": [
+      0.524934,
+      0.970075
+    ]
+  },
+  "rgCocoaHut": {
+    "file": "buildings.png",
+    "rect": [
+      903,
+      482,
+      405,
+      359
+    ],
+    "pivot": [
+      0.503704,
+      0.910864
+    ]
+  },
+  "rgRotor": {
+    "file": "buildings.png",
+    "rect": [
+      1362,
+      470,
+      376,
+      376
+    ],
+    "pivot": [
+      0.5,
+      0.5
+    ]
+  },
+  "rgBarnOld": {
+    "file": "closed.png",
+    "rect": [
+      17,
+      43,
+      437,
+      349
+    ],
+    "pivot": [
+      0.542334,
+      0.977077
+    ]
+  },
+  "rgDairyOld": {
+    "file": "closed.png",
+    "rect": [
+      487,
+      26,
+      377,
+      365
+    ],
+    "pivot": [
+      0.570292,
+      0.972603
+    ]
+  },
+  "rgPressOld": {
+    "file": "closed.png",
+    "rect": [
+      912,
+      55,
+      391,
+      336
+    ],
+    "pivot": [
+      0.491049,
+      0.970238
+    ]
+  },
+  "rgStandOld": {
+    "file": "closed.png",
+    "rect": [
+      1373,
+      59,
+      363,
+      338
+    ],
+    "pivot": [
+      0.501377,
+      0.970414
+    ]
+  },
+  "rgNutHutOld": {
+    "file": "closed.png",
+    "rect": [
+      17,
+      483,
+      419,
+      349
+    ],
+    "pivot": [
+      0.498807,
+      0.971347
+    ]
+  },
+  "rgWindmillOld": {
+    "file": "closed.png",
+    "rect": [
+      473,
+      451,
+      383,
+      401
+    ],
+    "pivot": [
+      0.516971,
+      0.977556
+    ]
+  },
+  "rgCocoaHutOld": {
+    "file": "closed.png",
+    "rect": [
+      896,
+      478,
+      414,
+      357
+    ],
+    "pivot": [
+      0.509662,
+      0.960784
+    ]
+  },
+  "rgBrokenRail": {
+    "file": "closed.png",
+    "rect": [
+      1356,
+      717,
+      391,
+      117
+    ],
+    "pivot": [
+      0.5,
+      0.982906
+    ]
+  },
+  "rgCorn": {
+    "file": "crops.png",
+    "rect": [
+      48,
+      13,
+      297,
+      324
+    ],
+    "pivot": [
+      0.5,
+      0.993827
+    ]
+  },
+  "rgCow": {
+    "file": "crops.png",
+    "rect": [
+      383,
+      77,
+      333,
+      256
+    ],
+    "pivot": [
+      0.5,
+      0.992188
+    ]
+  },
+  "rgCane": {
+    "file": "crops.png",
+    "rect": [
+      751,
+      23,
+      306,
+      312
+    ],
+    "pivot": [
+      0.5,
+      0.99359
+    ]
+  },
+  "rgBerry": {
+    "file": "crops.png",
+    "rect": [
+      1094,
+      77,
+      310,
+      254
+    ],
+    "pivot": [
+      0.5,
+      0.992126
+    ]
+  },
+  "rgHazel": {
+    "file": "crops.png",
+    "rect": [
+      36,
+      373,
+      318,
+      318
+    ],
+    "pivot": [
+      0.5,
+      0.993711
+    ]
+  },
+  "rgWheat": {
+    "file": "crops.png",
+    "rect": [
+      377,
+      386,
+      337,
+      303
+    ],
+    "pivot": [
+      0.5,
+      0.993399
+    ]
+  },
+  "rgCocoa": {
+    "file": "crops.png",
+    "rect": [
+      734,
+      371,
+      334,
+      320
+    ],
+    "pivot": [
+      0.5,
+      0.99375
+    ]
+  },
+  "rgSprout": {
+    "file": "crops.png",
+    "rect": [
+      1130,
+      454,
+      256,
+      216
+    ],
+    "pivot": [
+      0.5,
+      0.990741
+    ]
+  },
+  "rgHazelBare": {
+    "file": "crops.png",
+    "rect": [
+      37,
+      733,
+      316,
+      320
+    ],
+    "pivot": [
+      0.5,
+      0.99375
+    ]
+  },
+  "rgStubble": {
+    "file": "crops.png",
+    "rect": [
+      427,
+      883,
+      238,
+      155
+    ],
+    "pivot": [
+      0.5,
+      0.987097
+    ]
+  },
+  "rgCocoaBare": {
+    "file": "crops.png",
+    "rect": [
+      735,
+      729,
+      333,
+      323
+    ],
+    "pivot": [
+      0.5,
+      0.993808
+    ]
+  },
+  "rgBerryBare": {
+    "file": "crops.png",
+    "rect": [
+      1094,
+      767,
+      311,
+      267
+    ],
+    "pivot": [
+      0.5,
+      0.992509
+    ]
+  },
+  "rgRail": {
+    "file": "decor.png",
+    "rect": [
+      37,
+      110,
+      292,
+      164
+    ],
+    "pivot": [
+      0.5,
+      0.987805
+    ]
+  },
+  "rgWhiteRail": {
+    "file": "decor.png",
+    "rect": [
+      398,
+      110,
+      290,
+      164
+    ],
+    "pivot": [
+      0.5,
+      0.987805
+    ]
+  },
+  "rgBrush": {
+    "file": "decor.png",
+    "rect": [
+      741,
+      65,
+      325,
+      246
+    ],
+    "pivot": [
+      0.5,
+      0.99187
+    ]
+  },
+  "rgBush": {
+    "file": "decor.png",
+    "rect": [
+      1108,
+      79,
+      314,
+      218
+    ],
+    "pivot": [
+      0.5,
+      0.990826
+    ]
+  },
+  "rgTree": {
+    "file": "decor.png",
+    "rect": [
+      16,
+      371,
+      329,
+      323
+    ],
+    "pivot": [
+      0.5,
+      0.993808
+    ]
+  },
+  "rgStone": {
+    "file": "decor.png",
+    "rect": [
+      380,
+      444,
+      327,
+      191
+    ],
+    "pivot": [
+      0.5,
+      0.989529
+    ]
+  },
+  "rgHay": {
+    "file": "decor.png",
+    "rect": [
+      744,
+      408,
+      318,
+      264
+    ],
+    "pivot": [
+      0.5,
+      0.992424
+    ]
+  },
+  "rgCart": {
+    "file": "decor.png",
+    "rect": [
+      1098,
+      389,
+      333,
+      286
+    ],
+    "pivot": [
+      0.5,
+      0.993007
+    ]
+  },
+  "rgBasket": {
+    "file": "decor.png",
+    "rect": [
+      35,
+      782,
+      291,
+      250
+    ],
+    "pivot": [
+      0.5,
+      0.992
+    ]
+  },
+  "rgSign": {
+    "file": "decor.png",
+    "rect": [
+      410,
+      744,
+      260,
+      310
+    ],
+    "pivot": [
+      0.5,
+      0.993548
+    ]
+  },
+  "rgFlowers": {
+    "file": "decor.png",
+    "rect": [
+      739,
+      775,
+      323,
+      255
+    ],
+    "pivot": [
+      0.5,
+      0.992157
+    ]
+  },
+  "rgRack": {
+    "file": "decor.png",
+    "rect": [
+      1098,
+      773,
+      337,
+      260
+    ],
+    "pivot": [
+      0.5,
+      0.992308
+    ]
+  },
+  "rgSoil": {
+    "file": "ground.png",
+    "rect": [
+      24,
+      70,
+      676,
+      435
+    ],
+    "pivot": [
+      0.5,
+      0.5
+    ]
+  },
+  "rgApron": {
+    "file": "ground.png",
+    "rect": [
+      748,
+      81,
+      671,
+      419
+    ],
+    "pivot": [
+      0.5,
+      0.5
+    ]
+  },
+  "rgTurf": {
+    "file": "ground.png",
+    "rect": [
+      25,
+      587,
+      673,
+      433
+    ],
+    "pivot": [
+      0.5,
+      0.5
+    ]
+  },
+  "rgDirt": {
+    "file": "ground.png",
+    "rect": [
+      744,
+      594,
+      674,
+      425
+    ],
+    "pivot": [
+      0.5,
+      0.5
+    ]
+  },
+  "rgBridge": {
+    "file": "bridge.png",
+    "rect": [
+      2,
+      150,
+      1250,
+      570
+    ],
+    "pivot": [
+      0.5,
+      0.5
+    ]
+  },
+  "rgRailFront": {
+    "file": "bridge.png",
+    "rect": [
+      35,
+      832,
+      1181,
+      246
+    ],
+    "pivot": [
+      0.5,
+      0.5
+    ]
+  }
+}
