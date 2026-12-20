@@ -1,0 +1,14 @@
+{
+  "ver": "1.2.0",
+  "importer": "directory",
+  "imported": true,
+  "uuid": "a45e6a9c-0275-43e3-81b3-ccc6ee5c3f09",
+  "files": [],
+  "subMetas": {},
+  "userData": {
+    "isBundle": true,
+    "bundleConfigID": "douyin-subpackage",
+    "bundleName": "production",
+    "priority": 1
+  }
+}

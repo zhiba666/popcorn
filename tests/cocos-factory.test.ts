@@ -1,16 +1,17 @@
 import { test } from 'node:test';
 import { deepStrictEqual, equal, ok } from 'node:assert/strict';
 import { Game } from '../assets/scripts/Game';
-import type { Product } from '../assets/scripts/Factory';
-import { cx, cy } from '../assets/scripts/BoardMotion';
+import type { Product } from '../assets/scripts/workshop/Factory';
+import { cx, cy } from '../assets/scripts/board/BoardMotion';
 import { Play } from '../assets/scripts/Play';
-import { FactoryRoom } from '../assets/scripts/FactoryRoom';
-import { cardPosition } from '../assets/scripts/FactoryPanel';
+import { FactoryRoom } from '../assets/scripts/workshop/FactoryRoom';
+import { cardPosition } from '../assets/scripts/workshop/FactoryPanel';
 import { recorder } from './cocosDrawing';
-import { atStation, cargo, FactoryCamera, forUpgrade, lane, lanes, projected, screen as project,
-    stations, surveyLayout, surveySpot } from '../assets/scripts/FactoryMap';
-import type { Point, Target } from '../assets/scripts/FactoryMap';
-import { maxRank, PRODUCTS } from '../assets/scripts/Factory';
+import { atStation, cargo, FactoryCamera, forUpgrade, screen as project,
+    stations, workshopLayout } from '../assets/scripts/workshop/FactoryMap';
+import { project as projected, unproject } from '../assets/scripts/workshop/WorkshopLayout';
+import type { Point, Target } from '../assets/scripts/workshop/FactoryMap';
+import { maxRank, PRODUCTS } from '../assets/scripts/workshop/Factory';
 import { orders } from '../assets/scripts/Config';
 
 function freeGame() {
@@ -54,11 +55,11 @@ function screen(game = freeGame(), pad = 0) {
         play.up(x, normalized);
         draw(seconds);
     }
-    function swipe(x: number, y: number, dy: number) {
+    function swipe(x: number, y: number, dx: number, dy: number) {
         play.down(x, y);
-        play.move(x, y + dy);
+        play.move(x + dx, y + dy);
         draw(0.1);
-        play.up(x, y + dy);
+        play.up(x + dx, y + dy);
         draw(0.6);
     }
     const view = () => play.floor.camera.view(1081 + pad - play.dockRoom);
@@ -73,6 +74,7 @@ function screen(game = freeGame(), pad = 0) {
         view, socket,
         play,
         sprites,
+        tickets: () => sprites.filter(s => s.sprite === 'shop7'),
         draw,
         label,
         labels,
@@ -94,24 +96,41 @@ function rankReady() {
     return g;
 }
 
-test('both the order count and its label open the same overview at every portrait height', () => {
+test('the rightmost ticket owns the former order badge and label area at every portrait height', () => {
     for (const pad of [0, 101, 288, 466]) {
         const g = freeGame();
-        g.tracked = 'R2';
-        // Keep the badge numeral distinct from the level labels on locked cells.
+        // Keep the old badge numeral distinct from the level labels on locked cells.
         g.board = g.board.map(c => c?.kind === 'seal' ? null : c);
         g.board[16] = { kind: 'goods', product: 0, level: 6 };
         const s = screen(g, pad);
         s.tap('合 成');
-        const label = s.label('订单总览');
-        const badge = s.label(String(g.current().length));
-        ok(badge[0] > 630 && badge[1] < label[1]);
-        for (const point of [badge, label]) {
-            s.tap(point);
-            s.label('3 单');
-            s.label('兔快递员');
+        equal(s.labels.has('订单总览'), false);
+        equal(s.labels.has(String(g.current().length)), false);
+        const tickets = s.tickets();
+        equal(tickets.length, 3);
+        const [left, middle, right] = tickets;
+        equal(middle.x, 375);
+        equal(left.x + right.x, 750);
+        const edge = right.x + right.width * .4;
+        ok(edge > 630);
+        for (const y of [right.y - 60, right.y + 16]) {
+            s.tap([edge, y]);
+            s.label('修车间午休');
+            s.label('黄油  7 级');
+            s.label('0 / 1');
+            s.label('+1,950');
+            equal(s.labels.has('查看明细'), false);
+            equal(s.labels.has('按此单备货'), false);
+            equal(s.labels.has('交付订单'), false);
+            // Neither retired action should capture taps below the payout.
+            for (const x of [375, 600]) {
+                s.tap([x, 895 + pad / 2]);
+                s.label('修车间午休');
+                equal(s.labels.has('收起明细'), false);
+                equal(s.labels.has('下次需要'), false);
+            }
             s.tap('×');
-            equal(s.saved.tracked, 'R2');
+            equal(s.labels.has('目标'), false);
             equal(s.saved.count(0, 6), 1);
             equal(s.saved.coins, g.coins);
             deepStrictEqual(s.saved.done, g.done);
@@ -171,7 +190,8 @@ test('switching tabs never adds a second payout to an eighth delivery on short o
         equal(s.saved.coins, delivered.coins);
         deepStrictEqual(s.saved.done, delivered.done);
         s.tap('合 成');
-        s.label('订单总览');
+        equal(s.labels.has('订单总览'), false);
+        equal(s.tickets().length, 3);
         equal(s.labels.has('领取'), false);
         equal(s.saved.coins, delivered.coins);
     }
@@ -197,44 +217,57 @@ test('a depleted caramel source resumes normal pickups when stock arrives', () =
     equal(s.saved.count(1, 1), 1);
 });
 
-test('a new flavour and its second wave keep the existing pin in view and the overview scrollable', () => {
+test('the full-width strip reaches new arrivals and keeps old orders available after a second wave', () => {
     const g = freeGame();
     g.coins = 4000;
     ok(g.buy(1, 'repair'));
     g.done.push('R2', 'R3', 'R4', 'F1', 'F2', 'F3');
-    g.tracked = 'D1';
     const repair = screen(g, 466);
     repair.tap('修复草莓球');
     repair.tap('修复');
     repair.tap('合 成');
     repair.draw(2);
-    repair.label('目标');
+    const newcomer = repair.tickets()[2];
+    repair.tap([newcomer.x, newcomer.y]);
+    repair.label('窗边试一口');
+    repair.tap('×');
     const shop = repair.saved;
-    equal(shop.tracked, 'D1');
+    ok(shop.current().some(o => o.id === 'D1'));
     shop.done.push('N1');
     const n2 = shop.current().find(o => o.id === 'N2')!;
     for (const n of n2.needs) for (let i = 0; i < n.count; ++i)
         shop.board[shop.board.indexOf(null)] = { kind: 'goods', product: n.product, level: n.level };
     const s = screen(shop);
     s.tap('合 成');
-    s.tap('订单总览');
-    s.label('6 单');
-    s.label('下批到店  ·  完成猫老师第2单或刺猬第2单');
-    s.tap('猫老师');
+    const scrollToEnd = () => {
+        for (let i = 0; i < 2; i++) {
+            const [left, , right] = s.tickets();
+            const x = right.x + right.width / 3;
+            ok(x > 630);
+            s.swipe(x, right.y, left.x - x, 0);
+            equal(s.labels.has('×'), false);
+        }
+        return s.tickets();
+    };
+    equal(s.play.game.current().length, 6);
+    const teacher = scrollToEnd()[1];
+    s.tap([teacher.x, teacher.y]);
+    s.label('观察小队的点心');
+    equal(s.label('交付订单')[0], 375);
+    equal(s.labels.has('查看明细'), false);
     s.tap('交付订单');
     s.label('草莓球第 2 批订单已到，旧订单仍可交付');
     s.tap('继续');
-    equal(s.saved.tracked, 'D1');
-    s.label('目标');
-    s.tap('订单总览');
-    s.label('7 单');
-    s.label('兔快递员');
-    equal(s.labels.has('刺猬花店主'), false);
-    s.swipe(375, 900, -290);
-    s.tap('刺猬花店主');
+    ok(s.saved.current().some(o => o.id === 'D1'));
+    equal(s.labels.has('目标'), false);
+    equal(s.play.game.current().length, 7);
+    const florist = scrollToEnd()[2];
+    s.tap([florist.x, florist.y]);
     s.label('窗边试一口');
     s.tap('×');
-    s.label('刺猬花店主');
+    equal(s.labels.has('订单总览'), false);
+    s.tap([florist.x, florist.y]);
+    s.label('窗边试一口');
 });
 
 function active(count: number) {
@@ -248,42 +281,76 @@ function active(count: number) {
     return g;
 }
 
-test('the six bays and the camera stay put through every repair including the third and fifth products', () => {
+test('each repair opens the next construction site and fits all developed rows in view', () => {
     for (const pad of [0, 173, 466]) {
-        const g = active(1);
-        const s = screen(g, pad);
-        const initial = s.view();
-        const left = s.socket('machine'), merger = s.socket('merger');
-        const a = s.socket('feed'), b = s.socket('pack');
+        const s = screen(active(1), pad), game = s.play.game;
         for (const id of PRODUCTS.slice(1)) {
-            const game = s.play['g'];
             if (id > 1) game.done = orders.filter(o => o.stage < id).map(o => o.id);
             s.draw();
-            const before = s.socket('repair', id);
-            s.tap(before);
+            s.tap(s.socket('repair', id));
             s.tap(id === 1 ? '修复' : '免费修复');
             equal(s.saved.factory.info(id).stock, 8);
-            deepStrictEqual(s.socket('machine', id), before);
-            deepStrictEqual(s.view(), initial);
-            deepStrictEqual(s.socket('machine'), left);
-            deepStrictEqual(s.socket('merger'), merger);
-            deepStrictEqual(s.socket('feed'), a);
-            deepStrictEqual(s.socket('pack'), b);
+            s.draw(2);
+            equal(workshopLayout(game.factory).count, id + 1);
+            const view = s.view();
+            for (const st of stations(game.factory)) {
+                const [x, y] = atStation(view, st);
+                ok(x > 22 && x < 728 && y > view.top && y < view.bottom);
+            }
             equal(s.play['page'], 'factory');
         }
     }
 });
 
-test('wider outer bends leave every cooker, merger and shared connector fixed', () => {
-    for (const base of lanes) {
-        const wide = lane(base.product, 660);
-        deepStrictEqual(base.at(0), wide.at(0));
-        for (const d of [0, 247, 316]) {
-            const a = base.at(base.length - d), b = wide.at(wide.length - d);
-            ok(Math.hypot(a[0] - b[0], a[1] - b[1]) < .0001);
+test('all six machine shells per flavour align their active chutes to the belts independently of rank', () => {
+    const s = screen(active(6)), f = s.play.game.factory;
+    for (let speed = 0; speed < 12; speed++) {
+        const level = 1 + Math.floor(speed / 2);
+        if (speed) for (const id of PRODUCTS) ok(f.apply(id, 'speed'));
+        s.draw();
+        for (const line of workshopLayout(f).lines) {
+            ok('path' in line);
+            const [left, , sw, , port] = line.spec.frames[level - 1];
+            const start = line.path.at(0);
+            ok(Math.abs(start[0] * line.s - line.s * line.center - line.w * ((port - left) / sw - .5)) < 1e-6);
+            deepStrictEqual(line.path.at(line.path.length), [0, 0]);
+            const [u, v] = unproject(...projected(line.s * start[0], start[1] + line.y));
+            ok(Math.abs(u - line.s * start[0]) < 1e-6 && Math.abs(v - line.y - start[1]) < 1e-6);
+            for (const part of ['machine', 'track'])
+                ok(s.sprites.some(a => a.sprite === 'works/' + part + line.id + '-' + level));
+            equal(f.state.products[line.id].rank, 1);
         }
-        ok(wide.length > base.length);
     }
+});
+
+test('a bin can locate its machine and merger without paying or starting an upgrade', () => {
+    const s = screen(active(6)), before = s.saved.coins;
+    for (const id of PRODUCTS) {
+        s.tap([75 + id * 120, s.view().bottom + 51]);
+        s.tap('定位产线  ›');
+        deepStrictEqual(s.play.floor.panel, { product: id, device: 'machine' });
+        s.tap('出厂 1 级  ›');
+        deepStrictEqual(s.play.floor.panel, { product: id, device: 'merger' });
+        s.tap('×');
+        equal(s.saved.coins, before);
+        equal(s.saved.factory.info(id).rank, 1);
+    }
+});
+
+test('packing and individual warehouse upgrades reach all six appearances and survive saving', () => {
+    const g = active(6), f = g.factory;
+    const packing = new Set<number>(), warehouses = new Set<number>();
+    for (let i = 0; i <= 24; i++) {
+        const { pack, store } = workshopLayout(f);
+        packing.add(pack); warehouses.add(store);
+        const s = screen(g);
+        ok(s.sprites.some(it => it.sprite === 'works/packer' + pack));
+        ok(s.sprites.some(it => it.sprite === 'works/store' + store));
+        if (i < 13) ok(f.apply(0, 'pack'));
+        if (i < 24) ok(f.apply(PRODUCTS[i % PRODUCTS.length], 'capacity'));
+    }
+    deepStrictEqual([...packing], [1,2,3,4,5,6]);
+    deepStrictEqual([...warehouses], [1,2,3,4,5,6]);
 });
 
 test('pan from a machine cancels selection and preserves the entire view on tab return', () => {
@@ -331,9 +398,9 @@ test('pinching preserves the touched world location, follows the midpoint and cl
         deepStrictEqual(s.view(), snapshot);
         equal(s.saved.factory.info(3).mergeSpeed, 1);
         s.play.pinch(375, 600, 1000);
-        ok(s.play.floor.camera.zoom < 4);
+        equal(s.view().scale, 1.75);
         s.play.pinch(375, 600, .0001);
-        ok(s.play.floor.camera.zoom >= .7);
+        ok(s.view().scale >= start.scale * .91);
         s.tap('全景');
         deepStrictEqual(s.view(), start);
     }
@@ -341,21 +408,21 @@ test('pinching preserves the touched world location, follows the midpoint and cl
 
 test('no scroll input behind a modal, and a confirmed restart resets a zoomed factory and pending gesture', () => {
     const s = screen(active(2));
-    const original = s.view();
+    const original = screen(active(1)).view();
     s.tap('+');
     s.tap(s.socket('machine'));
     s.tap([682, 48]);
     const before = s.view();
-    s.swipe(330, 730, 150);
+    s.swipe(330, 730, 0, 150);
     s.play.pinch(330, 730, 2);
     deepStrictEqual(s.view(), before);
     s.tap('删档重开');
     s.tap('确认重开');
-    deepStrictEqual(s.view(), original);
     equal(s.play.floor.panel, undefined);
     deepStrictEqual(s.saved.done, []);
     s.tap('工 厂');
     ok(s.play.inWorkshop);
+    deepStrictEqual(s.view(), original);
 });
 
 test('every shared or local device can be selected in the overview on short and tall phones', () => {
@@ -507,7 +574,7 @@ test('repair rechecks order gates, available money and board space immediately b
     equal(s.play['g'].factory.info(1).open, false);
 });
 
-test('new flavour gates do not replace an existing tracked customer on a free repair', () => {
+test('a free repair opens the new flavour and its customer orders without charging', () => {
     const g = active(2);
     g.done = orders.filter(o => o.stage < 2).map(o => o.id);
     g.coins = 0;
@@ -519,20 +586,21 @@ test('new flavour gates do not replace an existing tracked customer on a free re
     ok(s.saved.current().some(o => o.id === 'N1'));
 });
 
-test('stockout shortcuts open the actual station without spending or losing the order pin', () => {
+test('stockout shortcuts open the actual station without spending or changing orders', () => {
     for (const kind of ['rank', 'merge', 'speed', 'pack', 'feed'] as const) {
         const g = rankReady();
-        g.tracked = 'R4';
         const s = screen(g);
         s.tap('合 成');
         s.play.reviewRestock(0, kind);
         s.draw();
         deepStrictEqual(s.play.floor.panel, forUpgrade(0, kind));
         equal(s.saved.coins, g.coins);
-        equal(s.saved.tracked, 'R4');
+        deepStrictEqual(s.saved.current(), g.current());
         s.tap('×');
         s.tap('合 成');
-        s.label('目标');
+        const first = s.tickets()[0];
+        s.tap([first.x, first.y]);
+        s.label('周末替班包');
     }
 });
 
@@ -610,9 +678,7 @@ test('a real packer jam can be located, sped up and watched without a modal or a
     ok(!cargo(f, s.play.packing).some(item => item.lit));
     ok(f.sharedStatus('pack').waiting < 2);
     s.tap('全景');
-    // First visit fits the two working bays. Panorama fits the entire floor.
-    deepStrictEqual(s.view(), new FactoryCamera().view(camera.bottom));
-    ok(s.view().scale < camera.scale);
+    deepStrictEqual(s.view(), camera);
 });
 
 test('a large upstream queue is a merger bottleneck and the visible goods agree with the ledger', () => {
@@ -678,46 +744,45 @@ test('backgrounding cancels a held purchase and keeps the exact map view without
     ok(!s.play.packing.progress);
 });
 
-test('entry frames active rows while panorama, bounds and a manually chosen view remain independent', () => {
+test('panorama frames the active rows and panning stays on the landscape', () => {
     for (const pad of [0, 466]) {
         const s = screen(active(2), pad);
         const early = s.view();
-        equal(s.play.floor.camera.zoom, 1.25);
-        for (const l of lanes.slice(0, 2)) {
-            for (let d = 0; d < l.length; d += 5) {
-                const [x, y] = project(early, ...projected(...l.at(d)));
+        for (const line of workshopLayout(s.play.game.factory).lines) {
+            if (!('path' in line)) continue;
+            for (const { x: u, y: v } of line.path.points) {
+                const [x, y] = project(early, ...projected(line.s * u, line.y + v));
                 ok(x > 23 && x < 727 && y > early.top && y < early.bottom - 23);
-                const plus = s.label('+'), minus = s.label('−');
-                if (x > plus[0] - 56) ok(y < plus[1] - 50 || y > minus[1] + 50);
             }
         }
-        const mid = screen(active(4), pad);
-        ok(mid.view().scale < early.scale);
+        const cam = s.play.floor.camera;
+        cam.zoomAt(early.bottom, .01, [375, 600]);
+        for (const delta of [-1e5, 1e5]) {
+            cam.pan(delta, delta, early.bottom);
+            const { scale, dx, dy, bottom } = s.view();
+            ok(dy - 4100 * scale <= 94 && dy + 2500 * scale >= bottom);
+            ok(dx - 5500 * scale <= 0 && dx + 5500 * scale >= 750);
+        }
         s.tap('全景');
-        ok(mid.view().scale > s.view().scale);
-        deepStrictEqual(s.view(), screen(active(6), pad).view());
-        s.play.floor.camera.pan(-10000, -10000, s.view().bottom);
-        const clamped = s.view();
-        ok(Math.abs(clamped.dx - 375) < 100);
-        ok(Math.abs(clamped.dy - (clamped.top + clamped.bottom) / 2) < 100);
-        s.play.floor.camera.enter(4);
-        deepStrictEqual(s.view(), clamped);
+        deepStrictEqual(s.view(), early);
+        ok(screen(active(6), pad).view().scale < early.scale);
     }
 });
 
-test('camera updates on a new row only when re-entering an automatically framed factory', () => {
+test('repairing a row retains a manually chosen view, then panorama frames the new row', () => {
     const s = screen(active(2));
-    const before = s.view();
-    s.play['g'].done = orders.filter(o => o.stage < 2).map(o => o.id);
+    s.play.game.done = orders.filter(o => o.stage < 2).map(o => o.id);
     s.draw();
+    s.tap('+');
+    const before = s.view();
     s.tap(s.socket('repair', 2));
     s.tap('免费修复', .3);
     s.label('草莓球开工 · 现货 +8');
     deepStrictEqual(s.view(), before);
-    s.draw(.6);
-    ok(s.play['g'].factory.info(2).open);
     s.tap('合 成');
     s.tap('工 厂');
+    deepStrictEqual(s.view(), before);
+    s.tap('全景');
     deepStrictEqual(s.view(), screen(active(3)).view());
 });
 
@@ -726,12 +791,13 @@ test('the new chamber gets its grade plate and touch region only as it is instal
     ok(g.buy(0, 'rank'));
     const s = screen(g);
     s.tap(s.socket('repair', 1));
-    s.tap('修复', .25);
-    // First the warehouse alone shows the new grade. The cooker is already in place.
+    s.tap('修复', .36);
+    // The product is centered in its stock slot before the new chamber is installed.
     s.label('焦糖');
-    ok(s.sprites.some(it => it.sprite === 'badges12' && it.y > s.view().bottom));
+    ok(s.sprites.some(it => it.sprite === 'harvest10' && it.x === 195 && it.y > s.view().bottom));
+    ok(!s.sprites.some(it => it.sprite.startsWith('badges')));
     ok(!s.labels.has('1级'));
-    s.tap(s.socket('merger', 1), .36);
+    s.tap(s.socket('merger', 1), .65);
     ok(s.label('1级')[1] < s.view().bottom);
     equal(s.play.floor.panel, undefined);
     equal(s.saved.factory.info(1).stock, 8);
@@ -753,82 +819,53 @@ test('the upgrade only flies converted goods to storage when there was stock to 
     }
 });
 
-test('an out-of-sequence repair explains the prerequisite before navigating from either location', () => {
-    for (const fromStock of [true, false]) {
-        const s = screen(active(2));
-        const before = s.view(), balance = s.saved.coins;
-        s.tap(fromStock ? [675, before.bottom + 54] : s.socket('repair', 5));
-        s.label('巧克力方产线未开放');
-        s.label('需先修复草莓球机');
+test('each locked bin redirects to the next construction site without charging', () => {
+    for (const id of PRODUCTS.slice(2)) {
+        const s = screen(active(1)), before = s.view(), balance = s.saved.coins;
+        s.tap([75 + id * 120, before.bottom + 54]);
+        s.label('需先修复焦糖机');
         equal(s.labels.has('修复'), false);
         deepStrictEqual(s.view(), before);
-        s.tap('前往草莓球机  ›');
-        s.label('修复草莓球机');
+        s.tap('前往焦糖机  ›');
+        s.label('修复焦糖机');
         ok(s.view().scale > before.scale);
         equal(s.saved.coins, balance);
-        equal(s.saved.nextProduct, 2);
-    }
-});
-
-test('all four sheets fit in the initial framing before a player pans or zooms', () => {
-    const view = screen(active(1)).view();
-    for (const id of PRODUCTS.slice(2)) {
-        const { u, v, width, angle } = surveyLayout(id);
-        const cos = Math.cos(angle), sin = Math.sin(angle);
-        for (const a of [-.5, .5]) for (const b of [-.33, .33]) {
-            const [x, y] = project(view, ...projected(u + width * (a * cos - b * sin),
-                v + width * (a * sin + b * cos)));
-            ok(x >= 0 && x <= 750 && y >= view.top && y <= view.bottom);
-        }
-    }
-});
-
-test('the blueprint, construction props and sample crate all lead to the same prerequisite', () => {
-    for (const pad of [0, 466]) {
-        const s = screen(active(1), pad);
-        s.tap('全景');
-        const before = s.view();
-        for (const id of PRODUCTS.slice(2)) {
-            const [x, y] = project(before, ...projected(...surveySpot(id)));
-            const { u, v } = surveyLayout(id);
-            const plan = project(before, ...projected(u, v));
-            for (const pos of [plan, [x, y - 65 * before.scale] as Point, s.socket('repair', id)]) {
-                s.tap(pos);
-                equal(s.play.floor.panel?.product, id);
-                s.label('需先修复焦糖机');
-                s.tap('×');
-            }
-        }
-        deepStrictEqual(s.view(), before);
         equal(s.saved.nextProduct, 1);
-        equal(s.saved.coins, 1_200_000);
     }
 });
 
-test('the yard keeps one real boiler per open line, a single barrier and only the remaining plans', () => {
-    for (const count of [1, 2, 4, 6]) {
+test('a single building site replaces the fields in order and all devices draw from the same factory', () => {
+    for (const count of [1, 2, 3, 4, 5, 6]) {
         const s = screen(active(count));
         s.tap('全景');
-        const tally = (sprite: string) => s.sprites.filter(item => item.sprite === sprite).length;
-        equal(tally('rank0'), count);
-        equal(tally('spine'), 1);
-        for (const side of [0, 1]) {
-            const opened = PRODUCTS.filter(id => id < count && id % 2 === side).length;
-            const next = Number(count < 6 && count % 2 === side);
-            equal(tally('belt' + side), opened);
-            equal(tally('base' + side), opened);
-            equal(tally('route' + side), next);
-            equal(tally('pad' + side), next);
+        const tally = (name: string) => s.sprites.filter(item => item.sprite === 'works/' + name).length;
+        equal(tally('pot1'), count);
+        equal(tally('spine' + count), 1);
+        for (const id of PRODUCTS) {
+            equal(tally('track' + id + '-1'), Number(id < count));
+            equal(tally('site' + id), Number(id === count));
         }
-        for (let i = 2; i < 6; i++) equal(tally('plan' + i), Number(i > count));
         equal(tally('barrier'), Number(count < 6));
-        equal(tally('fixture1'), Number(count < 6));
-        equal(tally('north'), 1);
-        equal(tally('south'), 1);
-        const waiting = s.play['g'].factory.sharedStatus('feed').waiting;
+        equal(tally('plan'), Number(count < 6));
+        equal(tally('meadow'), 1);
+        equal(tally('horizon'), 1);
+        const waiting = s.play.game.factory.sharedStatus('feed').waiting;
         s.tap(s.labels.has('农庄原料仓') ? '农庄原料仓' : waiting + '台待料');
-        s.label('农庄原料仓');
+        equal(s.play.floor.panel?.device, 'feed');
     }
+});
+
+test('hiding factory labels keeps the real factory running without tapping through', () => {
+    const s = screen(active(3)), view = s.view();
+    const button = (name: string) => s.sprites.find(item => item.sprite === 'works/' + name)!;
+    s.tap([button('hide').x, button('hide').y]);
+    ok(!s.labels.has('公共包装'));
+    s.tap(s.socket('pack'));
+    equal(s.play.floor.panel, undefined);
+    s.draw(120);
+    s.tap([button('show').x, button('show').y]);
+    deepStrictEqual(s.view(), view);
+    ok(s.play.game.factory.totalStock > 24);
 });
 
 test('a long repair plaque clears the feed pipes and its outside edge is still tappable', () => {
@@ -838,8 +875,7 @@ test('a long repair plaque clears the feed pipes and its outside edge is still t
         const view = s.view(), title = '草莓球待修复';
         const [x, y] = s.label(title);
         const radius = (28 + title.length * 20) / 2;
-        const pipe = project(view, ...projected(-56, (y - view.dy) / view.scale / .955));
-        ok(x + radius < pipe[0]);
+        ok(x - radius > 0 && y > view.top && x + radius < 750);
         s.tap([x - radius + 14, y]);
         s.label('修复草莓球机');
         equal(s.saved.nextProduct, 2);
@@ -865,15 +901,14 @@ test('the requested offer stays first through live changes and confirmation uses
     ok(!('parts' in JSON.parse(s.saved.save())));
 });
 
-test('empty tracked bins forecast actual arrival once, then show the item and hide idle help', () => {
+test('empty bins forecast actual arrival once and show the item without an order star', () => {
     const g = freeGame();
-    g.tracked = 'R2';
     while (g.factory.take(0)) {}
     const s = screen(g);
     const f = s.play['g'].factory;
     const wait = f.nextArrival(0)!;
     s.label('约' + Math.ceil(wait) + '秒');
-    ok(s.sprites.some(it => it.sprite === 'icons10' && it.x < 75 && it.y > s.view().bottom));
+    ok(!s.sprites.some(it => it.sprite === 'icons10' && it.x < 75 && it.y > s.view().bottom));
     let calls = 0;
     const predict = f.nextArrival.bind(f);
     f.nextArrival = id => { calls++; return predict(id); };
@@ -893,6 +928,7 @@ test('focused cards leave the machine visible and the packaging card clears the 
         for (const station of slots) {
             const cam = new FactoryCamera();
             const bottom = 1081 + pad - Math.round(pad * .12);
+            cam.enter(g.factory);
             cam.focus(station, bottom);
             const view = cam.view(bottom);
             const [, cy] = atStation(view, station);
@@ -914,13 +950,13 @@ test('each upgrade fits the actual product into a distinct chamber, including th
             game.board[31]!.level = level;
         }
         s.draw();
-        const i = s.sprites.findIndex(it => it.sprite === 'rank' + (level - 1));
+        const i = s.sprites.findIndex(it => it.sprite === 'works/pot' + level);
         ok(i >= 0);
         const window = s.sprites[i + 1];
         equal(window.sprite, 'harvest' + (level - 1));
         ok(Math.abs(window.x - s.sprites[i].x) < 4);
         ok(window.width < s.sprites[i].width / 2);
-        equal(s.sprites.filter(it => /^rank\d+$/.test(it.sprite) && Number(it.sprite.slice(4)) < maxRank).length, 1);
+        equal(s.sprites.filter(it => /^works\/pot\d+$/.test(it.sprite)).length, 1);
     }
 });
 
@@ -933,7 +969,7 @@ test('the upgraded shell shows the original grade until a running batch finishes
     game.board[31]!.level = 2;
     function contents() {
         s.draw();
-        const i = s.sprites.findIndex(it => it.sprite === 'rank1');
+        const i = s.sprites.findIndex(it => it.sprite === 'works/pot2');
         ok(i >= 0);
         return s.sprites[i + 1].sprite;
     }
@@ -949,8 +985,8 @@ test('factory bins, plates, card and actions use the fitted artwork only while v
     s.tap(s.socket('merger'));
     for (const i of [2, 3, 4, 5]) ok(used(i));
     s.tap('升阶');
-    ok(s.sprites.some(it => it.sprite === 'rank1' && it.width === 82));
-    ok(s.sprites.some(it => it.sprite === 'rank0'));
+    ok(s.sprites.some(it => it.sprite === 'works/pot2' && it.width === 82));
+    ok(s.sprites.some(it => it.sprite === 'works/pot1'));
     equal(s.saved.factory.info(0).rank, 1);
     s.tap('×');
     s.tap('合 成');
@@ -963,7 +999,7 @@ test('high grade chambers use glass windows and a full warehouse shows gold befo
     g.board[31]!.level = 5;
     g.advance(86400);
     const s = screen(g);
-    ok(s.sprites.some(it => it.sprite === 'rank4'));
+    ok(s.sprites.some(it => it.sprite === 'works/pot5'));
     s.label('满');
     s.tap([75, s.view().bottom + 55]);
     s.tap('扩容', .12);

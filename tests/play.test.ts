@@ -5,7 +5,7 @@ import { customerCodes, orders, regularCount } from '../assets/scripts/Config';
 import { atlas, customerFrames } from '../assets/scripts/Paint';
 import type { Effect, Host, Paint, Sheet } from '../assets/scripts/Paint';
 import { Game } from '../assets/scripts/Game';
-import type { Product } from '../assets/scripts/Factory';
+import type { Product } from '../assets/scripts/workshop/Factory';
 
 type Point = { x: number; y: number };
 type Snapshot = Pick<Game, 'board' | 'coins' | 'done' | 'depot'>;
@@ -51,7 +51,7 @@ class Screen implements Host, Paint {
         if (sheet === 'stockDigits') this.digits.push({ index, x, y });
         // Only visible tickets count. The same customer can also appear on
         // the machine goal, on the board or beyond the clipped strip.
-        if (sheet === 'customers' && x > 0 && x < 627 && y > 115 && y < 280) {
+        if (sheet === 'customers' && x >= 9 && x < 741 && y > 115 && y < 280) {
             const id = customerFrames.indexOf(index);
             ok(id >= 0, 'Unexpected customer cell ' + index);
             this.faces[id] = { x, y };
@@ -177,7 +177,7 @@ class Screen implements Host, Paint {
             if (!this.state.board.some((c, j) => c?.kind === 'goods' && !before[j])) {
                 const f = this.play.game.factory;
                 if (f.nextArrival(product as Product) === null) {
-                    ok(this.labels.some(a => a.text.includes('去农庄')));
+                    ok(this.labels.some(a => a.text === '工厂缺' + f.shortage(product as Product)));
                     this.gather(0, product+1);
                 } else ok(this.labels.some(a => /正在补货|秒入库|秒到货|先合成|先解封|合成 \d+ 次|交付/.test(a.text)), this.labels.map(a=>a.text).join(' / '));
                 const wait = f.nextArrival(product as Product);
@@ -223,7 +223,7 @@ function oldGame() {
 test('a new shop starts with three customers, both tabs and no automatic gestures', () => {
     const s = new Screen();
     deepStrictEqual(s.tickets, ['R', 'B', 'D']);
-    s.label('订单总览');
+    equal(s.hasLabel('订单总览'), false);
     s.label('0 / ' + orders.length);
     equal(s.hands.length, 0);
     s.draw(9);
@@ -300,13 +300,13 @@ test('the bear can be served first without a scripted return gift or forced purc
     equal(s.hands.length, 0);
 });
 
-test('a chosen target protects its two matching items after a mid-order reload', () => {
+test('a mid-order reload ignores the old pin and allows either a merge or delivery', () => {
     let s = oldGame();
     useSeals(s, 0, [15, 22, 29, 36, 14]);
     s.deliver(0, '东街第一站');
     s.draw(900);
     const first = s.make(6);
-    const before = s.saved;
+    const before = JSON.stringify({ ...s.state, tracked: 'R2' });
     s = new Screen(before);
     s.openOrder(0);
     s.label('晚班搭档');
@@ -314,28 +314,21 @@ test('a chosen target protects its two matching items after a mid-order reload',
     s.label('+1,800');
     s.label('碎石 ×4');
     equal(s.hasLabel('升至 1 星'), false);
-    s.tap('按此单备货');
-    s.label('目标');
+    equal(s.hasLabel('按此单备货'), false);
+    equal(s.hasLabel('取消目标'), false);
+    equal(s.hasLabel('继续备货'), false);
+    s.tap('×');
+    equal(s.hasLabel('目标'), false);
     s.draw(300);
     const second = s.make(6);
-    const both = s.saved;
-    s.drag(first, second);
-    s.label('合成后，已备好的数量会从 2 份变成 0 份');
-    equal(s.saved, both);
-    s.tap('保留商品');
     s.label('交付');
-    equal(s.saved, both);
-
-    const force = new Screen(before);
-    force.openOrder(0);
-    force.tap('按此单备货');
-    force.draw(300);
-    equal(force.make(6), second);
+    ok(!('tracked' in s.state));
+    const force = new Screen(JSON.stringify({ ...s.state, tracked: 'R2' }));
     force.drag(first, second);
+    equal(force.hasLabel('这份要留给顾客吗？'), false);
     force.play.hide();
     force.play.show();
     force.draw();
-    force.tap('仍要合成');
     equal(force.state.board[second]?.level, 7);
     equal(force.state.coins, 2633);
     force.openOrder(0);
@@ -392,30 +385,38 @@ function twoLines() {
     s.draw(2);
     ok(s.play.inWorkshop);
     s.tap('合 成');
-    s.label('订单总览');
+    equal(s.hasLabel('订单总览'), false);
     deepStrictEqual(s.state.done, ['R1', 'B1', 'R2', 'F1', 'B2']);
     equal(s.state.depot.reduce((n,r)=>n+r[0],0),20);
     return new Screen(s.saved);
 }
 
-test('a new shop keeps the customer list and pinned order through settings and reload', () => {
+test('reading an order does not change the save or select a customer after reload', () => {
     const s = new Screen();
-    s.tap('订单总览');
-    s.tap('狗修车匠');
-    s.tap('按此单备货');
+    s.openOrder(2);
+    s.label('修车间午休');
+    s.label('黄油  7 级');
+    equal(s.hasLabel('查看明细'), false);
+    equal(s.hasLabel('按此单备货'), false);
+    equal(s.hasLabel('交付订单'), false);
+    equal(s.hasLabel('下次需要'), false);
+    s.tap('×');
+    equal(s.saved, '');
     s.tap(settings);
     s.label('设置');
     equal(s.hasLabel('玩法说明'), false);
     s.tap('×');
-    s.label('目标');
+    equal(s.hasLabel('目标'), false);
+    s.play.hide();
     const next = new Screen(s.saved);
-    equal(new Game(next.saved).tracked, 'D1');
-    next.label('目标');
-    next.tap('订单总览');
-    next.label('3 单');
+    ok(!('tracked' in next.state));
+    equal(next.hasLabel('目标'), false);
+    deepStrictEqual(next.tickets, ['R', 'B', 'D']);
+    next.openOrder(2);
+    next.label('修车间午休');
 });
 
-test('three visible tickets lead to all five payouts, with shared stock compared before delivery', () => {
+test('all five receipts show their own payouts and a shared item goes to the opened customer', () => {
     const s = twoLines();
     for (const product of [0, 1] as const) {
         const cell = s.state.board.findIndex(item => item?.kind === 'source' && item.product === product);
@@ -423,25 +424,26 @@ test('three visible tickets lead to all five payouts, with shared stock compared
     }
     deepStrictEqual(s.tickets, ['R', 'B', 'D']);
     equal(s.hasLabel('2,100'), false);
-    s.tap('订单总览');
-    s.label('草莓球机');
+    s.tap('5 / ' + orders.length);
+    s.label('下一台  ·  草莓球机');
     s.label('兔快递员还差 2 单  ＋  狐狸旅行者还差 2 单');
-    const prices = ['2,100', '3,000', '1,950', '1,800', '1,050'].map(text => s.label(text).y);
-    ok(prices.every((y, i) => i === 0 || y > prices[i - 1]));
-    equal(s.countLabels('铁片 ×4'), 2);
-    equal(s.countLabels('木片 ×4'), 1);
-    equal(s.countLabels('碎石 ×4'), 2);
-    equal(s.countLabels('推进解锁'), 2);
-    s.label('预计取 48 件 · 合成 47 次');
-    s.label('松鼠裁缝');
-    s.label('碎石 ×4');
-    s.tap('兔快递员');
-    s.label('河边慢慢吃');
     s.tap('×');
-    s.tap('狗修车匠');
+    const payouts = [
+        ['+2,100', '铁片'], ['+3,000', '木片'], ['+1,950', '铁片'],
+        ['+1,800', '碎石'], ['+1,050', '碎石'],
+    ];
+    for (const [face, [coins, material]] of payouts.entries()) {
+        if (face === 3) s.swipe(710, 188, 220, 188);
+        s.openOrder(face);
+        s.label(coins);
+        s.label(material + ' ×4');
+        if (face === 0) s.label('河边慢慢吃');
+        s.tap('×');
+    }
+    s.swipe(100, 188, 600, 188);
+    s.openOrder(2);
     s.label('修车间午休');
-    s.tap('按此单备货');
-    s.label('目标');
+    s.tap('×');
     deepStrictEqual(s.tickets, ['R', 'B', 'D']);
 
     s.draw(300);
@@ -450,18 +452,16 @@ test('three visible tickets lead to all five payouts, with shared stock compared
     const before = s.state;
     equal(s.countLabels('交付'), 2);
     equal(s.hasLabel('2,100'), false);
-    const conflict = '选择交付对象  ›';
-    s.tap(conflict);
-    s.label('选择交付对象');
-    s.label('2,100');
-    s.label('1,950');
-    s.label('兔快递员');
-    equal(s.hasLabel('熊邻居'), false);
-    s.tap('×');
+    equal(s.hasLabel('选择交付对象  ›'), false);
     s.openOrder(0);
-    s.tap('比较  ›');
-    s.label('选择交付对象');
-    s.tap('狗修车匠');
+    s.label('河边慢慢吃');
+    s.label('+2,100');
+    equal(s.hasLabel('其他顾客也需要这份商品'), false);
+    equal(s.hasLabel('比较  ›'), false);
+    s.tap('×');
+    deepStrictEqual(s.tickets, ['R', 'B', 'D']);
+    s.openOrder(2);
+    s.label('+1,950');
     s.label('修车间午休');
     deepStrictEqual(s.state.done, before.done);
     s.tap('交付订单');
@@ -470,9 +470,9 @@ test('three visible tickets lead to all five payouts, with shared stock compared
     deepStrictEqual(s.state.done, [...before.done, 'D1']);
     s.label('升至 1 星');
     equal(s.hasLabel('继续'), false);
-    equal(s.hasLabel(conflict), false);
+    equal(s.hasLabel('选择交付对象  ›'), false);
     equal(s.hasLabel('交付'), false);
-    s.tap('订单总览');
+    s.tap('6 / ' + orders.length);
     s.label('兔快递员还差 2 单  ＋  狐狸旅行者还差 2 单');
 });
 
@@ -492,7 +492,7 @@ test('touch-only play opens the third product through both customer chains', () 
     s.draw(300);
     s.make(7, 0, 2);
     s.deliver(0, '河边慢慢吃');
-    s.tap('订单总览');
+    s.tap('6 / ' + orders.length);
     s.label('兔快递员还差 1 单  ＋  狐狸旅行者还差 2 单');
     s.tap('×');
     s.draw(300);
@@ -505,14 +505,12 @@ test('touch-only play opens the third product through both customer chains', () 
     s.tap('草莓球');
     s.label('狐狸旅行者还差 2 单');
     s.tap('查看订单  ›');
-    s.label('订单总览');
-    s.tap('×');
+    equal(s.hasLabel('×'), false);
+    ok(s.tickets.includes('F'));
     equal(s.saved, blocked);
-    s.tap('合 成');
 
     s.draw(300);
     s.make(7, 1);
-    s.swipe(436, 188, 38, 188);
     s.deliver(3, '寄回家的伴手礼');
     s.draw(300);
     s.make(7, 1);
@@ -526,7 +524,7 @@ test('touch-only play opens the third product through both customer chains', () 
     s.tap('合 成');
     equal(s.state.coins, coins - 3000);
     deepStrictEqual(s.tickets, ['L', 'N', 'H']);
-    equal(new Game(s.saved).tracked, undefined);
+    ok(!('tracked' in s.state));
 
     s = new Screen(s.saved);
     equal(s.state.board.filter(c => c?.kind === 'source').length, 3);
@@ -535,7 +533,7 @@ test('touch-only play opens the third product through both customer chains', () 
     // The two new customers are offscreen. Swiping near the end should
     // expose them without also opening the pressed ticket.
     deepStrictEqual(s.tickets, ['B', 'D', 'F']);
-    s.tap('订单总览');
+    s.tap('9 / ' + orders.length);
     s.label('猫老师还差 4 单  或  刺猬花店主还差 4 单');
     s.tap('×');
     s.play.down(590, 206);
@@ -544,36 +542,26 @@ test('touch-only play opens the third product through both customer chains', () 
     s.draw(.3);
     equal(s.hasLabel('×'), false);
     s.play.down(590, 206);
-    s.play.move(230, 206);
+    s.play.move(102, 206);
     s.draw(.05);
-    s.play.up(230, 206);
+    s.play.up(102, 206);
     s.draw(.3);
     equal(s.hasLabel('×'), false);
     deepStrictEqual(s.tickets, ['F', 'L', 'N']);
     s.swipe(80, 208, 600, 208);
     deepStrictEqual(s.tickets, ['B', 'D', 'F']);
-    s.swipe(615, 208, 15, 208);
+    s.swipe(715, 208, 15, 208);
     deepStrictEqual(s.tickets, ['L', 'N', 'H']);
-    // The first six fit. The strip keeps its position on return from a receipt.
-    s.tap('订单总览');
-    s.label('6 单');
-    s.label('刺猬花店主');
-    const { x, y } = s.label('松鼠裁缝');
-    s.play.down(x, y);
-    s.play.move(x, y - 230);
-    s.play.up(x, y - 230);
-    s.draw(.2);
-    s.tap('刺猬花店主');
+    // The strip keeps its position on return from a receipt.
+    s.openOrder(6);
     s.label('窗边试一口');
-    s.tap('×');
-    s.label('刺猬花店主');
     s.tap('×');
     deepStrictEqual(s.tickets, ['L', 'N', 'H']);
     s.openOrder(5);
     s.label('课后的第一袋');
     s.label('+1,200');
-    s.tap('查看明细');
-    s.label('1 星奖励含在总额内  +100');
+    equal(s.label('交付订单').x, 375);
+    equal(s.hasLabel('查看明细'), false);
     s.label('铁片 ×6');
     s.tap('交付订单');
     s.label('+1,200');
@@ -599,7 +587,8 @@ test('touch-only play opens the third product through both customer chains', () 
     s.tap('×');
     s.tap('狗修车匠');
     s.tap('修车间午休');
-    s.label('按此单备货');
+    s.label('黄油  7 级');
+    s.label('+1,950');
 });
 
 test('customer detail separates four early deliveries from the seven-order chain and five stars', () => {
@@ -611,7 +600,10 @@ test('customer detail separates four early deliveries from the seven-order chain
     s.tap('晚班搭档');
     s.label('街坊订单');
     s.tap('东街第一站');
-    s.tap('按此单备货');
+    s.tap('×');
+    s.label('街坊订单');
+    s.tap('×');
+    s.tap('×');
     s.draw(900);
     s.make(6);
     s.deliver(0, '东街第一站');
@@ -682,7 +674,8 @@ test('a long order list scrolls independently and a drag on a card never opens i
     s.swipe(x, y, x, y + 500);
     s.swipe(x, y, x, y + 300);
     s.tap('东街第一站');
-    s.label('按此单备货');
+    s.label('黄油  6 级');
+    s.label('+1,050');
 });
 
 test('tap, hold, cancel and drag distinguish pickup from moving the machine', () => {
@@ -843,22 +836,24 @@ test('the factory paints loose items until packing and shows the actual stock af
     s.label('+1');
 });
 
-test('order details follow revealed seals and actual production, including a side order', () => {
+test('the receipt shows current needs and total rewards, with production feedback after delivery', () => {
     const s = oldGame();
     s.openOrder(0);
     s.label('东街第一站');
-    s.tap('查看明细');
-    ok(s['labels'].some(l => l.text.includes('需取 21')));
-    s.label('缺 13 件');
-    s.tap('按此单备货');
-    s.label('目标');
+    s.label('黄油  6 级');
+    s.label('0 / 1');
+    s.label('+1,050');
+    equal(s.hasLabel('交付订单'), false);
+    ok(!s['labels'].some(l => /查看明细|收起明细|下次需要|需取 |缺 13 件/.test(l.text)));
+    s.tap('×');
+    equal(s.hasLabel('目标'), false);
     const pair = s.make(2);
     s.drag(s.make(1), 15);
     s.openOrder(0);
-    s.tap('查看明细');
-    ok(s['labels'].some(l => l.text.includes('需取 2 ')));
+    s.label('0 / 1');
+    equal(s.hasLabel('查看明细'), false);
     s.label('用黄油 2 级商品解封同级锁格');
-    s.tap('继续备货');
+    s.tap('×');
     s.drag(15, 22);
     s.drag(22, 29);
     s.drag(s.make(2), pair);
@@ -870,9 +865,8 @@ test('order details follow revealed seals and actual production, including a sid
     s.label('1 / 1');
     equal(s.hasLabel('预计需取'), false);
     s.label('+1,050');
-    s.tap('查看明细');
-    s.label('1 星奖励含在总额内  +150');
-    s.label('全厂生产 +60 秒');
+    equal(s.label('交付订单').x, 375);
+    ok(!s['labels'].some(l => /查看明细|收起明细|下次需要|星奖励含在总额内|全厂生产 \+/.test(l.text)));
     s.tap('交付订单');
     s.draw(1);
     s.label('全厂生产 +60 秒    入库 2 件');
@@ -894,14 +888,18 @@ test('order details follow revealed seals and actual production, including a sid
     s.make(7);
     s.openOrder(0);
     s.label('晚班搭档');
-    s.tap('可先做「到了先歇脚」  ›');
-    s.label('到了先歇脚');
-    s.tap('先做这单');
+    equal(s.hasLabel('可先做「到了先歇脚」  ›'), false);
+    s.tap('×');
+    s.swipe(550, 176, 220, 176);
     deepStrictEqual(s.tickets, ['B', 'D', 'F']);
+    s.openOrder(3);
+    s.label('到了先歇脚');
+    equal(s.hasLabel('先做这单'), false);
+    s.tap('×');
     s.swipe(220, 176, 550, 176);
-    s.label('目标');
+    equal(s.hasLabel('目标'), false);
     s.openOrder(0);
-    s.label('继续备货');
+    s.label('晚班搭档');
     deepStrictEqual(s.state.done, ['R1', 'B1']);
 });
 
@@ -963,7 +961,10 @@ test('touch-only opening, manual deliveries, upgrades, caramel and returning fro
     s.tap('修复');
     s.tap('合 成');
     ok(s.state.board.some(c => c?.kind === 'source' && c.product === 1));
-    equal(s.state.coins, 5795);
+    // This route gathers by hand when both opening stocks run out.
+    const harvest = s.play.game.farm.fields.reduce((total, f) => total + f.gathered * f.plot.price, 0);
+    ok(harvest > 0);
+    equal(s.state.coins, 5795 + harvest);
     equal(s.effects.filter(e => e === 'buy').length, 3);
 
     const restored = new Screen(s.saved);
@@ -978,7 +979,7 @@ test('touch-only opening, manual deliveries, upgrades, caramel and returning fro
     restored.tap('合 成');
     restored.draw(60);
     restored.tap(restored.tile(31));
-    equal(restored.state.coins, 5805);
+    equal(restored.state.coins, 5805 + harvest);
     deepStrictEqual(restored.state.done, ['R1', 'B1', 'R2', 'D1']);
 });
 
@@ -1059,7 +1060,7 @@ test('confirmed restart replaces progress, keeps audio choices and survives resu
     equal(restored.playing, false);
     deepStrictEqual(restored.tickets, ['R', 'B', 'D']);
     restored.openOrder(0);
-    restored.tap('按此单备货');
+    restored.tap('×');
     restored.tap(restored.tile(31));
     equal(restored.state.coins, 1);
     deepStrictEqual(restored.state.done, []);

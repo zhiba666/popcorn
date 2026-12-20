@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import { deepStrictEqual, equal, match, ok, throws } from 'node:assert/strict';
-import { Factory, PRODUCTS } from '../assets/scripts/Factory';
-import type { PackedItem } from '../assets/scripts/Factory';
+import { Factory, PRODUCTS } from '../assets/scripts/workshop/Factory';
+import type { PackedItem } from '../assets/scripts/workshop/Factory';
 
 function rankedFactory(): Factory {
     const f = new Factory();

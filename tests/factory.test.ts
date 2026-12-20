@@ -1,8 +1,8 @@
 import { test } from 'node:test';
 import { deepStrictEqual, equal, ok, throws } from 'node:assert/strict';
-import { Factory, ingredients, OUTPUT_SLOTS, PRODUCTS, RAW_SLOTS, SPINE_SLOTS } from '../assets/scripts/Factory';
-import type { PackedItem, Piece, Product } from '../assets/scripts/Factory';
-import { PackingFeedback, packingState } from '../assets/scripts/PackingFeedback';
+import { Factory, ingredients, OUTPUT_SLOTS, PRODUCTS, RAW_SLOTS, SPINE_SLOTS } from '../assets/scripts/workshop/Factory';
+import type { PackedItem, Piece, Product } from '../assets/scripts/workshop/Factory';
+import { PackingFeedback, packingState } from '../assets/scripts/workshop/PackingFeedback';
 import { Game } from '../assets/scripts/Game';
 
 // Isolate belt capacity and timing from the finite stock at the dock.

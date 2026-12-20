@@ -1,11 +1,11 @@
-import { maxGoodsLevel, productNames } from './Config';
-import type { HarvestKind } from './Farm';
-import type { Point, Scenery } from './FactoryMap';
+import { maxGoodsLevel } from './Config';
+import type { Vibrate } from './engine/Vibration';
+import type { HarvestKind } from './farm/Farm';
+import type { Point, Scenery } from './workshop/FactoryMap';
 
 /** Design coordinates use a 750 x 1334 stage, origin top left. Images and text default to centered. */
 export const atlas = {
     harvest: [10, maxGoodsLevel],
-    badges: [maxGoodsLevel, productNames.length],
     customers: [6, 3],
     dispensers: [3, 2],
     stockPlate: [1, 1],
@@ -30,6 +30,7 @@ export type ShopPart = 'ticket' | 'clip' | 'chest' | 'journal' | 'case' | 'cameo
 
 export interface Paint {
     workshop?(scene: Scenery): void;
+    workshopArt?(key: string, x: number, y: number, w: number, h: number): void;
     mergerPreview?(product: number, rank: number, x: number, y: number, size: number): void;
     path?(points: Point[], color: string, width: number): void;
     translated?(dy: number, draw: () => void): void;
@@ -83,14 +84,10 @@ export function goodsArt(p: Pick<Paint, 'art'>, product: number, level: number, 
     p.art('harvest', goodsFrame(product, level), x, y, w, h, opacity);
 }
 
-// Badges keep levels 1–12 together on a single row for each product.
-export function goodsBadge(p: Pick<Paint, 'art'>, product: number, level: number, x: number, y: number, size: number) {
-    p.art('badges', product * atlas.badges[0] + level - 1, x, y, size);
-}
-
 export interface Host {
     save(data: string): void;
     sound(effect: Effect, variation?: number): void;
     music(enabled: boolean): void;
+    vibrate?: Vibrate;
 }
 export const saveKey = 'popcorn-v1';

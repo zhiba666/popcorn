@@ -1,10 +1,10 @@
 import { test } from 'node:test';
 import { deepStrictEqual, equal, match, ok } from 'node:assert/strict';
 import { Game, orders } from '../assets/scripts/Game';
-import { Factory, PRODUCTS } from '../assets/scripts/Factory';
+import { Factory, PRODUCTS } from '../assets/scripts/workshop/Factory';
 import { customerCodes, initialBoard } from '../assets/scripts/Config';
-import { quickPartner } from '../assets/scripts/OrderPlan';
-import type { Product } from '../assets/scripts/Factory';
+import { quickPartner } from '../assets/scripts/orders/OrderPlan';
+import type { Product } from '../assets/scripts/workshop/Factory';
 
 // Version 1 paid the first two parts on later orders.
 function legacyGame(): Game {
@@ -123,6 +123,41 @@ test('a fresh shop accepts any available customer and allows immediate board ope
     equal(other.factory.info(0).rank, 1);
 });
 
+test('order gold pays for a farm crew and hand-picked corn covers a workshop shortfall', () => {
+    const g = new Game();
+    unsealToSix(g, 0);
+    equal(complete(g, 'R1'), 1050);
+    equal(g.coins, 1325);
+
+    const farm = g.farm, corn = farm.fields[0];
+    const stand = (action: 'build' | 'team' | 0 | 1) => {
+        const station = corn.stations.find(s => s.action === action)!;
+        farm.player.x = station.x;
+        farm.player.y = station.y;
+    };
+    equal(g.drag(g.withdraw(0, 1), g.withdraw(0, 1)), 'merge');
+    stand('build');
+    ok(g.buildFarm(0));
+    stand(0);
+    ok(farm.hire(0, 0));
+    stand('team');
+    ok(farm.rest(0, 0));
+    stand(1);
+    ok(farm.hire(0, 1));
+    equal(g.coins, 1325 - 48 - 48 - 60);
+    equal(g.blocked(0, 'merge'), '金币不足');
+
+    const before = g.coins;
+    Object.assign(farm.player, corn.gate);
+    for (let i = 0; i < 15; ++i) {
+        farm.control(.2, 0, 1);
+        g.advance(.2, undefined, true);
+    }
+    equal(g.coins, before + corn.gathered);
+    ok(g.buy(0, 'merge'));
+    equal(g.coins, before + corn.gathered - 1200);
+});
+
 // Fund two working lines with real production, board actions and customer payments.
 function opening(onReward = (_amount: number) => {}) {
     const g = new Game();
@@ -210,22 +245,21 @@ test('old motor durations are converted once before offline production', t => {
     deepStrictEqual(JSON.parse(offline.save()).factory, JSON.parse(live.save()).factory);
 });
 
-test('legacy saves shed the retired counter without changing a target, goods or earnings', t => {
+test('legacy saves shed the retired counter and order tracking without changing goods or earnings', t => {
     t.mock.method(Date, 'now', () => 100000);
     const g = opening();
-    g.tracked = 'D1';
     const i = make(g, 0, 4), j = make(g, 0, 4);
     const current = JSON.parse(g.save());
     ok(!('counter' in current.progress));
     for (const tip of [false, true]) {
         const counter = { sold: 1, product: 0, level: 4, tip };
-        const old = { ...current, progress: { ...current.progress, counter } };
+        const old = { ...current, tracked: 'D1', progress: { ...current.progress, counter } };
         const restored = new Game(JSON.stringify(old));
         equal(restored.loadFailed, false);
         deepStrictEqual(JSON.parse(restored.save()), current);
         equal(quickPartner(restored, i), j);
         equal(complete(restored, 'R3'), 2100);
-        equal(restored.tracked, 'D1');
+        ok(!('tracked' in JSON.parse(restored.save())));
         ok(!('counter' in JSON.parse(restored.save()).progress));
     }
 });
@@ -335,7 +369,7 @@ test('v4 in-progress saves retain their goods and earnings, dropping retired fla
     equal(restored.orderList.find(o => o.id === 'Q9')?.needs[0].count, 1);
 });
 
-test('existing v4 shops keep outstanding recipes, material awards and valid order pins after saving', () => {
+test('existing v4 shops keep recipes and material awards after dropping order tracking', () => {
     const data = JSON.parse(opening().save());
     data.v = 4; data.parts = [0,0,0,0,0];
     data.factory.version = 5;
@@ -346,7 +380,7 @@ test('existing v4 shops keep outstanding recipes, material awards and valid orde
     let g = new Game(JSON.stringify(data));
     for (let i = 0; i < 2; i++) {
         equal(g.loadFailed, false);
-        equal(g.tracked, 'B3');
+        ok(!('tracked' in JSON.parse(g.save())));
         equal(g.orderList.find(o => o.id === 'B3')?.amount, 4);
         equal(g.orderList.find(o => o.id === 'Q9')?.needs[0].count, 2);
         g = new Game(g.save());
@@ -354,27 +388,25 @@ test('existing v4 shops keep outstanding recipes, material awards and valid orde
     const before = g.storedMaterials;
     complete(g, 'B3');
     equal(g.storedMaterials, before + 4);
-    equal(g.tracked, undefined);
-    data.tracked = 'J1';
-    equal(new Game(JSON.stringify(data)).tracked, undefined);
     data.progress.orderBook = 4;
     ok(new Game(JSON.stringify(data)).loadFailed);
 });
 
-test('order protection accounts for surplus goods and unsealing only for a selected order', () => {
+test('the same goods can be used for a merge or unseal after loading a previously tracked order', () => {
     const g = new Game();
     unsealToSix(g, 0);
     const six = g.board.findIndex(cell => cell?.kind === 'goods' && cell.level === 6);
     g.board[7] = null; // make the original level-six seal visible
-    const [target] = g.current();
-    equal(g.orderLoss(six, 0, target)?.action, 'unseal');
-    equal(g.orderLoss(six, 16, target), undefined);
     const spare = make(g, 0, 6);
-    equal(g.orderLoss(six, 0, target), undefined);
-    equal(g.orderLoss(six, spare), undefined);
-    equal(g.orderLoss(six, spare, target)?.before, 1);
-    make(g, 0, 6);
-    equal(g.orderLoss(six, spare, target), undefined);
+    const saved = JSON.stringify({ ...JSON.parse(g.save()), tracked: 'R1' });
+    for (const [to, action] of [[spare, 'merge'], [0, 'unseal']] as const) {
+        const restored = new Game(saved);
+        ok(!restored.loadFailed);
+        equal(restored.drag(six, to), action);
+        equal(restored.board[six], null);
+        equal(restored.board[to]?.level, 7);
+        ok(!('tracked' in JSON.parse(restored.save())));
+    }
 });
 
 test('open product lines expose all motors and warehouse upgrades', () => {
@@ -468,7 +500,7 @@ test('v2 resumes both partial and finished 14-order saves without losing unlocks
         const data = trialSave(graduated);
         let g = new Game(JSON.stringify(data));
         equal(g.loadFailed, false);
-        equal(JSON.parse(g.save()).v, 6);
+        equal(JSON.parse(g.save()).v, 7);
         g = new Game(g.save());
         deepStrictEqual(g.board, data.board);
         equal(g.storedMaterials,data.done.length*4);
@@ -871,7 +903,7 @@ test('a new game clears every seal, earns six rank-six machines and serves all 9
     resume();
     equal(g.regularDone, 90);
     equal(g.done.length, 96);
-    ok(g.farm.fields.every(field=>!field.brush.length && field.gathered>0));
+    ok(g.farm.fields.every(field=>field.open && field.gathered>0));
     equal(fixedGold, 1878600);
     ok(albumGold > 0);
     deepStrictEqual(g.current(), []);

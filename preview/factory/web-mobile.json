@@ -1,9 +1,0 @@
-{
-  "platform": "web-mobile",
-  "outputName": "web-mobile",
-  "debug": false,
-  "md5Cache": false,
-  "startScene": "5d3a6741-5aa6-40ed-8e9e-b1e717257284",
-  "mainBundleCompressionType": "merge_dep",
-  "packages": { "web-mobile": { "orientation": "auto" } }
-}

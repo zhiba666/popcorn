@@ -3,12 +3,19 @@ import { readFileSync } from 'node:fs';
 import { atlas } from '../assets/scripts/Paint';
 import { decorated } from '../assets/scripts/Decor';
 import type { Drawing, SkinAtlas } from '../assets/scripts/Decor';
-import type { Point } from '../assets/scripts/FactoryMap';
+import { inlineArt } from '../assets/scripts/ArtBundles';
+import type { Point } from '../assets/scripts/workshop/FactoryMap';
 
-export const index: SkinAtlas = JSON.parse(readFileSync('assets/board/atlas.json', 'utf8'));
+export const boardArt: SkinAtlas = JSON.parse(readFileSync('assets/board/atlas.json', 'utf8'));
+export const workshopArt: SkinAtlas = JSON.parse(readFileSync('assets/workshop/atlas.json', 'utf8'));
+export const resourcesArt: SkinAtlas = JSON.parse(readFileSync('assets/resources/atlas.json', 'utf8'));
+export const productionArt: SkinAtlas = JSON.parse(readFileSync('assets/production/atlas.json', 'utf8'));
+export const bundleArt = { resources: resourcesArt, board: boardArt, workshop: workshopArt,
+    production: productionArt, collection: inlineArt.collection!, farm: inlineArt.farm!, 'farm-extra': inlineArt['farm-extra']! };
+export const index: SkinAtlas = { ...resourcesArt, ...productionArt, ...boardArt, ...workshopArt };
 
 // Exercise the actual painter installed on the Cocos stage, including masks and crop coordinates.
-export function recorder() {
+export function recorder(extraArt: SkinAtlas = {}) {
     let shift = 0, masks = 0;
     const labels = new Map<string, Point>(), images: string[] = [];
     const sprites: {sprite: string; x: number; y: number; width: number}[] = [];
@@ -17,7 +24,7 @@ export function recorder() {
         sprites.push({sprite, x, y: y + shift, width});
     }
     const stage: Drawing = {
-        entry(id) { ok(index[id], id); return index[id]; },
+        entry(id) { const entry = index[id] ?? extraArt[id]; ok(entry, id); return entry; },
         image(id, x, y, w, h, alpha, angle, flip, slice, crop) {
             const [,,a,b] = this.entry(id).rect;
             ok(Number.isFinite(x + y + w + h) && w > 0 && h > 0, id);
@@ -36,12 +43,16 @@ export function recorder() {
             try { draw(); } finally { shift = previous; }
         },
         clip(x, y, w, h, draw) { draw(decorated(this)); },
-        reveal(points, width, draw) { ok(points.length >= 2 && width > 0); ++masks; draw(this); },
+        reveal(points, width, draw) {
+            ok(width >= 0 && points.length >= (width ? 2 : 3));
+            ++masks;
+            draw(this);
+        },
         box() {}, path() {},
     };
     const p = decorated(stage);
     return {
-        p, images, labels, sprites,
+        p, stage, images, labels, sprites,
         get masks() { return masks; },
         get offset() { return shift; },
         clear() { labels.clear(); images.length = 0; sprites.length = 0; masks = 0; },

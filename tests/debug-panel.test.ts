@@ -1,0 +1,84 @@
+import { test } from 'node:test';
+import { deepStrictEqual, equal, ok } from 'node:assert/strict';
+import { Game } from '../assets/scripts/Game';
+import { Play } from '../assets/scripts/Play';
+import { DebugPanel } from '../assets/scripts/ui/DebugPanel';
+import { H, Viewport, W } from '../assets/scripts/Viewport';
+import { recorder } from './cocosDrawing';
+
+function screen(extra: number) {
+    const viewport = new Viewport(), r = recorder(), saves: string[] = [];
+    if (extra) viewport.fitDouyin(W, H + extra);
+    const play = new Play({ save(data) { saves.push(data); }, music() {}, sound() {} }, undefined, viewport);
+    const panel = new DebugPanel(play, viewport);
+    function draw(visible = true) {
+        r.clear();
+        panel.render(r.stage, visible);
+        equal(r.images.length, 0, 'The farm must not depend on the shop atlas');
+    }
+    function point(label: string) {
+        const pos = r.labels.get(label);
+        ok(pos, label);
+        return [pos[0], pos[1] * H / (H + extra)] as const;
+    }
+    function tap(label: string) {
+        const [x, y] = point(label);
+        ok(panel.down(x, y), label);
+        panel.up(x, y);
+        draw();
+    }
+    draw();
+    return { panel, play, saves, draw, tap, point, labels: r.labels };
+}
+
+test('debug entry respects the header, consumes modal touches and cancels drags on tall screens', () => {
+    const { panel, play, draw, tap, point, saves } = screen(466);
+    const entry = point('调试');
+    draw(false);
+    equal(panel.down(...entry), false);
+    draw();
+    equal(panel.down(150, entry[1]), false, 'tapping the balance still reaches the game');
+    tap('调试');
+    ok(panel.opened && panel.down(375, 1280));
+    panel.up(375, 1280);
+    const add = point('+1万');
+    ok(panel.down(...add));
+    panel.move(0, 0);
+    panel.up(...add);
+    equal(play.game.coins, 0);
+    equal(saves.length, 0);
+    tap('+1万');
+    tap('清零');
+    tap('取消');
+    equal(play.game.coins, 10000);
+    tap('清零');
+    tap('确认清零');
+    equal(play.game.coins, 0);
+    tap('×');
+    ok(!panel.capturing);
+    equal(saves.length, 2);
+});
+
+test('the keypad, supply selector and time buttons affect and persist only the selected changes', t => {
+    t.mock.method(Date, 'now', () => 100000);
+    for (const extra of [0, 466]) {
+        const { play, tap, labels, saves } = screen(extra);
+        const g = play.game, before = g.factory.state.supplies.slice();
+        for (const key of ['调试', '自定义', '确认增加', '3', '重输', '9', '0', '退格', '7', '确认增加']) tap(key);
+        equal(g.coins, 97);
+        tap('可可');
+        tap('+10');
+        deepStrictEqual(g.factory.state.supplies, before.map((n, i) => n + (i === 6 ? 10 : 0)));
+        tap('全部');
+        tap('+100');
+        equal(g.factory.state.supplies[6], 110);
+        tap('10 分钟');
+        ok([...labels.keys()].some(s => s.startsWith('快进 10 分钟，入库')));
+        equal(saves.length, 4);
+        const restored = new Game(saves[3]);
+        ok(!restored.loadFailed);
+        equal(restored.farm.clock, 600);
+        equal(restored.farm.coins, 97);
+        deepStrictEqual(restored.factory.state, g.factory.state);
+    }
+});

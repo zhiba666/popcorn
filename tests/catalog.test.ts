@@ -4,9 +4,9 @@ import {
     customerCodes, customerNames, fireGold, maxGoodsLevel, mergeGold, orders, priorOrders, secondOrders, productNames, regularCount,
     starReward, thresholdsFor,
 } from '../assets/scripts/Config';
-import { maxRank, SOUVENIR_BONUS } from '../assets/scripts/Factory';
-import { atlas, goodsArt, goodsBadge, machineArt, portrait, productInk, productTint, stationArt, type Paint } from '../assets/scripts/Paint';
-import { souvenirArt } from '../assets/scripts/SouvenirArt';
+import { maxRank, SOUVENIR_BONUS } from '../assets/scripts/workshop/Factory';
+import { atlas, goodsArt, machineArt, portrait, productInk, productTint, stationArt, type Paint } from '../assets/scripts/Paint';
+import { souvenirArt } from '../assets/scripts/collections/SouvenirArt';
 
 test('each product grade, dispenser, machine, material, keepsake and customer uses its own atlas cell', () => {
     const seen = new Set<string>();
@@ -22,14 +22,12 @@ test('each product grade, dispenser, machine, material, keepsake and customer us
     };
     equal(maxGoodsLevel, 12);
     deepStrictEqual(atlas.harvest, [10, 12]);
-    deepStrictEqual(atlas.badges, [12, 6]);
+    ok(!('badges' in atlas));
     for (let p = 0; p < 6; ++p) {
         for (let level = 1; level <= maxGoodsLevel; ++level) {
             goodsArt(paint, p, level, 0, 0, 80);
             const frame = level <= 10 ? 10 * p + level - 1 : (level === 11 ? 100 : 110) + p;
             ok(seen.has('harvest/' + frame));
-            goodsBadge(paint, p, level, 0, 0, 40);
-            ok(seen.has('badges/' + (12 * p + level - 1)));
         }
         machineArt(paint, p, 0, 0, 80);
         stationArt(paint, p, 0, 0, 256);
@@ -38,7 +36,7 @@ test('each product grade, dispenser, machine, material, keepsake and customer us
     stationArt(paint, 'feed', 0, 0, 256);
     stationArt(paint, 'pack', 0, 0, 256);
     for (let i = 0; i < customerCodes.length; ++i) portrait(paint, i, 0, 0, 160);
-    equal(seen.size, 72 * 2 + 6 + 8 + 24 + 18 + 13);
+    equal(seen.size, 72 + 6 + 8 + 24 + 18 + 13);
     equal(new Set(productInk).size, 6);
     equal(new Set(productTint).size, 6);
 });

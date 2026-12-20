@@ -6,11 +6,13 @@
     "version": "3.8.8"
   },
   "scripts": {
-    "test": "esbuild tests/*.test.ts --bundle --platform=node --tsconfig-raw={} --outdir=temp/tests && node --test \"temp/tests/*.test.js\"",
-    "build": "node preview/build.cjs",
-    "build:douyin": "node preview/build.cjs douyin",
-    "art:farm": "node preview/BakeFarm.cjs",
-    "art": "esbuild preview/Bake.ts --bundle --platform=node --packages=external --tsconfig-raw={} --outfile=temp/bake-atlas.cjs && node temp/bake-atlas.cjs"
+    "test": "esbuild tests/*.test.ts --bundle --platform=node --packages=external --tsconfig-raw={} --outdir=temp/tests && node --test \"temp/tests/*.test.js\"",
+    "build": "node tools/build/build.cjs",
+    "build:douyin": "node tools/build/build.cjs douyin",
+    "art": "esbuild tools/generators/board/generate.ts --bundle --platform=node --packages=external --tsconfig-raw={} --outfile=temp/bake-atlas.cjs && node temp/bake-atlas.cjs",
+    "art:farm": "node tools/generators/farm/generate.cjs",
+    "art:workshop": "node tools/generators/workshop/generate.cjs",
+    "art:all": "npm run art && npm run art:farm && npm run art:workshop"
   },
   "devDependencies": {
     "esbuild": "^0.28.2",

@@ -1,10 +1,9 @@
 import { test } from 'node:test';
 import { deepStrictEqual, equal, ok } from 'node:assert/strict';
 import { Game } from '../assets/scripts/Game';
-import type { Product } from '../assets/scripts/Factory';
+import type { Product } from '../assets/scripts/workshop/Factory';
 import { arrivals, orderWave, orders } from '../assets/scripts/Config';
-import { advancesGoal, choiceReward, competingOrders, machineGoal } from '../assets/scripts/OrderChoice';
-import { planOrder } from '../assets/scripts/OrderPlan';
+import { advancesGoal, choiceReward, machineGoal } from '../assets/scripts/orders/OrderChoice';
 
 function twoLines() {
     const g = new Game();
@@ -120,7 +119,7 @@ function through(stage: number) {
     return g;
 }
 
-test('each customer route can open the next wave without clearing earlier orders or losing a pin', () => {
+test('each customer route can open the next wave without clearing earlier orders', () => {
     for (const stage of [2, 3, 4, 5]) {
         const waves = arrivals.filter(a => a.stage === stage);
         const ids = waves.flatMap(a => a.ids);
@@ -144,11 +143,9 @@ test('each customer route can open the next wave without clearing earlier orders
                 ok(g.current().every(o => !wave.ids.includes(o.id)));
                 const old = g.current().filter(o => o.id !== trigger);
                 ok(old.length);
-                g.tracked = old[0].id;
                 g.done.push(trigger);
                 const next = new Game(g.save());
                 equal(next.loadFailed, false);
-                equal(next.tracked, g.tracked);
                 equal(next.activeWave.index, index + 1);
                 ok(old.every(o => next.current().includes(o)));
                 ok(next.current().some(o => wave.ids.includes(o.id)));
@@ -168,8 +165,9 @@ test('a v4 order book upgraded before the first new delivery keeps its visible c
     const g = new Game(JSON.stringify(data));
     equal(g.loadFailed, false);
     equal(g.activeWave.index, 1);
-    equal(g.tracked, 'R5');
-    equal(new Game(g.save()).tracked, 'R5');
+    ok(g.current().some(o => o.id === 'R5'));
+    deepStrictEqual(new Game(g.save()).current(), g.current());
+    ok(!('tracked' in JSON.parse(g.save())));
 });
 
 test('upgrading an existing order book keeps every visible customer but batches later machines', () => {
@@ -180,17 +178,16 @@ test('upgrading an existing order book keeps every visible customer but batches 
     data.parts = [0,0,0,0,0];
     data.progress.graduated = true;
     data.progress.orderBook = 2;
-    data.tracked = 'R5';
     ok(!g.current().some(o => o.id === 'R5'));
     const old = new Game(JSON.stringify(data));
-    equal(old.tracked, 'R5');
+    ok(old.current().some(o => o.id === 'R5'));
     equal(old.activeWave.index, 1);
     equal(old.orderList.find(o => o.id === 'H1')!.amount, 6);
     old.done.push('N2', 'N3', 'N4');
     old.coins = 42000;
     ok(old.buy(3, 'repair'));
     const restored = new Game(old.save());
-    equal(restored.tracked, 'R5');
+    ok(restored.current().some(o => o.id === 'R5'));
     equal(restored.activeWave.index, 0);
     deepStrictEqual(restored.activeWave.after, ['T2', 'G2']);
     ok(!restored.current().some(o => o.id === 'N5'));
@@ -245,17 +242,24 @@ test('displayed delivery rewards agree with settlement through the last celebrat
     equal(machineGoal(g), undefined);
 });
 
-test('only ready orders sharing insufficient goods compete, in stable order', () => {
+test('each delivery checks the stock still available after earlier deliveries', () => {
     const g = twoLines();
-    const conflicts = () => competingOrders(g, g.current().map(o => planOrder(g, o))).map(o => o.id);
+    const [rabbit, bear, dog, tailor] = ['R3', 'B3', 'D1', 'L1'].map(id => g.current().find(o => o.id === id)!);
     g.board[16] = { kind: 'goods', product: 0, level: 7 };
-    deepStrictEqual(conflicts(), ['R3', 'D1']);
     g.board[17] = { ...g.board[16] };
-    deepStrictEqual(conflicts(), []);
     g.board[18] = { kind: 'goods', product: 1, level: 6 };
-    deepStrictEqual(conflicts(), ['R3', 'B3', 'D1', 'L1']);
-    g.board[23] = { ...g.board[18] };
-    deepStrictEqual(conflicts(), ['R3', 'B3', 'D1']);
-    ok(g.deliver(g.current().find(o => o.id === 'B3')!));
-    deepStrictEqual(conflicts(), ['R3', 'D1']);
+    ok([rabbit, bear, dog, tailor].every(o => g.ready(o)));
+    ok(g.deliver(bear));
+    equal(g.count(0, 7), 1);
+    equal(g.count(1, 6), 0);
+    ok(!g.ready(tailor));
+    ok(g.ready(rabbit) && g.ready(dog));
+    ok(g.deliver(dog));
+    equal(g.count(0, 7), 0);
+    ok(!g.ready(rabbit));
+    const coins = g.coins, materials = g.storedMaterials;
+    ok(!g.deliver(rabbit) && !g.deliver(tailor) && !g.deliver(dog));
+    equal(g.coins, coins);
+    equal(g.storedMaterials, materials);
+    deepStrictEqual(g.done.slice(5), ['B3', 'D1']);
 });

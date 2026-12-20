@@ -1,8 +1,8 @@
 import { test } from 'node:test';
 import { deepStrictEqual, equal, ok } from 'node:assert/strict';
 import { Game, orders } from '../assets/scripts/Game';
-import { PRODUCTS } from '../assets/scripts/Factory';
-import { alternative, celebrationPlan, nextBoardMove, planOrder, prepItem } from '../assets/scripts/OrderPlan';
+import { PRODUCTS } from '../assets/scripts/workshop/Factory';
+import { celebrationPlan, nextBoardMove, planOrder } from '../assets/scripts/orders/OrderPlan';
 
 function plan(game: Game, id: string) {
     const order = game.current().find(o => o.id === id);
@@ -68,10 +68,7 @@ test('order planning leaves a reserved bag alone while making the second one', (
         const move = nextBoardMove(g, plan(g, 'R2'));
         ok(move);
         if (move.action === 'take') ok(g.fire(move.from) >= 0);
-        else {
-            equal(g.orderLoss(move.from, move.to, order), undefined);
-            equal(g.drag(move.from, move.to), move.action);
-        }
+        else equal(g.drag(move.from, move.to), move.action);
     }
     equal(g.board[16]?.level, 6);
     ok(g.deliver(order));
@@ -165,7 +162,7 @@ test('a two-product plan can first free a slot by merging the other product', ()
     }
 });
 
-test('alternatives exclude scarce flavours and blocked boards without reserving or changing the target', () => {
+test('checking each available recipe leaves stock and other orders untouched', () => {
     const g = bothProducts();
     g.advance(600);
     const before = JSON.stringify(g);
@@ -175,33 +172,25 @@ test('alternatives exclude scarce flavours and blocked boards without reserving 
     equal(dog.state, '缺少原料');
     equal(rabbit.state, '可合成');
     equal(fox.state, '可合成');
-    equal(alternative(g, dog, [rabbit, plan(g, 'B2')]), undefined);
-    equal(alternative(g, dog, [dog, rabbit, fox]), fox);
-    equal(alternative(g, rabbit, [fox]), undefined);
     equal(JSON.stringify(g), before);
     leaveSlots(g, 1);
-    equal(alternative(g, plan(g, 'D1'), [plan(g, 'F1')]), undefined);
+    equal(plan(g, 'F1').space, false);
 });
 
-test('side orders can use a spare copy but never recommend spending a finished target item', () => {
+test('one bag counts for multiple customers until someone actually takes delivery', () => {
     const g = bothProducts();
     g.done = ['R1', 'B1', 'R2', 'F1', 'B2'];
     g.board[16] = { kind: 'goods', product: 0, level: 7 };
     g.factory.state.products[1].stock = 0;
-    const target = plan(g, 'B3');
+    const bear = plan(g, 'B3');
     const rabbit = plan(g, 'R3');
-    equal(target.state, '缺少原料');
+    equal(bear.state, '缺少原料');
     equal(rabbit.state, '已齐货');
-    equal(alternative(g, target, [rabbit, plan(g, 'D1')]), undefined);
-    g.board[17] = { ...g.board[16] };
-    equal(alternative(g, plan(g, 'B3'), [rabbit]), rabbit);
-    g.done.push('R3');
-    const larger = plan(g, 'R4');
-    equal(larger.state, '可合成');
-    equal(alternative(g, plan(g, 'B3'), [larger]), undefined);
-    equal(prepItem(g, plan(g, 'B3'), [larger]), undefined);
-    g.board[18] = { ...g.board[16] };
-    equal(alternative(g, plan(g, 'B3'), [larger]), larger);
+    ok(bear.rows.some(r => r.cells.includes(16)));
+    ok(rabbit.rows.some(r => r.cells.includes(16)));
+    ok(g.deliver(rabbit.order));
+    equal(g.board[16], null);
+    ok(plan(g, 'B3').rows.every(r => !r.cells.includes(16)));
 });
 
 test('all 96 recipes agree with live delivery matching at each step of preparation', () => {
@@ -221,7 +210,7 @@ test('all 96 recipes agree with live delivery matching at each step of preparati
         ok(g.deliver(order));
     }
     equal(g.done.length, 96);
-    ok(celebrationPlan(g).rows.every(r => !r.shots && !r.steps && !r.nine.count && !r.ten.count));
+    ok(celebrationPlan(g).rows.every(r => !r.nine.count && !r.ten.count));
 });
 
 function celebration(rank: number) {
@@ -236,17 +225,17 @@ function celebration(rank: number) {
     return g;
 }
 
-test('restock hints never send the player to a feast course that has not opened', () => {
+test('a later feast recipe with enough ingredients stays unavailable until the first delivery', () => {
     const g = celebration(6);
     const stock = g.factory.state.products;
     stock[0].stock = stock[1].stock = 0;
     stock[2].stock = stock[3].stock = 32;
-    const active = () => g.current().map(o => planOrder(g, o));
+    const active = () => g.current().map(o => o.id);
     equal(planOrder(g, orders.find(o => o.id === 'J2')!).state, '可合成');
-    equal(prepItem(g, plan(g, 'J1'), active()), undefined);
+    deepStrictEqual(active(), ['J1']);
     stock[1].stock = 24;
-    const first = plan(g, 'J1');
-    deepStrictEqual(prepItem(g, first, active()), { order: first.order, product: 1, level: 10 });
+    equal(plan(g, 'J1').state, '缺少原料');
+    deepStrictEqual(active(), ['J1']);
 });
 
 test('J1 keeps exact nines, consumes surplus only once and shares seals and stock across levels', () => {
@@ -287,35 +276,27 @@ test('J1–J6 match documented workspace boundaries including all six products',
     }
 });
 
-test('celebration forecast uses remaining recipes, real board occupancy and a single shared stock pool', () => {
+test('celebration supplies count finished goods once and cap each grade at remaining demand', () => {
     equal(celebrationPlan(bothProducts()).rows.length, 0);
-    const early = celebration(1);
-    early.board[15] = { kind: 'seal', product: 0, level: 1 };
-    const [blocked, rankOne] = celebrationPlan(early).rows;
-    ok(blocked.sealBlocked);
-    equal(blocked.shots, 1791);
-    deepStrictEqual([rankOne.shots, rankOne.steps, rankOne.savedShots, rankOne.savedSteps],
-        [1792, 1788, 896, 896]);
-
     const g = celebration(6);
-    g.factory.state.products[0].stock = 9;
-    for (const [product, level] of [[0, 10], [0, 10], [0, 9], [1, 10], [1, 10], [1, 10], [2, 10]])
+    for (const [product, level] of [[0, 10], [0, 10], [0, 9], [0, 9], [1, 10], [1, 10], [1, 10], [2, 10]])
         g.board[g.board.indexOf(null)] = { kind: 'goods', product, level };
     const before = JSON.stringify(g);
     const prep = celebrationPlan(g);
     equal(JSON.stringify(g), before);
-    deepStrictEqual([prep.currentSlots, prep.otherSlots, prep.free], [3, 4, 50]);
+    equal(prep.rows.length, PRODUCTS.length);
     const [original, caramel] = prep.rows;
+    deepStrictEqual(original.nine, { count: 1, have: 1, missing: 0 });
     deepStrictEqual(original.ten, { count: 3, have: 2, missing: 1 });
-    deepStrictEqual([original.shots, original.steps, original.missing, original.savedShots], [16, 15, 7, 8]);
     deepStrictEqual(caramel.nine, { count: 1, have: 0, missing: 1 });
-    equal(caramel.shots, 8);
+    deepStrictEqual(caramel.ten, { count: 3, have: 3, missing: 0 });
     g.board[g.board.indexOf(null)] = { kind: 'goods', product: 1, level: 9 };
     ok(g.deliver(plan(g, 'J1').order));
     const after = celebrationPlan(g);
-    deepStrictEqual([after.currentSlots, after.otherSlots, after.free], [1, 3, 53]);
+    deepStrictEqual(after.rows[0].nine, { count: 0, have: 0, missing: 0 });
     deepStrictEqual(after.rows[0].ten, { count: 2, have: 1, missing: 1 });
     deepStrictEqual(after.rows[1].nine, { count: 0, have: 0, missing: 0 });
+    deepStrictEqual(after.rows[2].ten, prep.rows[2].ten);
 });
 
 test('levels eleven and twelve can be planned without spending them on old tickets', () => {
@@ -364,8 +345,8 @@ test('gold rank seven is optional, requires the whole neighbourhood and halves t
     ok(new Game(JSON.stringify(saved)).loadFailed);
     const restored = new Game(g.save());
     ok(!restored.loadFailed);
-    ok(celebrationPlan(restored).rows.every(r => !r.savedShots && r.rank === 7));
     for (const p of PRODUCTS) {
+        equal(restored.factory.info(p).rank, 7);
         const source = restored.board.findIndex(c => c?.kind === 'source' && c.product === p);
         const cell = restored.fire(source);
         equal(restored.board[cell]?.level, 7);

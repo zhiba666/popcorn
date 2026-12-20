@@ -1,6 +1,8 @@
 import type { Paint, Surface } from './Paint';
 
 export const cocoa = '#59301d', leaf = '#10634f', caramel = '#89471e', ivory = '#fff8df';
+export const ink = '#64361e', honey = '#ffcb56', cream = '#fff6d7', green = '#187765';
+export type Hit = (x: number, y: number, w: number, h: number, run: () => void) => void;
 const base: Record<Surface, string> = {
     paper: '#fff7df', gold: '#ffca50', mint: '#178267', berry: '#bc4431',
     disabled: '#dec8a2', ledger: '#fff3ce', frame: '#e39a4b', counter: '#a65d31', rail: '#803d21',
@@ -26,6 +28,26 @@ export function action(p: Paint, text: string, x: number, y: number, w: number, 
         p.text(text, x + w / 2, y + h / 2 + 2, size, tone === 'mint' ? '#125538' : '#992c11', true, 'center', w - 20);
     p.text(text, x + w / 2, y + h / 2, size, tone === 'gold' || tone === 'disabled' ? cocoa : '#fffef0',
         true, 'center', w - 20);
+}
+
+// The on/off switches use the disabled colour for the off state and stay tappable.
+export function button(p: Paint, hit: Hit, label: string, x: number, y: number, w: number, h: number,
+                       run: () => void, enabled = true, size = 26, style?: 'danger') {
+    action(p, label, x, y, w, h, !enabled ? 'disabled' : style === 'danger' ? 'berry' : 'mint', size);
+    hit(x, y, w, h + 5, run);
+}
+
+export function icon(p: Paint, i: number, x: number, y: number, w: number, opacity = 1) {
+    p.art('icons', i, x, y, w, w, opacity);
+}
+
+export function tag(p: Paint, label: string, x: number, y: number, w: number, fill = ink, size = 21) {
+    if (p.shop) {
+        p.box(x - w / 2 - 2, y - 16, w + 4, 34, 16, '#5926078c');
+        p.box(x - w / 2 - 1, y - 16, w + 2, 32, 15, '#fff3be');
+    }
+    p.box(x - w / 2, y - 15, w, 30, 14, fill);
+    p.text(label, x, y + 1, size, '#fff9e3');
 }
 
 export function paper(p: Paint, x: number, y: number, w: number, h: number) {

@@ -1,13 +1,13 @@
 import { test } from 'node:test';
 import { deepStrictEqual, equal, ok } from 'node:assert/strict';
 import { fireGold, mergeGold, starReward } from '../assets/scripts/Config';
-import { Factory, PRODUCTS } from '../assets/scripts/Factory';
-import type { Product } from '../assets/scripts/Factory';
+import { Factory, PRODUCTS } from '../assets/scripts/workshop/Factory';
+import type { Product } from '../assets/scripts/workshop/Factory';
 import { Game, orders } from '../assets/scripts/Game';
-import { choiceReward } from '../assets/scripts/OrderChoice';
-import { planOrder } from '../assets/scripts/OrderPlan';
+import { choiceReward } from '../assets/scripts/orders/OrderChoice';
+import { planOrder } from '../assets/scripts/orders/OrderPlan';
 import { Play } from '../assets/scripts/Play';
-import { cx, cy } from '../assets/scripts/BoardMotion';
+import { cx, cy } from '../assets/scripts/board/BoardMotion';
 import type { Paint } from '../assets/scripts/Paint';
 
 // A pre-collection free-play save, with the low seals already cleared.

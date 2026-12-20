@@ -1,15 +1,13 @@
 import type { FactorySurface, Paint, Sheet, ShopPart, Surface } from './Paint';
-import type { Point } from './FactoryMap';
-import { drawWorkshop, previewChamber } from './WorkshopView';
+import type { Point } from './workshop/FactoryMap';
+import { drawWorkshop, previewChamber } from './workshop/WorkshopView';
 
 type Rect = [number, number, number, number];
-export type AtlasEntry = { page: string; rect: Rect; world?: Rect };
+export type AtlasEntry = { page: string; rect: Rect; world?: Rect; corner?: number };
 export type SkinAtlas = Record<string, AtlasEntry>;
 
-// Shop pages also hold the shared UI. The remaining pages are only used inside the factory.
-export function texturePages(index: SkinAtlas, bundle: 'board' | 'workshop') {
-    return new Set(Object.values(index).map(entry => entry.page)
-        .filter(page => page.startsWith('shop') === (bundle === 'board')));
+export function texturePages(index: SkinAtlas) {
+    return new Set(Object.values(index).map(entry => entry.page));
 }
 
 // A source inset and the target corner size are independent. A zero Y inset
@@ -136,8 +134,12 @@ function glints(p: Drawing, x: number, y: number, radius: number, phase: number)
 export function decorated(p: Drawing): Paint {
     return {
         box: p.box.bind(p), path: p.path!.bind(p), clip: p.clip.bind(p), translated: p.translated!.bind(p),
-        art: (sheet, i, x, y, w, h = w, opacity = 1) => sheet === 'tiles' ?
-            p.image('tile' + i, x, y, w, h, opacity) : p.art(sheet, i, x, y, w, h, opacity),
+        art(sheet, i, x, y, w, h = w, opacity = 1) {
+            if (sheet === 'tiles') return p.image('tile' + i, x, y, w, h, opacity);
+            // The farm tab and loading screens share one icon with the production grid.
+            if (sheet === 'harvest' && i === 79) return p.image('harvest79', x, y, w, h, opacity);
+            p.art(sheet, i, x, y, w, h, opacity);
+        },
         text(s, x, y, size, color, bold, align, maxWidth) {
             if (s === '✦') return star(p, x, y, size, color);
             if (s === '✓') return p.path!([[x - size * .33, y], [x - size * .09, y + size * .23],
@@ -149,6 +151,11 @@ export function decorated(p: Drawing): Paint {
         factorySurface: (...args) => hardware(p, ...args),
         glints: (...args) => glints(p, ...args),
         workshop: scene => drawWorkshop(p, scene),
+        workshopArt(key, x, y, w, h) {
+            const id = 'works/' + key, { corner } = p.entry(id);
+            if (corner) panel(p, id, x - w / 2, y - h / 2, w, h, corner, corner * .65);
+            else p.image(id, x, y, w, h);
+        },
         mergerPreview: (...args) => previewChamber(p, ...args),
     };
 }
