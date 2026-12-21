@@ -123,35 +123,36 @@ test('a fresh shop accepts any available customer and allows immediate board ope
     equal(other.factory.info(0).rank, 1);
 });
 
-test('order gold pays for a farm crew and hand-picked corn covers a workshop shortfall', () => {
+test('hand-picked corn funds a workshop upgrade after two repairs and a carrier hire', () => {
     const g = new Game();
     unsealToSix(g, 0);
     equal(complete(g, 'R1'), 1050);
     equal(g.coins, 1325);
 
     const farm = g.farm, corn = farm.fields[0];
-    const stand = (action: 'build' | 'team' | 0 | 1) => {
-        const station = corn.stations.find(s => s.action === action)!;
+    const stand = (action: 'build' | 1, area = 0) => {
+        const station = farm.fields[area].stations.find(s => s.action === action)!;
         farm.player.x = station.x;
         farm.player.y = station.y;
     };
     equal(g.drag(g.withdraw(0, 1), g.withdraw(0, 1)), 'merge');
     stand('build');
     ok(g.buildFarm(0));
-    stand(0);
-    ok(farm.hire(0, 0));
-    stand('team');
-    ok(farm.rest(0, 0));
+    equal(g.drag(g.withdraw(0, 1), g.withdraw(0, 1)), 'merge');
+    stand('build', 2);
+    ok(g.buildFarm(2));
     stand(1);
     ok(farm.hire(0, 1));
-    equal(g.coins, 1325 - 48 - 48 - 60);
+    equal(g.coins, 1325 - 48 - 110 - 60);
     equal(g.blocked(0, 'merge'), '金币不足');
 
     const before = g.coins;
     Object.assign(farm.player, corn.gate);
-    for (let i = 0; i < 15; ++i) {
-        farm.control(.2, 0, 1);
-        g.advance(.2, undefined, true);
+    for (const [dx, dy, steps] of [[0, 1, 15], [1, 0, 7], [0, -1, 12]]) {
+        for (let i = 0; i < steps; ++i) {
+            farm.control(.2, dx, dy);
+            g.advance(.2, undefined, true);
+        }
     }
     equal(g.coins, before + corn.gathered);
     ok(g.buy(0, 'merge'));
@@ -325,25 +326,6 @@ test('gold promotion checks the live price, is atomic on failure and cannot char
     equal(new Game(g.save()).storedMaterials,materials);
 });
 
-test('restock offers follow real jams and respect the wallet and seals', () => {
-    const g = legacyGame();
-    g.coins = 2000;
-    while (g.factory.take(0)) {}
-    g.advance(1.2);
-    equal(g.restockOffer(0, 1), undefined);
-    equal(g.restockOffer(0, 5), 'speed');
-    ok(g.buy(0, 'speed'));
-    g.coins = 8000;
-    ok(g.buy(0, 'pack'));
-    g.advance(g.factory.nextArrival(0)!);
-    equal(g.restockOffer(0, 5), 'merge');
-    equal(g.drag(g.fire(31), 15), 'unseal');
-    g.coins=1000;
-    equal(g.restockOffer(0, 5), 'rank');
-    ok(g.buy(0, 'rank'));
-    equal(g.restockOffer(0, 5), undefined);
-});
-
 test('v4 in-progress saves retain their goods and earnings, dropping retired flags on resave', () => {
     const g = new Game();
     unsealToSix(g, 0);
@@ -508,7 +490,7 @@ test('v2 resumes both partial and finished 14-order saves without losing unlocks
         equal(g.factory.state.version, 6);
         equal(g.factory.info(graduated ? 1 : 0).stock, graduated ? 23 : 16);
         equal(g.coins, data.coins);
-        equal(g.hasCreated(0, 6), true);
+        ok(!('discoveries' in JSON.parse(g.save())));
         equal(g.factory.state.products.length, 6);
         equal(g.unlocked(2, 'merge'), false);
         equal(g.unlocked(2, 'capacity'), false);
@@ -655,15 +637,15 @@ test('first customer advances live production once; repair still needs 1,000 coi
     equal(g.productionBonusSeconds(fox), 0);
     equal(g.productionBonusSeconds(rabbit), 60);
     equal(g.deliver(rabbit), false);
-    equal(g.lastProductionReward, null);
     equal(g.factory.info(0).stock, 8);
     unsealToSix(g, 0);
     g.advance(16);
+    const beforeStock = g.factory.totalStock;
     const beforeReward = new Factory(g.factory.state);
     beforeReward.advance(60);
     ok(g.deliver(rabbit));
     equal(g.coins, 1325);
-    deepStrictEqual(g.lastProductionReward, { seconds: 60, added: 2 });
+    equal(g.factory.totalStock - beforeStock, 2);
     equal(g.factory.info(0).stock, 5);
     equal(g.factory.nextArrival(), beforeReward.nextArrival());
     equal(g.productionBonusSeconds(rabbit), 0);
@@ -688,7 +670,6 @@ test('first two distinct customers count across saves and advance both lines tog
     saved.at += 60_000; // Ignore wall time during the round trip.
     g = new Game(JSON.stringify(saved));
     equal(g.loadFailed, false);
-    equal(g.lastProductionReward, null);
     deepStrictEqual(JSON.parse(g.save()).factory, saved.factory);
     g.coins = 1000;
     ok(g.buy(1, 'repair'));
@@ -699,15 +680,12 @@ test('first two distinct customers count across saves and advance both lines tog
     g.advance(g.factory.nextArrival(1)! - 1);
     const expected = new Factory(g.factory.state);
     expected.advance(60);
-    const delta = expected.totalStock - g.factory.totalStock;
     ok(expected.info(0).stock > g.factory.info(0).stock);
     ok(expected.info(1).stock > g.factory.info(1).stock);
     complete(g, 'F1');
     deepStrictEqual(g.factory.state, expected.state);
-    deepStrictEqual(g.lastProductionReward, { seconds: 60, added: delta });
     equal(g.productionBonusSeconds(orders[0]), 0);
     complete(g, 'R1');
-    equal(g.lastProductionReward, null);
 });
 
 test('a full warehouse consumes the reward without carrying it to a repeat order', () => {
@@ -717,10 +695,9 @@ test('a full warehouse consumes the reward without carrying it to a repeat order
     g.advance(3600);
     equal(g.factory.info(0).stock, 64);
     complete(g, 'R1');
-    deepStrictEqual(g.lastProductionReward, { seconds: 60, added: 0 });
+    equal(g.factory.info(0).stock, 64);
     equal(g.productionBonusSeconds(orders[1]), 0);
     complete(g, 'R2');
-    equal(g.lastProductionReward, null);
     equal(g.factory.info(0).stock, 0);
     equal(g.factory.nextArrival(), 56.5);
     equal(g.productionBonusSeconds(orders[4]), 60);
@@ -830,16 +807,9 @@ test('a returning feast player keeps ranks without a new currency award', t => {
 
 test('a new game clears every seal, earns six rank-six machines and serves all 96 orders', t => {
     t.mock.method(Date, 'now', () => 100000);
-    let fixedGold = 0, albumGold = 0;
+    let fixedGold = 0;
     let g = opening(reward => fixedGold += reward);
-    const serve = (id: string) => {
-        const order = g.current().find(o => o.id === id)!;
-        const paid = complete(g, id);
-        // Filling the order may just have unlocked another album bonus.
-        const bonus = Math.round(order.gold * (100 + g.factory.bonus(0)) / 100) - order.gold;
-        albumGold += bonus;
-        fixedGold += paid - bonus;
-    };
+    const serve = (id: string) => { fixedGold += complete(g, id); };
     const resume = () => {
         const restored = new Game(g.save());
         equal(restored.loadFailed, false);
@@ -905,7 +875,6 @@ test('a new game clears every seal, earns six rank-six machines and serves all 9
     equal(g.done.length, 96);
     ok(g.farm.fields.every(field=>field.open && field.gathered>0));
     equal(fixedGold, 1878600);
-    ok(albumGold > 0);
     deepStrictEqual(g.current(), []);
     for (const code of customerCodes) equal(g.stars(code), 5);
     equal(g.factory.state.pack, 1);
@@ -970,7 +939,7 @@ test('upgrade and repair checks do not spend resources on blocked purchases', ()
     equal(source(g, 1), item);
 });
 
-test('old level-ten goods merge to eleven and twelve, preserving coins and first discoveries on reload', () => {
+test('old level-ten goods merge to eleven and twelve, preserving coins and grades on reload', () => {
     const old = legacyGame();
     for (const i of [16, 17, 18, 23]) old.board[i] = { kind: 'goods', product: 0, level: 10 };
     const g = new Game(old.save());
@@ -979,11 +948,11 @@ test('old level-ten goods merge to eleven and twelve, preserving coins and first
     equal(g.coins, 15000);
     equal(g.drag(18, 23), 'merge');
     const pair = new Game(g.save());
-    ok(!pair.loadFailed && pair.hasCreated(0, 11));
+    ok(!pair.loadFailed);
     equal(pair.count(0, 11), 2);
     equal(pair.drag(17, 23), 'merge');
     const result = new Game(pair.save());
-    ok(!result.loadFailed && result.hasCreated(0, 11) && result.hasCreated(0, 12));
+    ok(!result.loadFailed);
     equal(result.count(0, 12), 1);
     equal(result.coins, 15000 * 2 + 37500);
     const bad = JSON.parse(result.save());

@@ -158,119 +158,11 @@
       92
     ]
   },
-  "rgCorn": {
-    "page": "ring-garden",
-    "rect": [
-      4,
-      4,
-      147,
-      160
-    ]
-  },
-  "rgCow": {
-    "page": "ring-garden",
-    "rect": [
-      172,
-      4,
-      160,
-      123
-    ]
-  },
-  "rgCane": {
-    "page": "ring-garden",
-    "rect": [
-      340,
-      4,
-      157,
-      160
-    ]
-  },
-  "rgBerry": {
-    "page": "ring-garden",
-    "rect": [
-      508,
-      4,
-      160,
-      131
-    ]
-  },
-  "rgHazel": {
-    "page": "ring-garden",
-    "rect": [
-      676,
-      4,
-      160,
-      160
-    ]
-  },
-  "rgWheat": {
-    "page": "ring-garden",
-    "rect": [
-      844,
-      4,
-      160,
-      144
-    ]
-  },
-  "rgCocoa": {
-    "page": "ring-garden",
-    "rect": [
-      4,
-      172,
-      160,
-      153
-    ]
-  },
-  "rgSprout": {
-    "page": "ring-garden",
-    "rect": [
-      172,
-      172,
-      160,
-      135
-    ]
-  },
-  "rgHazelBare": {
-    "page": "ring-garden",
-    "rect": [
-      340,
-      172,
-      158,
-      160
-    ]
-  },
-  "rgStubble": {
-    "page": "ring-garden",
-    "rect": [
-      508,
-      172,
-      160,
-      104
-    ]
-  },
-  "rgCocoaBare": {
-    "page": "ring-garden",
-    "rect": [
-      676,
-      172,
-      160,
-      155
-    ]
-  },
-  "rgBerryBare": {
-    "page": "ring-garden",
-    "rect": [
-      844,
-      172,
-      160,
-      137
-    ]
-  },
   "rgRail": {
     "page": "ring-garden",
     "rect": [
       4,
-      340,
+      4,
       160,
       90
     ]
@@ -279,25 +171,16 @@
     "page": "ring-garden",
     "rect": [
       172,
-      340,
+      4,
       160,
       90
-    ]
-  },
-  "rgBrush": {
-    "page": "ring-garden",
-    "rect": [
-      340,
-      340,
-      156,
-      118
     ]
   },
   "rgBush": {
     "page": "ring-garden",
     "rect": [
       508,
-      340,
+      4,
       160,
       111
     ]
@@ -306,7 +189,7 @@
     "page": "ring-garden",
     "rect": [
       676,
-      340,
+      4,
       160,
       93
     ]
@@ -315,7 +198,7 @@
     "page": "ring-garden",
     "rect": [
       844,
-      340,
+      4,
       160,
       133
     ]
@@ -324,7 +207,7 @@
     "page": "ring-garden",
     "rect": [
       4,
-      508,
+      172,
       160,
       137
     ]
@@ -333,25 +216,16 @@
     "page": "ring-garden",
     "rect": [
       172,
-      508,
+      172,
       160,
       137
-    ]
-  },
-  "rgSign": {
-    "page": "ring-garden",
-    "rect": [
-      340,
-      508,
-      134,
-      160
     ]
   },
   "rgFlowers": {
     "page": "ring-garden",
     "rect": [
-      508,
-      508,
+      340,
+      172,
       160,
       126
     ]
@@ -359,44 +233,26 @@
   "rgRack": {
     "page": "ring-garden",
     "rect": [
-      676,
       508,
+      172,
       160,
       123
-    ]
-  },
-  "rgSoil": {
-    "page": "ring-ground",
-    "rect": [
-      4,
-      4,
-      676,
-      435
     ]
   },
   "rgApron": {
     "page": "ring-ground",
     "rect": [
-      692,
+      4,
       4,
       671,
       419
-    ]
-  },
-  "rgTurf": {
-    "page": "ring-ground",
-    "rect": [
-      4,
-      454,
-      673,
-      433
     ]
   },
   "rgDirt": {
     "page": "ring-ground",
     "rect": [
       692,
-      454,
+      4,
       674,
       425
     ]
@@ -405,7 +261,7 @@
     "page": "ring-ground",
     "rect": [
       4,
-      904,
+      454,
       560,
       255
     ]
@@ -414,7 +270,7 @@
     "page": "ring-ground",
     "rect": [
       692,
-      904,
+      454,
       560,
       117
     ]
@@ -422,8 +278,8 @@
   "rgTree": {
     "page": "ring-garden",
     "rect": [
-      844,
-      508,
+      676,
+      172,
       224,
       220
     ]

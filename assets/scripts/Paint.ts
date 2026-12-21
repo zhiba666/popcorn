@@ -3,14 +3,16 @@ import type { Vibrate } from './engine/Vibration';
 import type { HarvestKind } from './farm/Farm';
 import type { Point, Scenery } from './workshop/FactoryMap';
 
+// Six product rows and two material rows precede the extra grades.
+const gradesPerRow = 10, highGradeRow = 8;
+
 /** Design coordinates use a 750 x 1334 stage, origin top left. Images and text default to centered. */
 export const atlas = {
-    harvest: [10, maxGoodsLevel],
+    harvest: [gradesPerRow, highGradeRow + maxGoodsLevel - gradesPerRow],
     customers: [6, 3],
     dispensers: [3, 2],
     stockPlate: [1, 1],
     stockDigits: [10, 1],
-    machines: [4, 3],
     materials: [4, 6],
     keepsakes: [6, 3],
     icons: [4, 4],
@@ -24,9 +26,9 @@ export const productTint = ['#ffe0cf', '#c4f1e7', '#dbefbd', '#ffd5e3', '#e9d8fd
 export type Effect = 'pop' | 'merge' | 'unlock' | 'debut' | 'order' | 'buy' | 'click' | HarvestKind;
 
 export type Surface = 'paper' | 'gold' | 'mint' | 'berry' | 'disabled' | 'ledger' |
-    'frame' | 'counter' | 'rail' | 'slot' | 'sun' | 'shade' | 'shadow' | 'seal';
-export type FactorySurface = Surface | 'plate' | 'stock' | 'ready' | 'locked';
-export type ShopPart = 'ticket' | 'clip' | 'chest' | 'journal' | 'case' | 'cameo' | 'ribbon';
+    'frame' | 'counter' | 'rail' | 'slot' | 'shadow' | 'seal';
+export type FactorySurface = Surface | 'stock' | 'ready' | 'locked';
+export type ShopPart = 'ticket' | 'clip' | 'journal' | 'cameo' | 'ribbon';
 
 export interface Paint {
     workshop?(scene: Scenery): void;
@@ -63,21 +65,16 @@ export function machineArt(p: Paint, product: number, x: number, y: number, w: n
     p.art('dispensers', product, x, y, w, h, opacity);
 }
 
-// Workshop stations have their own layout, including the feed and packing stations.
-export function stationIndex(id: number | 'feed' | 'pack') {
-    return id === 'feed' ? 2 : id === 'pack' ? 3 : id < 2 ? id : 4 + id - 2;
-}
-
+// Plain painters use the line's ingredient and the shared packing icon.
 export function stationArt(p: Paint, id: number | 'feed' | 'pack', x: number, y: number, size: number, opacity = 1) {
-    if(id==='feed')return p.art('harvest',79,x,y,size,size,opacity);
-    p.art('machines', stationIndex(id), x, y, size, size, opacity);
+    if (id === 'pack') return p.art('icons', 12, x, y, size, size, opacity);
+    p.art('harvest', id === 'feed' ? 79 : 73 + id, x, y, size, size, opacity);
 }
 
-// Rows 0–5 hold one product each. Rows 6–9 are reserved for materials and the farm.
-// Additional rows hold one grade each, ordered by product from left to right.
+// Each higher grade has one row, ordered by product from left to right.
 export function goodsFrame(product: number, level: number) {
-    const columns = atlas.harvest[0];
-    return level <= columns ? product * columns + level - 1 : (level - 1) * columns + product;
+    if (level <= gradesPerRow) return product * gradesPerRow + level - 1;
+    return (highGradeRow + level - gradesPerRow - 1) * gradesPerRow + product;
 }
 
 export function goodsArt(p: Pick<Paint, 'art'>, product: number, level: number, x: number, y: number, w: number, opacity = 1, h = w) {

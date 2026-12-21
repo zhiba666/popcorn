@@ -115,7 +115,7 @@ function ground(p: Layer, room: Room, change?: Change) {
     } else draw(p);
   }
   p.layer('packing' + (early ? 'Early' : '') + room.pack);
-  p.layer('storage' + (early && room.store >= 3 ? 'Early' : '') + room.store);
+  p.layer('storage' + room.store);
   const spine = (p: Layer) => p.layer('spine' + room.count);
   if (construction && construction.id % 2 === 0 && construction.age < .45) {
     const head = room.top + 660 * (1 - Math.max(0, construction.age) / .45) - 50;

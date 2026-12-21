@@ -4,6 +4,7 @@ import type { Product } from './Factory';
 // Validate the old reservation ledger before settling it, including the
 // distinction between a partly paid original parts track and a newer one.
 const PRODUCTS: Product[] = [0, 1, 2, 3, 4, 5];
+export const LEGACY_SOUVENIR_BONUS = [0, 5, 10, 20] as const;
 const BATCH = 4;
 const maxRank = 7;
 const OPENING_RATE = [20, 30, 36, 42, 50, 60, 70, 80, 92, 104, 120, 144];
@@ -24,7 +25,6 @@ interface Warehouse {
     rank: number;
     speed: number;
     capacityLevel: number;
-    chanceLevel?: number;
     // A partially paid old rank track must still add up to exactly 120.
     originalParts?: boolean;
     // Per line, completed old batches waiting for that line's last old batch.
@@ -101,7 +101,6 @@ function valid(s: LegacyFactory): boolean {
         if (!w || !Array.isArray(w.held) || !integer(w.held.length, p === 0 ? 1 : 0, 3) ||
             !integer(w.rank, 1, maxRank) || !integer(w.speed, 0, trial ? 2 : legacy ? 6 : PROCESS_RATE.length - 1) ||
             (w.originalParts !== undefined && (legacy || w.originalParts !== true || p < 2 || w.rank < 3)) ||
-            (w.chanceLevel !== undefined && !integer(w.chanceLevel, 0, w.rank >= 3 ? 3 : 0)) ||
             (s.souvenirs && !integer(s.souvenirs[p], 0, w.rank >= 3 ? 3 : 0)) ||
             !integer(w.capacityLevel, 0, CAPACITY.length - 1) ||
             !integer(w.stock, 0, CAPACITY[w.capacityLevel])) return false;
@@ -115,7 +114,7 @@ function valid(s: LegacyFactory): boolean {
         if (!integer(job.line, 0, w.held.length - 1) || !integer(job.rank, 1, w.rank) ||
             // A previous six-product save may still have baseline batches on either opening machine.
             // An active batch may have started before one or more collection upgrades.
-            ![0, 5, 10, 20].some((bonus, stars) => stars <= (s.souvenirs?.[4] ?? 0) &&
+            !LEGACY_SOUVENIR_BONUS.some((bonus, stars) => stars <= (s.souvenirs?.[4] ?? 0) &&
                 (ratings(job.product).some((_, speed) => 60 * BATCH / ratings(job.product)[speed] / (1 + bonus / 100) === job.processSeconds)
                     || OLD_SECONDS.some(seconds => seconds / (1 + bonus / 100) === job.processSeconds))) ||
             !['queue', 'feed', 'process', 'blocked', 'buffer', 'pack'].includes(job.phase) ||
@@ -162,7 +161,6 @@ export function migrateFactory(s: LegacyFactory) {
         stock: w.stock + reserved(s, i as Product),
         speed: fine ? w.speed : (i < 2 ? OLD_OPENING : OLD_OTHER)[w.speed],
         rank: w.rank, capacityLevel: w.capacityLevel,
-        ...(w.chanceLevel !== undefined ? { chanceLevel: w.chanceLevel } : {}),
         ...(w.originalParts || (!fine && i >= 2 && w.rank >= 3 && w.rank < 6) ? { originalParts: true } : {}),
     }));
     const refund = s.products.reduce((n, w) => n + [0, 0, 16000, 81000][w.held.length], 0);

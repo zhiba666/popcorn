@@ -245,7 +245,7 @@ export class Popcorn extends Component implements Host {
             if (!paused) this.farm.tick(dt);
             this.farm.render(this.stage, this.stage.paint);
             if (this.farm.ready) this.play.drawToast(this.stage.paint, paused ? 0 : dt);
-            this.debug?.render(this.stage, this.farm.ready && !this.farm.teamOpen);
+            this.debug?.render(this.stage, this.farm.ready);
             if (paused) this.play.dirty = false;
         } else {
             if (!paused) this.play.tick(dt);

@@ -8,6 +8,7 @@ import { choiceReward } from '../assets/scripts/orders/OrderChoice';
 import { planOrder } from '../assets/scripts/orders/OrderPlan';
 import { Play } from '../assets/scripts/Play';
 import { cx, cy } from '../assets/scripts/board/BoardMotion';
+import { recorder } from './cocosDrawing';
 import type { Paint } from '../assets/scripts/Paint';
 
 // A pre-collection free-play save, with the low seals already cleared.
@@ -70,21 +71,15 @@ function pieces(g: Game, p: Product = 0) {
     return g.board.flatMap(c => c?.kind === 'souvenir' && c.product === p ? [c.level] : []);
 }
 
-test('Pickup unlocks bonuses at grade three, spends one good per shot and keeps guarantees on reload', t => {
+test('Pickup unlocks bonuses at grade three, spends one good per shot and preserves the next random roll on reload', t => {
     t.mock.method(Date, 'now', () => 100000);
-    const g = oldShop();
-    ok(!g.canCollect && !g.buy(0, 'chance'));
+    const g = replay(oldShop(), 42);
+    equal(g.nextDropLevel(0), 0);
     shoot(g, 0);
     equal(g.souvenirUnits(0), 0);
-    ok(g.buy(0, 'rank') && g.canCollect);
-    ok(!g.unlocked(1, 'chance'));
-    g.coins = 3499;
-    ok(!g.buy(0, 'chance'));
-    equal(g.factory.info(0).chance, 30);
-    g.coins++;
-    ok(g.buy(0, 'chance'));
-    equal(g.coins, 0);
-    equal(g.guaranteedDrops(0), 2);
+    ok(g.buy(0, 'rank'));
+    equal(g.nextDropLevel(0), 1);
+    g.coins = 0;
     const stock = g.factory.info(0).stock, empty = g.board.filter(c => !c).length;
     const goods = g.fire(31);
     equal(g.board[goods]?.kind, 'goods');
@@ -92,11 +87,9 @@ test('Pickup unlocks bonuses at grade three, spends one good per shot and keeps 
     equal(g.board.filter(c => !c).length, empty - 2);
     equal(g.factory.info(0).stock, stock - 1);
     equal(g.coins, fireGold[3]);
-    equal(g.guaranteedDrops(0), 1);
+    equal(JSON.parse(g.save()).collection.seed, 1083814273);
     const next = replay(g);
-    equal(next.factory.info(0).chance, 45);
     shoot(next, 0);
-    equal(next.guaranteedDrops(0), 0);
     equal(next.souvenirUnits(0), 2);
     equal(combinePair(next, 0), 2);
     equal(next.collected, 0);
@@ -111,8 +104,8 @@ test('Packing, delivery time skips, forecasts and offline production never roll 
     g.advance(g.factory.nextArrival(0)! - 1); // Ensure the reward actually finishes a pack.
     const before = g.save(), reward = new Game(before);
     reward.board[15] = { kind: 'goods', product: 0, level: 6 };
+    equal(reward.productionBonusSeconds(orders[0]), 60);
     ok(reward.deliver(orders[0]));
-    equal(reward.lastProductionReward?.seconds, 60);
     ok(g.factory.nextArrival(0));
     for (let i = 0; i < 60; ++i) g.advance(1);
     now += 60000;
@@ -126,10 +119,9 @@ test('Packing, delivery time skips, forecasts and offline production never roll 
     offline.advance(86400);
     equal(offline.factory.info(0).stock, 64);
     equal(offline.souvenirUnits(0), 0);
-    equal(offline.guaranteedDrops(0), 2);
 });
 
-test('One slot gives goods only, full board and empty stock consume neither guarantees nor rolls', t => {
+test('One slot gives goods only, full board and empty stock do not consume rolls', t => {
     t.mock.method(Date, 'now', () => 100000);
     const g = replay(oldShop(3), 42);
     const slots = g.board.flatMap((c, i) => c ? [] : [i]);
@@ -140,7 +132,7 @@ test('One slot gives goods only, full board and empty stock consume neither guar
     equal(g.fire(31), -1);
     equal(g.coins, gold + fireGold[3]);
     equal(g.factory.totalStock, stock - 1);
-    equal(g.guaranteedDrops(0), 2);
+    equal(JSON.parse(g.save()).collection.seed, 42);
     equal(g.souvenirUnits(0), 0);
     ok(g.discard(slots[0]) && g.discard(slots[1]));
     equal(g.souvenirUnits(0), 0);
@@ -148,47 +140,56 @@ test('One slot gives goods only, full board and empty stock consume neither guar
     const cell = g.fire(31);
     ok(cell >= 0 && !g.board.includes(null));
     equal(g.factory.totalStock, 0);
-    equal(g.guaranteedDrops(0), 1);
+    equal(JSON.parse(g.save()).collection.seed, 1083814273);
     deepStrictEqual(pieces(g), [1]);
     ok(g.discard(cell) && g.discard(slots[2]));
     equal(g.fire(31), -1);
-    equal(g.guaranteedDrops(0), 1);
+    equal(JSON.parse(g.save()).collection.seed, 1083814273);
     g.advance(86400);
     equal(g.factory.totalStock, 64);
     shoot(g, 0);
-    equal(g.guaranteedDrops(0), 0);
     equal(g.board.filter(c => !c).length, 1);
     shoot(g, 0);
-    equal(JSON.parse(g.save()).collection.seed, 42);
+    equal(JSON.parse(g.save()).collection.seed, 378494188);
     equal(combinePair(g, 0), 2);
     shoot(g, 0);
-    equal(JSON.parse(g.save()).collection.seed, 1083814273);
-    equal(g.souvenirUnits(0), 3);
+    equal(JSON.parse(g.save()).collection.seed, 2479403867);
+    equal(g.souvenirUnits(0), 2);
 });
 
-test('Rolled bonuses follow the selected dispenser and paid probability, independently of refills', t => {
+test('Souvenir rolls use 30% per eligible shot even after loading an upgraded dispenser', t => {
     t.mock.method(Date, 'now', () => 100000);
     const g = oldShop(3, true);
-    shoot(g, 1);
-    deepStrictEqual(pieces(g, 1), [1]);
-    equal(g.guaranteedDrops(0), 2);
-    equal(g.guaranteedDrops(1), 1);
-    shoot(g, 0);
-    shoot(g, 0);
-    const low = replay(g, 400), high = replay(g, 400); // First roll is about 39%.
-    ok(high.buy(0, 'chance'));
-    shoot(low, 0);
-    shoot(high, 0);
-    equal(low.souvenirUnits(0), 2);
-    equal(high.souvenirUnits(0), 3);
-    equal(high.souvenirUnits(1), 1);
-    equal(high.factory.info(0).stock, low.factory.info(0).stock);
-    deepStrictEqual(JSON.parse(high.save()).collection, JSON.parse(low.save()).collection);
+    // Seed 400 misses twice, including after reload, for every dispenser.
+    for (const p of PRODUCTS) {
+        const first = replay(g, 400);
+        shoot(first, p);
+        const second = replay(first);
+        shoot(second, p);
+        equal(second.souvenirUnits(p), 0);
+    }
+    // The first rolls for these seeds are 29.963% and 30.001%.
+    for (const [seed, units] of [[164, 1], [165, 0]]) {
+        const data = JSON.parse(g.save());
+        data.collection.seed = seed;
+        data.collection.guaranteed = PRODUCTS.map(() => 2);
+        data.factory.products[0].chanceLevel = 3;
+        const restored = new Game(JSON.stringify(data));
+        ok(!restored.loadFailed);
+        equal(restored.coins, g.coins);
+        deepStrictEqual(JSON.parse(restored.save()).collection, { seed });
+        ok(!('chanceLevel' in JSON.parse(restored.save()).factory.products[0]));
+        for (const game of [replay(g, seed), restored]) {
+            shoot(game, 0);
+            equal(game.souvenirUnits(0), units);
+            equal(game.souvenirUnits(1), 0);
+        }
+    }
 });
 
 test('Promotion never gives a free piece and future shots complete unmatched lower tiers', t => {
     t.mock.method(Date, 'now', () => 100000);
-    let g = oldShop(3);
+    let g = replay(oldShop(3), 42);
     shoot(g, 0);
     ok(g.buy(0, 'rank') && g.buy(0, 'rank'));
     g.advance(86400);
@@ -206,7 +207,7 @@ test('Promotion never gives a free piece and future shots complete unmatched low
 
 test('The previous warehouse returns to normal and earned materials follow the next eligible pickups', t => {
     t.mock.method(Date, 'now', () => 100000);
-    const data = JSON.parse(oldShop(4).save());
+    const data = JSON.parse(replay(oldShop(4), 42).save());
     const w = data.factory.products[0];
     w.stock = 61;
     w.materials = [1, 2, 1];
@@ -228,10 +229,9 @@ test('The previous warehouse returns to normal and earned materials follow the n
     deepStrictEqual(pieces(next).sort(), [1, 1, 2]);
     equal(next.souvenirUnits(0), 4);
     equal(next.pendingCount(0), 0);
-    equal(next.guaranteedDrops(0), 2);
+    equal(JSON.parse(next.save()).collection.seed, 42);
     shoot(next, 0);
     equal(next.souvenirUnits(0), 6);
-    equal(next.guaranteedDrops(0), 1);
 });
 
 test('Both old queues and overfull warehouses preserve earned drops when only one cell is free', t => {
@@ -252,7 +252,7 @@ test('Both old queues and overfull warehouses preserve earned drops when only on
         const next = replay(g);
         deepStrictEqual(pieces(next), []);
         shoot(next, 0);
-        equal(next.guaranteedDrops(0), 2);
+        equal(JSON.parse(next.save()).collection.seed, save.collection.seed);
         equal(next.pendingCount(0), 0);
         deepStrictEqual(pieces(next), [1]);
     }
@@ -283,7 +283,9 @@ test('Hold rolls once per shot and plays both flights without double counting go
     const reference = new Game(g.save());
     let saved = g.save();
     const sounds: string[] = [];
-    const play = new Play({ save: s => { saved = s; }, sound(s) { sounds.push(s); }, music() {} }, saved);
+    let pulses = 0;
+    const play = new Play({ save: s => { saved = s; }, sound(s) { sounds.push(s); },
+        music() {}, vibrate() { pulses++; } }, saved);
     const paint: Paint = {
         art() {}, box() {}, text() {},
         clip(_x, _y, _w, _h, draw) { draw(paint); },
@@ -291,7 +293,8 @@ test('Hold rolls once per shot and plays both flights without double counting go
     play.render(paint);
     play.down(cx(31), cy(31));
     for (let i = 0; i < 4; ++i) {
-        play.tick(i ? .17 : .37);
+        play.tick(i ? .08 : .25);
+        equal(pulses, i + 1);
         ok(reference.fire(31) >= 0);
         const current = new Game(saved);
         ok(!current.loadFailed);
@@ -311,13 +314,13 @@ test('Hold rolls once per shot and plays both flights without double counting go
     equal(loaded.factory.info(0).stock, 60);
     equal(loaded.coins - g.coins, fireGold[3] * 4);
     equal(sounds.filter(s => s === 'pop').length, 4);
-    equal(loaded.souvenirUnits(0), 4);
+    equal(loaded.souvenirUnits(0), 3);
 });
 
-test('Only manual merges unlock rewards and the finite set stops rolling when complete', t => {
+test('Manual merges record stars without bonuses and the set stops rolling when complete', t => {
     t.mock.method(Date, 'now', () => 100000);
     let g = replay(oldShop(3), 0);
-    ok(g.buy(0, 'chance') && g.buy(0, 'capacity') && g.buy(0, 'capacity'));
+    ok(g.buy(0, 'capacity') && g.buy(0, 'capacity'));
     g.advance(86400);
     equal(g.souvenirUnits(0), 0);
     equal(g.collected, 0);
@@ -330,8 +333,7 @@ test('Only manual merges unlock rewards and the finite set stops rolling when co
         }
         if (n === 62) {
             equal(g.souvenirUnits(0), 64);
-            equal(g.blocked(0, 'chance'), '材料已备齐');
-            ok(!g.buy(0, 'chance'));
+            equal(g.nextDropLevel(0), 0);
             const roll = JSON.parse(g.save()).collection.seed;
             shoot(g, 0);
             equal(JSON.parse(g.save()).collection.seed, roll);
@@ -341,11 +343,10 @@ test('Only manual merges unlock rewards and the finite set stops rolling when co
         if (level > highest && level >= 5) g = replay(g);
         highest = Math.max(highest, level);
         equal(g.collected, Math.max(0, highest - 4));
-        equal(g.factory.bonus(0), [0, 5, 10, 20][g.collected]);
         equal(g.coins, coins);
         if (level !== 6) continue;
         const i = g.board.findIndex(c => c?.kind === 'souvenir' && c.level === 6);
-        ok(!g.hasCreated(0, 6) && !g.ready(orders[0]) && !g.deliver(orders[0]));
+        ok(!g.ready(orders[0]) && !g.deliver(orders[0]));
         equal(planOrder(g, orders[0]).rows[0].have, 0);
         equal(g.previewDrag(i, 0), '');
         ok(!g.discard(i));
@@ -355,96 +356,82 @@ test('Only manual merges unlock rewards and the finite set stops rolling when co
         equal(g.previewDrag(j, i), 'swap');
         g.board[j] = null;
     }
-    equal(g.blocked(0, 'chance'), '已集齐');
+    equal(g.nextDropLevel(0), 0);
     for (let i = 0; i < 12; ++i) ok(g.fire(31) >= 0);
     g.advance(86400);
     equal(g.pendingCount(0), 0);
     ok(!g.board.some(c => c?.kind === 'souvenir'));
     g.board[g.board.indexOf(null)] = { kind: 'goods', product: 0, level: 6 };
-    const before = g.coins, payout = Math.round(orders[0].gold * 1.2) + starReward('R', 1);
+    const before = g.coins, payout = orders[0].gold + starReward('R', 1);
     equal(choiceReward(g, orders[0]).gold, payout);
     ok(g.deliver(orders[0]));
     equal(g.coins - before, payout);
 });
 
-test('Album purchase, board inspection, first and last discovery use live touch controls', t => {
-    t.mock.method(Date, 'now', () => 100000);
-    const fixture = oldShop(6);
-    const slots = fixture.board.flatMap((c, i) => c ? [] : [i]);
-    const initial = fixture.coins;
-    let save = fixture.save();
-    const play = new Play({ save: s => { save = s; }, sound() {}, music() {} }, save);
-    const labels = new Map<string, [number, number]>();
-    const paint: Paint = {
-        art() {}, box() {}, text(s, x, y) { labels.set(s, [x, y]); },
-        clip(_x, _y, _w, _h, draw) { draw(paint); },
-    };
+test('souvenir taps stay silent and a double tap merges only the closest matching piece', () => {
+    const fixture = oldShop(6, true);
+    const pieces = fixture.board;
+    for (const cell of [16, 18, 26]) pieces[cell] = { kind: 'souvenir', product: 0, level: 1 };
+    pieces[17] = { kind: 'souvenir', product: 1, level: 1 };
+    pieces[23] = { kind: 'souvenir', product: 0, level: 3 };
+    const sounds: string[] = [];
+    let saved = '';
+    const play = new Play({ save(s) { saved = s; }, sound(s) { sounds.push(s); }, music() {} }, fixture.save());
+    const art = recorder();
     function draw() {
-        labels.clear();
-        play.tick(.3);
-        play.render(paint);
+        art.clear();
+        play.render(art.p);
+        ok(![...art.labels.keys()].some(s => /珍藏|合成与掉落|丢弃/.test(s)));
     }
-    function tap(label: string) {
-        const xy = labels.get(label);
-        ok(xy, label);
-        play.down(...xy);
-        play.up(...xy);
+    function tap(cell: number) {
+        play.down(cx(cell), cy(cell));
+        play.up(cx(cell), cy(cell));
+        play.tick(.08);
         draw();
     }
     draw();
-    tap('珍藏');
-    tap('老街合影册');
-    tap('30% → 45%');
-    ok(labels.has('45% → 65%'));
-    equal(new Game(save).coins, initial - 3500);
-    tap('×');
-    // One pair of fourth-level parts plus the two earlier discoveries.
-    const data = JSON.parse(save);
-    data.factory.souvenirs = [2, 0, 0, 0, 0, 0];
-    for (const [index, level] of [4, 4, 5, 6].entries())
-        data.board[slots[index]] = { kind: 'souvenir', product: 0, level };
-    const late = new Play({ save: s => { save = s; }, sound() {}, music() {} }, JSON.stringify(data));
-    const cell = (id: number): [number, number] => [cx(slots[id]), cy(slots[id])];
-    late.render(paint);
-    late.down(...cell(0));
-    late.up(...cell(0));
-    late.render(paint);
-    ok(labels.has('4级 · 装订中的相册') && labels.has('合成与掉落'));
-    const more = labels.get('合成与掉落')!;
-    late.down(...more); late.up(...more);
-    labels.clear(); late.render(paint);
-    ok(labels.has('暂停产出'));
-    const close = labels.get('×')!;
-    late.down(...close); late.up(...close);
-    for (let i = 0; i < 3; ++i) {
-        late.render(paint);
-        late.down(...cell(i));
-        late.move(...cell(i + 1));
-        late.up(...cell(i + 1));
-        late.tick(.3);
-    }
-    labels.clear();
-    late.render(paint);
-    ok(labels.has('全套集齐'));
-    ok(labels.has('订单基础金币 +20%'));
-    // A discovery uses the lower hint line, so tapping a customer is always safe.
-    ok(labels.get('全套集齐')![1] > 1150);
-    late.down(96, 143);
-    late.up(96, 143);
-    labels.clear();
-    late.render(paint);
-    ok(labels.has('东街第一站'));
-    const reloaded = new Game(save);
-    equal(reloaded.factory.bonus(0), 20);
-    equal(reloaded.factory.info(0).chance, 45);
-    ok(!reloaded.board.some(c => c?.kind === 'souvenir'));
+    tap(16);
+    play.tick(.5);
+    tap(16);
+    tap(17);
+    tap(17);
+    tap(16);
+    equal(saved, '');
+    deepStrictEqual(sounds, []);
+    deepStrictEqual(play.game.board, pieces);
+    tap(16);
+    deepStrictEqual(sounds, ['merge']);
+    const restored = new Game(saved);
+    ok(!restored.loadFailed);
+    deepStrictEqual(restored.board[16], { kind: 'souvenir', product: 0, level: 2 });
+    equal(restored.board[18], null);
+    for (const cell of [17, 23, 26]) deepStrictEqual(restored.board[cell], pieces[cell]);
+    equal(restored.coins, fixture.coins);
 });
 
-test('All 18 entries can be made from rank-six drops; each merge reward uses only its own bracket', t => {
+test('double tapping through grades five to seven saves the collection without a bonus', () => {
+    const fixture = oldShop(6, true);
+    for (let i = 16; i < 24; ++i) fixture.board[i] = { kind: 'souvenir', product: 0, level: 4 };
+    let saved = '';
+    const play = new Play({ save(s) { saved = s; }, sound() {}, music() {} }, fixture.save());
+    for (const cell of [16, 18, 20, 22, 16, 20, 16]) {
+        for (let n = 0; n < 2; ++n) {
+            play.down(cx(cell), cy(cell));
+            play.up(cx(cell), cy(cell));
+            play.tick(.05);
+        }
+    }
+    const restored = new Game(saved);
+    ok(!restored.loadFailed);
+    equal(restored.factory.stars(0), 3);
+    equal(restored.nextDropLevel(0), 0);
+    ok(!restored.board.some(c => c?.kind === 'souvenir'));
+});
+
+test('All 18 entries can be made from rank-six drops; all goods merges still pay the base amount', t => {
     t.mock.method(Date, 'now', () => 100000);
     const g = replay(oldShop(6, true), 42);
     for (const p of PRODUCTS) {
-        ok(g.buy(p, 'chance'));
         for (let i = 0; i < 3; ++i) ok(g.buy(p, 'capacity'));
     }
     g.advance(86400);
@@ -452,8 +439,6 @@ test('All 18 entries can be made from rank-six drops; each merge reward uses onl
         for (let i = 0; i < 100 && g.souvenirUnits(p) < 64; ++i) shoot(g, p);
         equal(g.souvenirUnits(p), 64);
         for (let i = 0; i < 7; ++i) combinePair(g, p);
-        equal(g.mergeReward(8), mergeGold[8] * (p >= 2 ? 1.2 : 1));
-        equal(g.mergeReward(9), mergeGold[9] * (p >= 5 ? 1.2 : 1));
     }
     const saved = replay(g);
     equal(saved.collected, 18);
@@ -461,7 +446,7 @@ test('All 18 entries can be made from rank-six drops; each merge reward uses onl
         const before = saved.coins;
         saved.board[0] = saved.board[1] = { kind: 'goods', product: 0, level };
         equal(saved.drag(0, 1), 'merge');
-        equal(saved.coins - before, Math.round(mergeGold[level + 1] * 1.2));
+        equal(saved.coins - before, mergeGold[level + 1]);
     }
 });
 
@@ -472,7 +457,7 @@ test('celebration machines never skip a manual discovery or corrupt an unfinishe
     ok(g.buy(0, 'rank'));
     equal(g.factory.info(0).rank, 7);
     g.advance(86400);
-    const restored = replay(g);
+    const restored = replay(g, 42);
     equal(restored.factory.stars(0), 0);
     equal(restored.factory.info(0).dropLevel, 4);
     shoot(restored, 0);

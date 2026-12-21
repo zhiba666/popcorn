@@ -19,7 +19,6 @@ interface Tickets {
     menuRow: boolean;
     workshop(): void;
     ending(): void;
-    show(order: Order): void;
     deliver(order: Order): void;
 }
 
@@ -51,11 +50,8 @@ export function drawOrderTickets(p: Paint, g: Game, hit: Hit, view: Tickets) {
         portrait(p, codes.indexOf('J'), 110, mid - 10 * cheer, 131 + 8 * cheer + lift * .2);
         const head = top + 39 + lift * .18;
         p.text(order.title, 207, head, 29, ink, true, 'left', 335);
-        hit(18, top, 714, 153 + lift, () => view.show(order));
         if (state === '已齐货') {
             button(p, hit, '交付', 562, head - 27, 142, 54, () => view.deliver(order), true, 26);
-        } else {
-            p.text('详情  ›', 633, head, 25, green);
         }
         rows.forEach((r, i) => {
             const x = first + i * d;
@@ -70,5 +66,5 @@ export function drawOrderTickets(p: Paint, g: Game, hit: Hit, view: Tickets) {
     }
     const hits = view.strip.draw(p, list, time, feedback, view.food, ticketLift);
     for (const h of hits)
-        hit(h.x, h.y, h.w, h.h, () => h.serve ? view.deliver(h.order) : view.show(h.order));
+        hit(h.x, h.y, h.w, h.h, () => view.deliver(h.order));
 }

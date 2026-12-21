@@ -6,7 +6,7 @@ export type Hit = (x: number, y: number, w: number, h: number, run: () => void) 
 const base: Record<Surface, string> = {
     paper: '#fff7df', gold: '#ffca50', mint: '#178267', berry: '#bc4431',
     disabled: '#dec8a2', ledger: '#fff3ce', frame: '#e39a4b', counter: '#a65d31', rail: '#803d21',
-    slot: '#66301b', sun: '#ffe2a0', shade: '#4c220d66', shadow: '#67321436', seal: '#cb6639',
+    slot: '#66301b', shadow: '#67321436', seal: '#cb6639',
 };
 
 export function finish(p: Paint, kind: Surface, x: number, y: number, w: number, h: number, r: number) {

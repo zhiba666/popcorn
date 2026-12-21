@@ -47,7 +47,3 @@ export function previewDrag(board: Board, from: number, to: number): DragAction 
     if (b?.kind === 'seal') return '';
     return b ? 'swap' : 'move';
 }
-
-export function rememberGoods(discoveries: Set<string>, item: Pick<Item, 'product' | 'level'>) {
-    if (item.level >= 6) discoveries.add(item.product + ':' + item.level);
-}

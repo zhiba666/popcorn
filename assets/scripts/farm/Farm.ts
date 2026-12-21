@@ -13,8 +13,11 @@ export type HarvestKind = typeof harvestKinds[number];
 export const jobs = ['收割工','搬运工'];
 export type Job = 0 | 1;
 export type Wallet = { coins: number };
-export type LegacyFarmSave = Omit<ReturnType<Farm['snapshot']>, 'v'> & { v: 3 | 4 | 5; coins: number };
-export type FarmStation = Spot & { area:number; action:'unload'|'build'|'team'|Job; radius:number };
+// Before the removal of rest/recall, even v6 saves could include off-duty workers.
+type Snapshot = ReturnType<Farm['snapshot']>;
+type SavedFarm = Omit<Snapshot, 'fields'> & { fields: (Snapshot['fields'][number] & { resting?: Worker[] })[] };
+export type LegacyFarmSave = Omit<SavedFarm, 'v'> & { v: 3 | 4 | 5; coins: number };
+export type FarmStation = Spot & { area:number; action:'unload'|'build'|Job; radius:number };
 export const tossSeconds=.28;
 type Shipment = Spot & { crop:number; area:number; amount:number; arrival:number; side:number };
 type Dwell = {station:FarmStation; elapsed:number; seconds:number; reason?:string;
@@ -29,17 +32,23 @@ export function unloadSeconds(amount:number) {
 type StationCheck = (station:FarmStation)=>string;
 export const hirePrice = [48,60];
 export const supplyTarget = 512;
-export const plans = [{material:0, level:2},{material:1,level:3},{material:2,level:4}];
+const jobLimit = 2;
+export const plans = [
+    [{material:0,level:2}],
+    [{material:1,level:3}],
+    [{material:2,level:4}],
+    [{material:0,level:4},{material:1,level:4},{material:2,level:4}],
+];
 
 // Production and construction rules keep their original inventory IDs.
 const economy = [
-    {grow:32,price:1,cost:[48,182,490]},
-    {grow:39,price:4,cost:[168,440,710]},
-    {grow:35,price:2,cost:[110,310,600]},
-    {grow:30,price:2,cost:[160,395,720]},
-    {grow:42,price:4,cost:[260,490,820]},
-    {grow:37,price:1,cost:[306,592,920]},
-    {grow:45,price:4,cost:[360,650,980]},
+    {grow:32,price:1,cost:[48,182,490,735]},
+    {grow:39,price:4,cost:[168,440,710,1065]},
+    {grow:35,price:2,cost:[110,310,600,900]},
+    {grow:30,price:2,cost:[160,395,720,1080]},
+    {grow:42,price:4,cost:[260,490,820,1230]},
+    {grow:37,price:1,cost:[306,592,920,1380]},
+    {grow:45,price:4,cost:[360,650,980,1470]},
 ];
 export const plots = terrain.fields.map(({area,plot,name,house})=>({
     ...plot,...economy[area],name,house,crop:crops[area],kind:harvestKinds[area],
@@ -48,7 +57,7 @@ export const plots = terrain.fields.map(({area,plot,name,house})=>({
 export type Worker = Spot & {job:Job; bag:number; cursor:number; right:boolean};
 export type Plant = Spot & {readyAt:number};
 export type Field = { plot: typeof plots[number]; gate: Spot; stations:FarmStation[]; plants:Plant[]; open:boolean;
-    level:number; gathered:number; workers:Worker[]; resting:Worker[] };
+    level:number; gathered:number; workers:Worker[] };
 export type Reward = Spot & { area:number; age:number; angle:number };
 function createField(plot:typeof plots[number], i:number): Field {
     const plants = Array.from({length:plot.cols*plot.rows},(_,j)=>{
@@ -58,24 +67,23 @@ function createField(plot:typeof plots[number], i:number): Field {
     const layout=terrain.fields[i];
     const gate={...layout.gate};
     const stations=layout.stations.map(s=>({area:i,action:s.action as FarmStation['action'],x:s.x,y:s.y,radius:s.radius}));
-    return {plot,gate,stations,plants,open:i===0,level:0,gathered:0,workers:[],resting:[]};
+    return {plot,gate,stations,plants,open:i===0,level:0,gathered:0,workers:[]};
+}
+
+function jobCount(f:Field, job:Job) {
+    return f.workers.filter(w=>w.job===job).length;
 }
 
 export function stationVisible(f:Field, action:FarmStation['action']) {
     if(!f.open)return false;
     if(action==='unload')return true;
     if(action==='build')return f.level<plans.length;
-    if(action==='team')return f.workers.length>0;
-    return f.workers.length<f.level;
+    return f.workers.length<f.level && jobCount(f,action)<jobLimit;
 }
 
 export function insidePlot(plot:Field['plot'],x:number,y:number) {
     return x>=plot.left-plot.dx/2 && x<=plot.left+(plot.cols-.5)*plot.dx &&
         y>=plot.top-plot.dy/2 && y<=plot.top+(plot.rows-.5)*plot.dy;
-}
-
-export function jobCost(field:Field,job:Job) {
-    return field.resting.some(w=>w.job===job)?0:hirePrice[job];
 }
 
 // Versions 3 and 4 use the old two-bank valley. Keep the exact service
@@ -190,32 +198,17 @@ export class Farm {
     hire(i:number, job:Job) {
         const f=this.fields[i];
         const station=this.station;
-        if(!f || station?.area!==i || station.action!==job || !jobs[job] || f.workers.length>=f.level) return false;
-        const index=f.resting.findIndex(w=>w.job===job);
-        if(index>=0) f.workers.push(...f.resting.splice(index,1));
-        else {
-            if(this.coins<hirePrice[job])return false;
-            this.coins-=hirePrice[job];
-            const cursor=Math.floor(f.plants.length*(f.workers.length+f.resting.length)/6);
-            f.workers.push({...f.gate,job,bag:0,cursor,right:true});
-        }
+        if(!f || station?.area!==i || station.action!==job || !jobs[job]) return false;
+        if(this.coins<hirePrice[job])return false;
+        this.coins-=hirePrice[job];
+        const cursor=Math.floor(f.plants.length*f.workers.length/6);
+        f.workers.push({...f.gate,job,bag:0,cursor,right:true});
         this.say(jobs[job]+'已到岗');
         return true;
     }
 
-    // Resting workers retain their load and route. Recalling them costs nothing.
-    rest(i:number,slot:number) {
-        const f=this.fields[i];
-        const station=this.station;
-        if(!f || station?.area!==i || station.action!=='team' || !f.workers[slot])return false;
-        const [worker]=f.workers.splice(slot,1);
-        f.resting.push(worker);
-        this.say(jobs[worker.job]+'已休息');
-        return true;
-    }
-
     // An interrupted stay never accumulates time in the background. A completed
-    // station stays latched until the player leaves, even after closing a menu.
+    // station stays latched until the player leaves.
     interruptDwell() {
         if(this.dwell && this.dwell.elapsed<this.dwell.seconds)this.dwell=undefined;
     }
@@ -413,7 +406,7 @@ export class Farm {
         const incoming=this.incoming.slice();
         for(const s of this.shipments)incoming[s.crop]+=s.amount;
         return {v:6 as const,player:this.player,clock:this.clock,bags:this.bags,incoming,
-            fields:this.fields.map((f,i)=>({open:f.open,level:f.level,gathered:f.gathered,workers:f.workers,resting:f.resting,
+            fields:this.fields.map((f,i)=>({open:f.open,level:f.level,gathered:f.gathered,workers:f.workers,
                 // Older saves use missing brush as proof that a field was unlocked.
                 brush:f.open?[]:terrain.fields[i].brush.map(({x,y})=>({x,y})),
                 crops:f.plants.map(a=>Math.max(0,a.readyAt-this.clock))}))};
@@ -425,7 +418,7 @@ export class Farm {
         this.coins+=amount;
     }
 
-    static load(state:ReturnType<Farm['snapshot']> | LegacyFarmSave, wallet?:Wallet) {
+    static load(state:SavedFarm | LegacyFarmSave, wallet?:Wallet) {
         const farm=new Farm(wallet);
         if(state.v===3 || state.v===4)state=importValley(state,farm);
         else if(state.v!==5 && state.v!==6)throw Error('农庄存档版本异常');
@@ -440,7 +433,7 @@ export class Farm {
             if(!Array.isArray(a)||a.length!==plots.length||!a.every(count))throw Error('收获记录异常');
             farm[key].splice(0,a.length,...a);
         }
-        farm.packArea=Math.max(0,state.bags.findIndex(Boolean));
+        let refund=0;
         farm.fields.forEach((f,i)=>{
             const d=state.fields[i], resting=d.resting??[], layout=terrain.fields[i].brush;
             if(!Array.isArray(d.workers)||!Array.isArray(resting))throw Error('岗位存档异常');
@@ -450,7 +443,19 @@ export class Farm {
                 d.workers.length>d.level||jobs.some((_,k)=>roster.filter(w=>w.job===k).length>d.level)||roster.some(w=>
                     !point(w)||typeof w.right!=='boolean'||!count(w.bag)||(w.job!==0&&w.job!==1)||!count(w.cursor)||w.cursor>=f.plants.length))
                 throw Error('农舍存档异常');
-            f.level=d.level;f.gathered=d.gathered;f.workers=d.workers;f.resting=resting;
+            f.level=d.level;f.gathered=d.gathered;
+            // Older farms could employ three of one trade. Keep the first two in slot order.
+            const retired=resting.slice();
+            for(const w of d.workers) {
+                if(jobCount(f,w.job)<jobLimit)f.workers.push(w);
+                else retired.push(w);
+            }
+            // Refund surplus and off-duty hires once, returning their loads to the player.
+            for(const w of retired) {
+                refund+=hirePrice[w.job];
+                farm.bags[i]+=w.bag;
+                if(!count(farm.bags[i]))throw Error('收获记录异常');
+            }
             f.open=i===0 || d.open===true || d.level>0 || d.gathered>0 || d.brush.length<layout.length;
             f.plants.forEach((a,j)=>{
                 const remaining=d.crops[j];
@@ -458,7 +463,8 @@ export class Farm {
                 a.readyAt=remaining?farm.clock+remaining:0;
             });
         });
-        if(!farm.bags[0] && (farm.incoming[0] || (state.v===3 && farm.fields[0].gathered)))
+        farm.packArea=Math.max(0,farm.bags.findIndex(Boolean));
+        if(!state.bags[0] && (farm.incoming[0] || (state.v===3 && farm.fields[0].gathered)))
             farm.fields[1].open=true;
         if(farm.fields.some(f=>!f.open&&insidePlot(f.plot,farm.player.x,farm.player.y))) {
             Object.assign(farm.player,terrain.spawn);
@@ -466,7 +472,8 @@ export class Farm {
         // A saved position alone must not authorize a second purchase on reload.
         const station=farm.station;
         if(station && station.action!=='unload')farm.dwell={station,elapsed:Infinity,seconds:1.5};
-        if(state.v!==6)farm.importCoins(state.coins);
+        if(state.v!==6 && !count(state.coins))throw Error('旧农庄金币异常');
+        farm.importCoins((state.v===6?0:state.coins)+refund);
         return farm;
     }
 

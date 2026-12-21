@@ -8,7 +8,7 @@ export const grids = {
     board: ['stockDigits', 'stockPlate'],
     production: ['harvest', 'dispensers', 'shop'],
     collection: ['customers', 'materials', 'keepsakes'],
-    workshop: ['machines'],
+    workshop: [],
     farm: [],
     'farm-extra': [],
 } as const;

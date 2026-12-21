@@ -1,6 +1,5 @@
 import { initialBoard, materials, maxGoodsLevel, orders, regularCount } from './Config';
-import type { Item, Order } from './Config';
-import { rememberGoods } from './board/BoardRules';
+import type { Item } from './Config';
 import { Collections } from './collections/Collections';
 import type { CollectionSave } from './collections/Collections';
 import { Farm } from './farm/Farm';
@@ -12,7 +11,6 @@ import type { FactorySave, Product } from './workshop/Factory';
 
 export type Save = {
     collection?: CollectionSave;
-    discoveries?: string[];
     at: number;
     factory: FactorySave;
     board: (Item | null)[];
@@ -150,23 +148,4 @@ export function restoreFarm(data: Save | undefined, demo: string | null | undefi
     // Pre-v6 saves have deliveries but no depot. Backfill once, without paying for orders again.
     if (data) for (const o of orders) if (data.done.includes(o.id)) depot[o.material][0] += o.amount;
     return { farm, depot, importedFarm };
-}
-
-export function restoredDiscoveries(data: Save, orderList: readonly Order[]) {
-    const discoveries = new Set<string>();
-    if (Array.isArray(data.discoveries)) {
-        for (const key of data.discoveries) {
-            if (typeof key !== 'string' || !/^[0-5]:[1-9]\d*$/.test(key)) continue;
-            const level = Number(key.slice(2));
-            if (level >= 6 && level <= maxGoodsLevel) discoveries.add(key);
-        }
-    }
-    // Some Creator builds saved a Set as [{}]. Recover only what the
-    // board and completed orders can establish, as for pre-discovery saves.
-    if (!Array.isArray(data.discoveries) || (data.discoveries.length > 0 && !discoveries.size)) {
-        for (const c of data.board) if (c?.kind === 'goods') rememberGoods(discoveries, c);
-        for (const o of orderList) if (data.done.includes(o.id))
-            for (const n of o.needs) rememberGoods(discoveries, n);
-    }
-    return discoveries;
 }

@@ -1,9 +1,9 @@
-import { clamp, Farm, jobCost, jobs, plans, plots, ringDepth, stationVisible, supplyTarget, tossSeconds } from './Farm';
-import { farmArt as terrainArt, pivots, terrain } from './FarmData';
+import { clamp, Farm, plans, plots, ringDepth, stationVisible, tossSeconds } from './Farm';
+import { farmArt as terrainArt, terrain } from './FarmData';
 import { farmBrush, fieldArt, stationArt } from './FarmFieldArt';
 import type { Game } from '../Game';
 import type { FarmStation, Field, Spot, Worker } from './Farm';
-import { anchored, frameHeight, produce, shadow, spark, sprite } from './FarmSprites';
+import { anchored, produce, shadow, spark, sprite } from './FarmSprites';
 import type { Brush } from './FarmSprites';
 import { crops, drawTool, harvestEffects } from './FarmHarvest';
 import { numberText } from '../Paint';
@@ -12,31 +12,14 @@ import { H, headerY, W, type Viewport } from '../Viewport';
 
 export type Stick = Spot & { dx: number; dy: number };
 export const farmArt = { ...terrainArt, ...fieldArt };
-const paper = '#fff2d2', ink = '#4c2d28', green = '#216855';
+const paper = '#fff2d2';
 const pad = 34, knob = 35, ring = 36;
 const basket = 'rgBasket', cloud = 44;
-const zoomIcons = ['farmPlus', 'farmFit', 'farmMinus'] as const;
-const zoomX = W - 57, zoomStep = 91;
-const zoomY = (slot: number, bottom: number) => bottom * .42 + (slot - 1) * zoomStep;
 const stickY = (bottom: number) => bottom - 136;
 const feedbackY = (bottom: number) => stickY(bottom) - 143;
 
-export function farmControl(x: number, y: number, height: number, row?: Viewport['menuRow']) {
-    const bottom = tabTop(height - H, row);
-    if (Math.abs(x - zoomX) <= 44)
-        return zoomIcons.find((_, slot) => Math.abs(y - zoomY(slot, bottom)) <= 44);
-}
-
 type Decoration=Spot & {frame:string;width:number};
 type Prop=Spot & {id:number|string;size:number;flip?:boolean;job?:Worker;area?:number};
-
-function plaque(p: Brush, x: number, y: number, w: number, h: number, tint = green, r = 22) {
-    p.box(x,y+5,w,h,r,'#67331361');
-    p.box(x,y,w,h,r,'#71340f');
-    p.box(x+2,y+2,w-4,h-5,r-2,'#ffc050');
-    p.box(x+4,y+3,w-8,h-8,r-4,'#9e591e');
-    p.box(x+5,y+5,w-10,h-11,r-5,tint);
-}
 
 function backpack(p: Brush, game: Game, row?: Viewport['menuRow']) {
     const farm = game.farm, left = goldRight(game, row) + 16;
@@ -52,37 +35,8 @@ function backpack(p: Brush, game: Game, row?: Viewport['menuRow']) {
     p.text(numberText(farm.pack), x + w / 2 + 23, y, 26, paper, true, 'center', w - 76);
 }
 
-const teamHeight = 560;
-export const teamTop=(height:number)=>(height-teamHeight)/2;
-export function teamCard(p:Brush,game:Game,h:number,width=W) {
-    const f=game.farm, i=f.gate, field=f.fields[i];
-    if(!field)return;
-    const y=teamTop(h), stock=game.factory.state.supplies[i];
-    p.box((W-width)/2,0,width,h,0,'#153930bd');
-    plaque(p,55,y,640,teamHeight,paper,35);
-    p.text(field.plot.house+' · 岗位管理',375,y+62,34,ink);
-    p.text('×',642,y+58,46,ink);
-    p.text('在岗 '+field.workers.length+' / '+field.level+' 人    休息 '+field.resting.length+' 人',375,y+126,26,green);
-    for(let j=0;j<3;j++){
-        const row=y+220+j*126, w=field.workers[j];
-        p.box(88,row-54,574,108,21,'#ecd9b0');
-        if(!w) {
-            p.text(j>=field.level?'未开放':'空岗',375,row,24,'#885e42');
-            continue;
-        }
-        p.art('harvest',88+w.job*2,148,row,89);
-        p.text(jobs[w.job],206,row-21,27,ink,true,'left');
-        const task=stock>=supplyTarget?'原料充足，暂停作业':
-            w.job===0?(w.bag>=16?'等待搬运':'自动采收'):
-            w.bag?'正在送货':'等待取货';
-        p.text(task+(w.bag?' · 背负 '+w.bag:''),206,row+22,21,green,true,'left',290);
-        plaque(p,510,row-33,132,68,green,23);
-        p.text('休息',576,row,25,paper);
-    }
-}
-
-function stationRing(p:Brush,game:Game,s:FarmStation,x:number,y:number,inside:boolean,positions:WeakMap<Worker,Spot>) {
-    const farm=game.farm,field=farm.fields[s.area],a=s.action;
+function stationRing(p:Brush,farm:Farm,s:FarmStation,x:number,y:number,inside:boolean,positions:WeakMap<Worker,Spot>) {
+    const field=farm.fields[s.area],a=s.action;
     const width=s.radius*2.23;
     const pulse=.87+.12*Math.sin(farm.clock*4);
     sprite(p,inside ? stationArt.active : ring,x,y,width,width*ringDepth,inside?1:pulse);
@@ -99,33 +53,17 @@ function stationRing(p:Brush,game:Game,s:FarmStation,x:number,y:number,inside:bo
         return;
     }
     if (a === 'build') {
-        const {material,level}=plans[field.level];
-        p.art('harvest',60+material*4+level-1,x,y,72);
-    } else if (a === 'team') sprite(p,stationArt.team,x,y-4,91,66);
-    else p.art('harvest',88+a*2,x,y-4,74);
-    stationLabel(p, game, s, x, y + s.radius * ringDepth + 5, false);
-}
-
-function stationLabel(p: Brush, game: Game, s: FarmStation, x: number, top: number, inside: boolean) {
-    const field = game.farm.fields[s.area], a = s.action;
-    if (a === 'unload') return;
-    let label:string;
-    if(a==='build') {
-        label=field.level?'升级':'修复';
-        if(inside) {
-            const quote=game.construction(s.area);
-            label+=' · '+quote.label+' ×1 + '+numberText(quote.cost)+' 金币';
+        const plan=plans[field.level];
+        if(plan.length===1) {
+            const {material,level}=plan[0];
+            p.art('harvest',60+material*4+level-1,x,y,72);
+        } else {
+            // The final upgrade uses all three material families.
+            p.art('harvest',61,x-23,y-8,47);
+            p.art('harvest',66,x+23,y-8,47);
+            p.art('harvest',71,x,y+10,49);
         }
-    }else if(a==='team') {
-        label='岗位 '+field.workers.length+'/'+field.level;
-    }else {
-        const cost=jobCost(field,a);
-        label=jobs[a]+' · '+(cost?numberText(cost)+' 金币':'免费召回');
-    }
-    const w=a==='build'?(inside?312:82):a==='team'?132:208;
-    if (inside) x = clamp(x, w / 2 + 10, W - w / 2 - 108);
-    sprite(p,stationArt.label,x,top+18,w+6,41);
-    p.text(label,x,top+17,21,paper,true,'center',w-18);
+    } else sprite(p,'farmWorker'+(a*2),x,y-4,74);
 }
 
 // Start at twelve o'clock and follow the same projected ellipse as the hit area.
@@ -222,11 +160,6 @@ export class FarmView {
         this.zoom = clamp(this.zoom * factor, .65, 1.9);
     }
 
-    selectZoom(id: typeof zoomIcons[number]) {
-        if (id === 'farmFit') this.zoom = 1;
-        else this.magnify(id === 'farmPlus' ? 1.25 : .8);
-    }
-
     follow(farm: Farm, dt: number) {
         const { player, clock } = farm;
         if (this.owner !== farm) {
@@ -256,7 +189,7 @@ export class FarmView {
         const bottom = tabTop(height - H, row);
         const scale=Math.max(this.zoom,W/w,(height+bleed)/h), vw=W/scale, vh=height/scale;
         const ox=clamp(vw*.5-this.camera.x,vw-left-w,-left);
-        // Keep the occupied station and its price above the feedback area at every zoom.
+        // Keep the active ring above the feedback area at every zoom.
         const focusY = Math.min(bottom * .59, feedbackY(bottom) - 130 - 105 * scale);
         const oy=clamp(focusY/scale-this.camera.y,vh-top-h,-top-bleed/scale);
         return { bottom, scale, vw, vh, ox, oy };
@@ -276,13 +209,12 @@ export class FarmView {
     draw(p: Brush, game: Game, height: number, bleed: number, stick: Stick | undefined,
          row?: Viewport['menuRow'], extraReady=true) {
         const { bottom, scale, vw, vh, ox, oy } = this.projection(height, bleed, row);
-        this.drawWorld(farmBrush(p,scale,ox,oy),game,vw,vh,ox,oy,bleed/scale,extraReady);
+        this.drawWorld(farmBrush(p,scale,ox,oy),game.farm,vw,vh,ox,oy,bleed/scale,extraReady);
         const controls=farmBrush(p);
-        this.hud(controls,game,bottom,ox,oy,scale,stick,row);
+        this.hud(controls,game,bottom,stick,row);
     }
 
-    private drawWorld(p:Brush,game:Game,viewWidth:number,height:number,ox:number,oy:number,bleed:number,extraReady:boolean) {
-        const farm=game.farm;
+    private drawWorld(p:Brush,farm:Farm,viewWidth:number,height:number,ox:number,oy:number,bleed:number,extraReady:boolean) {
         const {player, clock:t, fields, station} = farm;
         function ground({frame,world:[x,y,w,h]}:{frame:string;world:number[]}) {
             if(x+ox<viewWidth && x+ox+w>0 && y+oy<height && y+oy+h>-bleed)
@@ -336,7 +268,7 @@ export class FarmView {
             // The tallest orchard crowns extend into the hiring row.
             for(const s of field.stations) {
                 if(visible(s.x,s.y,220)&&stationVisible(field,s.action))
-                    stationRing(p,game,s,s.x+ox,s.y+oy,station===s,this.positions);
+                    stationRing(p,farm,s,s.x+ox,s.y+oy,station===s,this.positions);
             }
             for(const w of workers) {
                 const spot=this.positions.get(w)??w;
@@ -371,7 +303,7 @@ export class FarmView {
             if(job && area!==undefined) {
                 const bounce=2.5*Math.sin(t*10+area);
                 sprite(p,shadow,X,Y,86,26);
-                p.art('harvest',88+job.job*2+Number(bounce>0),X,Y-37+bounce,size,size,1,!job.right);
+                sprite(p,'farmWorker'+(job.job*2+Number(bounce>0)),X,Y-37+bounce,size,size,1,0,!job.right);
                 if(job.bag) {
                     const dx=job.right?-30:30;
                     sprite(p,basket,X+dx,Y-25,38);
@@ -393,19 +325,9 @@ export class FarmView {
             }
         }
         ground(bridge.foreground);
-        fields.forEach(({gate,plot,level,open},i)=>{
-            if(!visible(gate.x,gate.y,460))return;
+        fields.forEach(({gate,open},i)=>{
+            if(!open || !visible(gate.x,gate.y,460))return;
             const x=gate.x+ox,y=gate.y+oy;
-            const {building}=terrain.fields[i];
-            const house=level?building.restored:building.closed;
-            const title=house.y+oy-frameHeight(house.frame,house.width)*pivots[house.frame][1]-41;
-            const status=!open?'未开放':level?level+'级':'待修';
-            if(title>181){
-                plaque(p,x-132,title-28,264,56,open?green:'#80563a',25);
-                produce(p,i,x-100,title,51);
-                p.text(plot.name+' · '+status,x+23,title,23,paper,true,'center',189);
-            }
-            if(!open)return;
             const age=farm.lastArrival?.area===i?t-farm.lastArrival.at:1;
             const bounce=age<.2?Math.sin(Math.PI*age/.2):0;
             const unloading=farm.dwell?.station.area===i && farm.dwell.cargo && farm.dwell.elapsed<=farm.dwell.seconds;
@@ -424,22 +346,11 @@ export class FarmView {
         }
     }
 
-    private hud(p:Brush,game:Game,h:number,ox:number,oy:number,scale:number,stick:Stick|undefined,
+    private hud(p:Brush,game:Game,h:number,stick:Stick|undefined,
                 row?: Viewport['menuRow']) {
         const farm=game.farm;
-        const {station}=farm;
         sprite(p,'farmVignette',W/2,h/2,W,h);
-        // Keep the current price readable above moving characters at every zoom.
-        if (station && station.action !== 'unload') {
-            const top = (station.y + oy + station.radius * ringDepth) * scale + 5;
-            stationLabel(p, game, station, (station.x + ox) * scale, Math.min(top, feedbackY(h) - 82), true);
-        }
         backpack(p,game,row);
-        zoomIcons.forEach((icon,i)=>{
-            const y=zoomY(i,h), disabled=i===0?this.zoom>=1.9:i===2&&this.zoom<=.65;
-            sprite(p,'farmRound',zoomX,y,78,78,disabled?.7:1);
-            sprite(p,icon,zoomX,y-2,39,39,disabled?.5:1);
-        });
         const message=farmFeedback(farm);
         if(message) {
             const wide=clamp(message.length*25+60,272,691);

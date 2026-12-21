@@ -18,36 +18,20 @@ export const farmArt: SkinAtlas = {
     rgWindmillOld: {"page":"ring-houses","rect":[320,952,294,308]},
     rgCocoaHutOld: {"page":"ring-houses","rect":[636,952,308,266]},
     rgBrokenRail: {"page":"ring-houses","rect":[952,952,308,92]},
-    rgCorn: {"page":"ring-garden","rect":[4,4,147,160]},
-    rgCow: {"page":"ring-garden","rect":[172,4,160,123]},
-    rgCane: {"page":"ring-garden","rect":[340,4,157,160]},
-    rgBerry: {"page":"ring-garden","rect":[508,4,160,131]},
-    rgHazel: {"page":"ring-garden","rect":[676,4,160,160]},
-    rgWheat: {"page":"ring-garden","rect":[844,4,160,144]},
-    rgCocoa: {"page":"ring-garden","rect":[4,172,160,153]},
-    rgSprout: {"page":"ring-garden","rect":[172,172,160,135]},
-    rgHazelBare: {"page":"ring-garden","rect":[340,172,158,160]},
-    rgStubble: {"page":"ring-garden","rect":[508,172,160,104]},
-    rgCocoaBare: {"page":"ring-garden","rect":[676,172,160,155]},
-    rgBerryBare: {"page":"ring-garden","rect":[844,172,160,137]},
-    rgRail: {"page":"ring-garden","rect":[4,340,160,90]},
-    rgWhiteRail: {"page":"ring-garden","rect":[172,340,160,90]},
-    rgBrush: {"page":"ring-garden","rect":[340,340,156,118]},
-    rgBush: {"page":"ring-garden","rect":[508,340,160,111]},
-    rgStone: {"page":"ring-garden","rect":[676,340,160,93]},
-    rgHay: {"page":"ring-garden","rect":[844,340,160,133]},
-    rgCart: {"page":"ring-garden","rect":[4,508,160,137]},
-    rgBasket: {"page":"ring-garden","rect":[172,508,160,137]},
-    rgSign: {"page":"ring-garden","rect":[340,508,134,160]},
-    rgFlowers: {"page":"ring-garden","rect":[508,508,160,126]},
-    rgRack: {"page":"ring-garden","rect":[676,508,160,123]},
-    rgSoil: {"page":"ring-ground","rect":[4,4,676,435]},
-    rgApron: {"page":"ring-ground","rect":[692,4,671,419]},
-    rgTurf: {"page":"ring-ground","rect":[4,454,673,433]},
-    rgDirt: {"page":"ring-ground","rect":[692,454,674,425]},
-    rgBridge: {"page":"ring-ground","rect":[4,904,560,255]},
-    rgRailFront: {"page":"ring-ground","rect":[692,904,560,117]},
-    rgTree: {"page":"ring-garden","rect":[844,508,224,220]},
+    rgRail: {"page":"ring-garden","rect":[4,4,160,90]},
+    rgWhiteRail: {"page":"ring-garden","rect":[172,4,160,90]},
+    rgBush: {"page":"ring-garden","rect":[508,4,160,111]},
+    rgStone: {"page":"ring-garden","rect":[676,4,160,93]},
+    rgHay: {"page":"ring-garden","rect":[844,4,160,133]},
+    rgCart: {"page":"ring-garden","rect":[4,172,160,137]},
+    rgBasket: {"page":"ring-garden","rect":[172,172,160,137]},
+    rgFlowers: {"page":"ring-garden","rect":[340,172,160,126]},
+    rgRack: {"page":"ring-garden","rect":[508,172,160,123]},
+    rgApron: {"page":"ring-ground","rect":[4,4,671,419]},
+    rgDirt: {"page":"ring-ground","rect":[692,4,674,425]},
+    rgBridge: {"page":"ring-ground","rect":[4,454,560,255]},
+    rgRailFront: {"page":"ring-ground","rect":[692,454,560,117]},
+    rgTree: {"page":"ring-garden","rect":[676,172,224,220]},
     farm16: {"page":"farm","rect":[3,3,160,160]},
     farm17: {"page":"farm","rect":[169,3,160,160]},
     farm18: {"page":"farm","rect":[335,3,160,160]},
@@ -63,33 +47,41 @@ export const farmArt: SkinAtlas = {
     farm28: {"page":"farm","rect":[833,169,160,160]},
     farm29: {"page":"farm","rect":[999,169,160,160]},
     farm32: {"page":"farm","rect":[3,335,160,160]},
-    farm33: {"page":"farm","rect":[169,335,160,160]},
-    farm34: {"page":"farm","rect":[335,335,160,160]},
-    farm35: {"page":"farm","rect":[501,335,160,160]},
-    farm36: {"page":"farm","rect":[667,335,160,160]},
-    farm37: {"page":"farm","rect":[833,335,160,160]},
-    farm38: {"page":"farm","rect":[999,335,160,160]},
-    farm44: {"page":"farm","rect":[3,501,140,140]},
-    farm48: {"page":"farm","rect":[149,501,140,140]},
-    farm49: {"page":"farm","rect":[295,501,140,140]},
-    farm50: {"page":"farm","rect":[441,501,140,140]},
-    farm55: {"page":"farm","rect":[587,501,140,140]},
-    farm58: {"page":"farm","rect":[733,501,100,100]},
-    farm59: {"page":"farm","rect":[839,501,100,100]},
-    farm60: {"page":"farm","rect":[945,501,100,100]},
-    farm61: {"page":"farm","rect":[1051,501,100,100]},
-    farm62: {"page":"farm","rect":[1157,501,94,94]},
-    farm63: {"page":"farm","rect":[3,647,94,94]},
-    farm64: {"page":"farm","rect":[103,647,94,94]},
-    farm65: {"page":"farm","rect":[203,647,94,94]},
-    row0ripe: {"page":"farm","rect":[303,647,221,77]},
-    row0cut: {"page":"farm","rect":[530,647,182,21]},
-    row2ripe: {"page":"farm","rect":[718,647,259,74]},
-    row2cut: {"page":"farm","rect":[983,647,223,24]},
-    row3ripe: {"page":"farm","rect":[3,747,287,70]},
-    row3cut: {"page":"farm","rect":[296,747,279,67]},
-    row5ripe: {"page":"farm","rect":[581,747,231,62]},
-    row5cut: {"page":"farm","rect":[818,747,195,21]}
+    farm34: {"page":"farm","rect":[169,335,160,160]},
+    farm35: {"page":"farm","rect":[335,335,160,160]},
+    farm37: {"page":"farm","rect":[501,335,160,160]},
+    farm44: {"page":"farm","rect":[667,335,140,140]},
+    farm49: {"page":"farm","rect":[813,335,140,140]},
+    farm58: {"page":"farm","rect":[959,335,100,100]},
+    farm59: {"page":"farm","rect":[1065,335,100,100]},
+    farm60: {"page":"farm","rect":[1171,335,100,100]},
+    farm61: {"page":"farm","rect":[3,501,100,100]},
+    farm62: {"page":"farm","rect":[109,501,94,94]},
+    farm63: {"page":"farm","rect":[209,501,94,94]},
+    farm64: {"page":"farm","rect":[309,501,94,94]},
+    farm65: {"page":"farm","rect":[409,501,94,94]}
+};
+export const cropSizes: Record<string, [number, number]> = {
+    rgCorn: [147,160],
+    rgStubble: [160,104],
+    rgSprout: [160,135],
+    rgCow: [160,123],
+    rgCane: [157,160],
+    rgBerry: [160,131],
+    rgBerryBare: [160,137],
+    rgHazel: [160,160],
+    rgHazelBare: [158,160],
+    rgWheat: [160,144],
+    rgCocoa: [160,153],
+    rgCocoaBare: [160,155],
+    row0ripe: [221,77],
+    row0cut: [182,21],
+    row2ripe: [259,74],
+    row2cut: [223,24],
+    row3ripe: [287,70],
+    row3cut: [279,67],
+    row5ripe: [231,62],
+    row5cut: [195,21]
 };
 export const pivots: Record<string, number[]> = {
     rgBarn: [0.545249,0.945402],
@@ -122,19 +114,15 @@ export const pivots: Record<string, number[]> = {
     rgBerryBare: [0.5,0.992509],
     rgRail: [0.5,0.987805],
     rgWhiteRail: [0.5,0.987805],
-    rgBrush: [0.5,0.99187],
     rgBush: [0.5,0.990826],
     rgTree: [0.5,0.993808],
     rgStone: [0.5,0.989529],
     rgHay: [0.5,0.992424],
     rgCart: [0.5,0.993007],
     rgBasket: [0.5,0.992],
-    rgSign: [0.5,0.993548],
     rgFlowers: [0.5,0.992157],
     rgRack: [0.5,0.992308],
-    rgSoil: [0.5,0.5],
     rgApron: [0.5,0.5],
-    rgTurf: [0.5,0.5],
     rgDirt: [0.5,0.5],
     rgBridge: [0.5,0.5],
     rgRailFront: [0.5,0.5]
@@ -466,7 +454,6 @@ export const terrain = {
             stations: [
                 {"action":"unload","x":2430,"y":2009,"radius":80,"depth":0.77},
                 {"action":"build","x":2238,"y":1983,"radius":56,"depth":0.77},
-                {"action":"team","x":2622,"y":1983,"radius":56,"depth":0.77},
                 {"action":0,"x":2282,"y":2119,"radius":56,"depth":0.77},
                 {"action":1,"x":2578,"y":2119,"radius":56,"depth":0.77}
             ],
@@ -526,15 +513,10 @@ export const terrain = {
             stations: [
                 {"action":"unload","x":1515,"y":592,"radius":80,"depth":0.77},
                 {"action":"build","x":1323,"y":566,"radius":56,"depth":0.77},
-                {"action":"team","x":1707,"y":566,"radius":56,"depth":0.77},
                 {"action":0,"x":1367,"y":702,"radius":56,"depth":0.77},
                 {"action":1,"x":1663,"y":702,"radius":56,"depth":0.77}
             ],
-            brush: [
-                {"frame":"rgBrush","x":1442,"y":734,"width":108},
-                {"frame":"rgBrush","x":1515,"y":722,"width":108},
-                {"frame":"rgBrush","x":1588,"y":734,"width":108}
-            ],
+            brush: [{"x":1442,"y":734},{"x":1515,"y":722},{"x":1588,"y":734}],
             lockedBounds: [899,827.5,1232,525],
             building: {
                 closed: {"frame":"rgDairyOld","x":1515,"y":494,"width":260},
@@ -594,15 +576,10 @@ export const terrain = {
             stations: [
                 {"action":"unload","x":3375,"y":592,"radius":80,"depth":0.77},
                 {"action":"build","x":3183,"y":566,"radius":56,"depth":0.77},
-                {"action":"team","x":3567,"y":566,"radius":56,"depth":0.77},
                 {"action":0,"x":3227,"y":702,"radius":56,"depth":0.77},
                 {"action":1,"x":3523,"y":702,"radius":56,"depth":0.77}
             ],
-            brush: [
-                {"frame":"rgBrush","x":3302,"y":734,"width":108},
-                {"frame":"rgBrush","x":3375,"y":722,"width":108},
-                {"frame":"rgBrush","x":3448,"y":734,"width":108}
-            ],
+            brush: [{"x":3302,"y":734},{"x":3375,"y":722},{"x":3448,"y":734}],
             lockedBounds: [2786,842,1178,512],
             building: {
                 closed: {"frame":"rgPressOld","x":3375,"y":494,"width":277},
@@ -658,15 +635,10 @@ export const terrain = {
             stations: [
                 {"action":"unload","x":3910,"y":2048,"radius":80,"depth":0.77},
                 {"action":"build","x":3718,"y":2022,"radius":56,"depth":0.77},
-                {"action":"team","x":4102,"y":2022,"radius":56,"depth":0.77},
                 {"action":0,"x":3762,"y":2158,"radius":56,"depth":0.77},
                 {"action":1,"x":4058,"y":2158,"radius":56,"depth":0.77}
             ],
-            brush: [
-                {"frame":"rgBrush","x":3837,"y":2190,"width":108},
-                {"frame":"rgBrush","x":3910,"y":2178,"width":108},
-                {"frame":"rgBrush","x":3983,"y":2190,"width":108}
-            ],
+            brush: [{"x":3837,"y":2190},{"x":3910,"y":2178},{"x":3983,"y":2190}],
             lockedBounds: [3485.5,2321,1139,896],
             building: {
                 closed: {"frame":"rgStandOld","x":3910,"y":1950,"width":255},
@@ -722,15 +694,10 @@ export const terrain = {
             stations: [
                 {"action":"unload","x":3480,"y":4024,"radius":80,"depth":0.77},
                 {"action":"build","x":3288,"y":3998,"radius":56,"depth":0.77},
-                {"action":"team","x":3672,"y":3998,"radius":56,"depth":0.77},
                 {"action":0,"x":3332,"y":4134,"radius":56,"depth":0.77},
                 {"action":1,"x":3628,"y":4134,"radius":56,"depth":0.77}
             ],
-            brush: [
-                {"frame":"rgBrush","x":3407,"y":4166,"width":108},
-                {"frame":"rgBrush","x":3480,"y":4154,"width":108},
-                {"frame":"rgBrush","x":3553,"y":4166,"width":108}
-            ],
+            brush: [{"x":3407,"y":4166},{"x":3480,"y":4154},{"x":3553,"y":4166}],
             lockedBounds: [2876,4287,1208,686],
             building: {
                 closed: {"frame":"rgNutHutOld","x":3480,"y":3926,"width":287},
@@ -786,15 +753,10 @@ export const terrain = {
             stations: [
                 {"action":"unload","x":1520,"y":4063,"radius":80,"depth":0.77},
                 {"action":"build","x":1328,"y":4037,"radius":56,"depth":0.77},
-                {"action":"team","x":1712,"y":4037,"radius":56,"depth":0.77},
                 {"action":0,"x":1372,"y":4173,"radius":56,"depth":0.77},
                 {"action":1,"x":1668,"y":4173,"radius":56,"depth":0.77}
             ],
-            brush: [
-                {"frame":"rgBrush","x":1447,"y":4205,"width":108},
-                {"frame":"rgBrush","x":1520,"y":4193,"width":108},
-                {"frame":"rgBrush","x":1593,"y":4205,"width":108}
-            ],
+            brush: [{"x":1447,"y":4205},{"x":1520,"y":4193},{"x":1593,"y":4205}],
             lockedBounds: [872,4328.5,1296,615],
             building: {
                 closed: {"frame":"rgWindmillOld","x":1520,"y":3965,"width":254},
@@ -851,15 +813,10 @@ export const terrain = {
             stations: [
                 {"action":"unload","x":860,"y":2029,"radius":80,"depth":0.77},
                 {"action":"build","x":668,"y":2003,"radius":56,"depth":0.77},
-                {"action":"team","x":1052,"y":2003,"radius":56,"depth":0.77},
                 {"action":0,"x":712,"y":2139,"radius":56,"depth":0.77},
                 {"action":1,"x":1008,"y":2139,"radius":56,"depth":0.77}
             ],
-            brush: [
-                {"frame":"rgBrush","x":787,"y":2171,"width":108},
-                {"frame":"rgBrush","x":860,"y":2159,"width":108},
-                {"frame":"rgBrush","x":933,"y":2171,"width":108}
-            ],
+            brush: [{"x":787,"y":2171},{"x":860,"y":2159},{"x":933,"y":2171}],
             lockedBounds: [356,2285.5,1008,945],
             building: {
                 closed: {"frame":"rgCocoaHutOld","x":860,"y":1931,"width":286},

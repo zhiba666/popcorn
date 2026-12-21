@@ -1,15 +1,14 @@
-import { crops, productNames } from '../Config';
-import { migrateFactory } from './FactoryLegacy';
+import { crops } from '../Config';
+import { LEGACY_SOUVENIR_BONUS, migrateFactory } from './FactoryLegacy';
 import type { LegacyFactory } from './FactoryLegacy';
 
 export type Product = 0 | 1 | 2 | 3 | 4 | 5;
-export type Upgrade = 'repair' | 'speed' | 'merge' | 'feed' | 'pack' | 'rank' | 'capacity' | 'chance';
+export type Upgrade = 'repair' | 'speed' | 'merge' | 'feed' | 'pack' | 'rank' | 'capacity';
 export type Motor = 'speed' | 'merge' | 'feed' | 'pack';
 export type Device = 'machine' | 'merger' | 'feed' | 'pack' | 'store' | 'repair';
 
 export const PRODUCTS: Product[] = [0, 1, 2, 3, 4, 5];
-export const SOUVENIR_BONUS = [0, 5, 10, 20] as const;
-export const DROP_CHANCE = [30, 45, 65, 85] as const;
+const maxSouvenirStars = 3;
 export const startingStock = 8;
 export const regularRank = 6;
 export const maxRank = regularRank + 1;
@@ -55,7 +54,6 @@ const PRICES: Record<Exclude<Upgrade, 'repair' | 'rank'>, number[]> = {
     feed: [3000, 4800, 7200, 10500, 16000, 24000, 36000, 54000, 80000, 120000, 180000, 270000],
     pack: [3000, 3600, 5500, 8000, 12000, 18000, 27000, 40000, 60000, 90000, 135000, 200000, 300000],
     capacity: [3500, 14000, 45000, 120000],
-    chance: [3500, 14000, 40000],
 };
 
 export interface Timer { left: number; duration: number }
@@ -68,7 +66,6 @@ export interface ProductionLine {
     speed: number;
     mergeSpeed: number;
     capacityLevel: number;
-    chanceLevel?: number;
     // A single input position lets the shared feeder work in parallel.
     fed: boolean;
     cooking?: Timer;
@@ -121,10 +118,12 @@ function piece(product: Product, rank: number, duration: number): Piece {
 function cycleSetting(t: Timer, rates: number[], level: number, stars = 0, stopped = false) {
     if (!t || !Number.isFinite(t.duration) || !Number.isFinite(t.left) || t.left > t.duration + EPS ||
         (stopped ? t.left < 0 : t.left <= 0)) return;
-    for (let tier = 0; tier <= level; tier++) {
-        const bonus = SOUVENIR_BONUS.find((value, j) => j <= stars &&
-            Math.abs(t.duration - 6000 / (rates[tier] * (100 + value))) < EPS);
-        if (bonus !== undefined) return { tier, bonus };
+    // Prefer a base rate if a formerly boosted tier has the same duration.
+    for (const [j, bonus] of LEGACY_SOUVENIR_BONUS.entries()) {
+        if (j > stars) break;
+        for (let tier = 0; tier <= level; tier++) {
+            if (Math.abs(t.duration - 6000 / (rates[tier] * (100 + bonus))) < EPS) return { tier, bonus };
+        }
     }
 }
 
@@ -148,11 +147,14 @@ export class Factory {
             const { freePlay, ...state } = JSON.parse(JSON.stringify(saved));
             this.state = { ...state, version: 6,
                 supplies: state.supplies === undefined ? this.openingSupplies() : state.supplies };
-            for (const w of this.state.products) delete (w as {originalParts?: boolean}).originalParts;
-            const retime = saved.version === 5 && freePlay === undefined;
-            if ((freePlay !== undefined && freePlay !== true) || !this.isValid(retime ? V5_RATES : RATES))
+            for (const w of this.state.products) {
+                delete (w as { originalParts?: boolean }).originalParts;
+                delete (w as { chanceLevel?: number }).chanceLevel;
+            }
+            const savedRates = saved.version === 5 && freePlay === undefined ? V5_RATES : RATES;
+            if ((freePlay !== undefined && freePlay !== true) || !this.isValid(savedRates))
                 throw new Error('工厂存档无效');
-            if (retime) this.restoreV5Timers();
+            if (savedRates !== RATES || this.state.souvenirs) this.restoreTimers(savedRates);
             // Restore a stable shape for hot scheduler fields that JSON omits.
             this.state.feeding ??= undefined;
             this.state.packing ??= undefined;
@@ -205,24 +207,23 @@ export class Factory {
     }
 
     stars(p: Product): number { return this.state.souvenirs?.[p] ?? 0; }
-    bonus(p: Product): number { return SOUVENIR_BONUS[this.stars(p)]; }
 
     collect(p: Product, stars: number): void {
-        if (this.state.products[p].rank < 3 || !integer(stars, 1, SOUVENIR_BONUS.length - 1)
+        if (this.state.products[p].rank < 3 || !integer(stars, 1, maxSouvenirStars)
             || stars <= this.stars(p)) return;
         if (!this.state.souvenirs) this.state.souvenirs = PRODUCTS.map(() => 0);
         this.state.souvenirs[p] = stars;
     }
 
-    // Preserve the fraction completed and the tier/bonus in effect when
-    // each job started. Offline production then runs at the current rates.
-    private restoreV5Timers() {
+    // Keep elapsed progress and the original motor tier, removing old souvenir boosts.
+    private restoreTimers(savedRates: Record<Motor, number[]>) {
         const s = this.state;
         const retime = (job: Timer | undefined, device: Motor, level: number, stars = 0) => {
             if (!job) return;
-            const setting = cycleSetting(job, V5_RATES[device], level, stars, device === 'merge');
+            const setting = cycleSetting(job, savedRates[device], level, stars, device === 'merge');
             if (!setting) throw new Error('工厂存档无效');
-            const duration = 60 / (RATES[device][setting.tier] * (100 + setting.bonus) / 100);
+            if (savedRates === RATES && !setting.bonus) return;
+            const duration = 60 / RATES[device][setting.tier];
             job.left = Math.min(1, job.left / job.duration) * duration;
             job.duration = duration;
         };
@@ -238,17 +239,17 @@ export class Factory {
         const s = this.state, w = s.products[p];
         const rates = RATES;
         switch (device) {
-            case 'speed': return rates.speed[w.speed + plus] * (100 + this.bonus(4)) / 100;
+            case 'speed': return rates.speed[w.speed + plus];
             case 'merge': return rates.merge[w.mergeSpeed + plus];
-            case 'feed': return rates.feed[s.feed + plus] * (100 + this.bonus(3)) / 100;
-            case 'pack': return rates.pack[s.pack + plus] * (100 + this.bonus(1)) / 100;
+            case 'feed': return rates.feed[s.feed + plus];
+            case 'pack': return rates.pack[s.pack + plus];
         }
     }
 
     // Belts are geared to their upstream motor. Changing the gearing changes
     // velocity, not position, and never adds items or queue slots.
     private rawVelocity(w: ProductionLine) {
-        return Math.max(RATES.rawBelt, RATES.speed[w.speed] * (100 + this.bonus(4)) / 3000);
+        return Math.max(RATES.rawBelt, RATES.speed[w.speed] / 30);
     }
     private outputVelocity(w: ProductionLine) {
         return Math.max(RATES.outputBelt, RATES.merge[w.mergeSpeed] / 30);
@@ -322,8 +323,7 @@ export class Factory {
                 (w.materials !== undefined && (!Array.isArray(w.materials) || w.materials.length > CAPACITY[w.capacityLevel] ||
                     !w.materials.every(level => integer(level, 1, dropLevel(w.rank))))) ||
                 (w.legacyOverflow !== undefined && w.legacyOverflow !== true) ||
-                (w.chanceLevel !== undefined && !integer(w.chanceLevel, 0, w.rank >= 3 ? DROP_CHANCE.length - 1 : 0)) ||
-                (s.souvenirs && !integer(s.souvenirs[p], 0, w.rank >= 3 ? SOUVENIR_BONUS.length - 1 : 0)) ||
+                (s.souvenirs && !integer(s.souvenirs[p], 0, w.rank >= 3 ? maxSouvenirStars : 0)) ||
                 typeof w.fed !== 'boolean' || w.fed && s.feeding?.product === p ||
                 !Array.isArray(w.raw) || !conveyor(RAW_SLOTS, w.raw) ||
                 !Array.isArray(w.output) || !conveyor(OUTPUT_SLOTS, w.output.map(a => a?.left)) ||
@@ -594,7 +594,7 @@ export class Factory {
 
     // Throughput when the raw belt is continuously backed up. The first
     // ingredient can enter immediately, the rest travel one slot each.
-    private lineRate(p: Product): { rate: number; motor: 'speed' | 'merge' } {
+    private mergeLimitsThroughput(p: Product) {
         const w = this.state.products[p], n = ingredients(w.rank);
         const speed = this.rate(p, 'speed');
         const velocity = this.rawVelocity(w);
@@ -603,7 +603,7 @@ export class Factory {
         const refill = n <= RAW_SLOTS ? (n - 1) / velocity :
             (n - RAW_SLOTS) * 60 / speed + RAW_SLOTS / velocity;
         const merge = 60 * n / (60 / this.rate(p, 'merge') + refill);
-        return { rate: Math.min(speed, merge), motor: speed <= merge ? 'speed' : 'merge' };
+        return merge < speed;
     }
 
     private mergeJam(p: Product, queued: number) {
@@ -611,77 +611,7 @@ export class Factory {
         if (queued < 3 || w.merging?.left === 0) return false;
         // Goods already on the belt compress while the door is closed.
         // Their count can exceed one cycle's output without starving the line.
-        return queued >= RAW_SLOTS || this.lineRate(p).motor === 'merge';
-    }
-
-    // A momentary queue during a closed chamber cycle is normal. Recommend
-    // an investment for sustained shortages even between consecutive pieces.
-    restockMotor(p: Product): Motor | undefined {
-        const s = this.state, w = s.products[p];
-        if (!w.open || isFull(w) || this.shortage(p)) return;
-        const waiting = this.queuedForPack();
-        if (w.merging?.left === 0 || waiting.length >= 2 && waiting.some(j => j.product === p)) return 'pack';
-        const { rate, motor } = this.lineRate(p);
-        // A round-robin feeder serves slower lines only as often as needed.
-        // To supply this line at its limit, each faster line needs as many turns.
-        let demand = rate;
-        for (const id of PRODUCTS) {
-            const other = s.products[id];
-            if (id === p || !other.open || this.shortage(id) || isFull(other) || other.merging?.left === 0) continue;
-            demand += Math.min(rate, this.lineRate(id).rate);
-        }
-        if (demand > this.rate(p, 'feed') + EPS) return 'feed';
-        return motor;
-    }
-
-    /** Use physical queues before inferring a bottleneck from motor ratings. */
-    flow(only?: Product): { device: Device; product: Product; title: string; detail: string } | null {
-        const s = this.state;
-        const ids = only === undefined ? PRODUCTS : [only];
-        const stopped = this.queuedForPack();
-        let packing = 0, feeding = 0, most = 0, longest = 0;
-        let pack: Product | undefined, merge: Product | undefined, feed: Product | undefined;
-        let full: Product | undefined, slow: Product | undefined;
-        for (const p of ids) {
-            const w = s.products[p];
-            if (!w.open) continue;
-            if (isFull(w)) {
-                full = full ?? p;
-                continue;
-            }
-            const jam = stopped.reduce((sum, item) => sum + Number(item.product === p), 0);
-            if (jam) {
-                if (jam > longest || w.merging?.left === 0) { pack = p; longest = jam; }
-                packing += jam;
-            }
-            const raw = this.queued(w.raw);
-            if (raw > most && this.mergeJam(p, raw)) {
-                merge = p;
-                most = raw;
-            }
-            if (!w.cooking && this.wantsFeed(p)) {
-                feeding++;
-                feed = feed ?? p;
-            }
-            if (slow === undefined || s.products[slow].stock > w.stock) slow = p;
-        }
-        if (pack !== undefined && (packing >= 2 || s.products[pack].merging?.left === 0))
-            return { device: 'pack', product: pack, title: '包装积压', detail: packing + ' 件待包装' };
-        if (merge !== undefined && most >= 3)
-            return { device: 'merger', product: merge, title: productNames[merge] + '合成积压', detail: most + ' 件待合成' };
-        const starved = ids.find(p => this.shortage(p) && !s.products[p].cooking && !s.products[p].fed && s.feeding?.product !== p);
-        if (starved !== undefined) return { device: 'feed', product: starved,
-            title: '缺' + this.shortage(starved), detail: productNames[starved] + '待料' };
-        if (feed !== undefined && (feeding >= 2 || only !== undefined))
-            return { device: 'feed', product: feed, title: '供料跟不上', detail: feeding + ' 台待料' };
-        if (full !== undefined && (slow === undefined || s.products[slow].stock > 0))
-            return { device: 'store', product: full, title: productNames[full] + '满仓', detail: '取货或扩容' };
-        if (slow === undefined) return null;
-        const w = s.products[slow], name = productNames[slow];
-        if (w.cooking && !w.merging && !w.output.length && !s.spine.some(q => q.some(j => j.product === slow)) && s.packing?.product !== slow)
-            return { device: 'machine', product: slow, title: name + '加工中',
-                detail: '已集 ' + w.stored + '/' + ingredients(w.rank) + ' 件' };
-        return null;
+        return queued >= RAW_SLOTS || this.mergeLimitsThroughput(p);
     }
 
     info(p: Product) {
@@ -703,7 +633,7 @@ export class Factory {
             required: ingredients(w.merging?.rank ?? w.rank),
             rawWaiting, mergeJam: this.mergeJam(p, rawWaiting), packWaiting: this.queued(w.output),
             rawBlocked, packBlocked, full,
-            chance: w.rank >= 3 ? DROP_CHANCE[w.chanceLevel ?? 0] : 0, dropLevel: dropLevel(w.rank),
+            dropLevel: dropLevel(w.rank),
             capacityLevel: w.capacityLevel, feed: s.feed, pack: s.pack,
             feedRate: this.rate(p, 'feed'), packRate: this.rate(p, 'pack'),
         };
@@ -712,7 +642,7 @@ export class Factory {
     quote(p: Product, k: Upgrade) {
         const s = this.state, w = s.products[p];
         const levels = { repair: Number(w.open), speed: w.speed, merge: w.mergeSpeed,
-            feed: s.feed, pack: s.pack, rank: w.rank - 1, capacity: w.capacityLevel, chance: w.chanceLevel ?? 0 };
+            feed: s.feed, pack: s.pack, rank: w.rank - 1, capacity: w.capacityLevel };
         const step = levels[k];
         const curve = k === 'repair' ? undefined : k === 'rank' ? RANK_PRICES : PRICES[k];
         const max = k === 'repair' ? w.open : !curve || step >= curve.length;
@@ -727,7 +657,6 @@ export class Factory {
                 case 'pack': detail = this.rate(p, k) + ' → ' + this.rate(p, k, 1) + (k === 'merge' ? ' 次/分' : ' 件/分'); break;
                 case 'rank': detail = w.rank + ' → ' + (w.rank + 1) + ' 级'; break;
                 case 'capacity': detail = CAPACITY[step] + ' → ' + CAPACITY[step + 1] + ' 件'; break;
-                case 'chance': detail = w.rank < 3 ? '合成 3 级解锁' : DROP_CHANCE[step] + '% → ' + DROP_CHANCE[step + 1] + '%'; break;
             }
         }
         return { cost, max, detail };
@@ -738,7 +667,6 @@ export class Factory {
         const w = this.state.products[p];
         if (!w || this.quote(p, k).max) return false;
         if (k === 'repair' && !this.state.products[p - 1]?.open) return false;
-        if (k === 'chance' && (w.rank < 3 || this.stars(p) === 3)) return false;
         if (!w.open && k !== 'repair' && k !== 'feed' && k !== 'pack') return false;
         switch (k) {
             case 'repair':
@@ -756,7 +684,6 @@ export class Factory {
                 w.stock = Math.ceil(w.stock / 2);
                 break;
             case 'capacity': ++w.capacityLevel; break;
-            case 'chance': w.chanceLevel = (w.chanceLevel ?? 0) + 1; break;
             default: return false;
         }
         this.schedule();

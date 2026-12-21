@@ -9,10 +9,10 @@ export type Target = { product: Product; device: Device };
 export type Station = Target & { u: number; v: number; size: number; height: number; lift: number };
 export type Cargo = { product: Product; level: number; x: number; y: number; size: number; lit: boolean };
 export type View = { scale: number; dx: number; dy: number; top: number; bottom: number };
-export type Moment = Target & { start: number; upgrade: Upgrade; detail: string; stock: number };
+export type Moment = Target & { start: number; upgrade: Upgrade; stock: number };
 export type Scenery = {
     view: View; factory: Factory; stations: Station[]; cargo: Cargo[]; time: number;
-    target?: Target; changed?: Moment; next?: Product; repairable: boolean;
+    target?: Target; changed?: Moment;
 };
 
 export const limit = (x: number, min: number, max: number) => Math.max(min, Math.min(max, x));
@@ -26,7 +26,7 @@ export function atStation(view: View, station: Station) {
 
 export function forUpgrade(product: Product, k: Upgrade): Target {
     const device = k === 'rank' || k === 'merge' ? 'merger' : k === 'speed' ? 'machine' :
-        k === 'capacity' ? 'store' : k === 'chance' ? 'merger' : k;
+        k === 'capacity' ? 'store' : k;
     return { device, product: device === 'feed' || device === 'pack' ? 0 : product };
 }
 export function same(a?: Target, b?: Target) {

@@ -13,11 +13,45 @@ import { farmArt } from '../assets/scripts/farm/FarmView';
 import { FarmScreen } from '../assets/scripts/farm/FarmScreen';
 import { boardArt, bundleArt, index, recorder, workshopArt } from './cocosDrawing';
 import { Viewport, W, H } from '../assets/scripts/Viewport';
-import { FactoryCamera, stations } from '../assets/scripts/workshop/FactoryMap';
+import { atStation, FactoryCamera, stations } from '../assets/scripts/workshop/FactoryMap';
 import type { Point, Scenery } from '../assets/scripts/workshop/FactoryMap';
 import { PRODUCTS, maxRank } from '../assets/scripts/workshop/Factory';
 import { recipes } from '../assets/scripts/workshop/WorkshopLayout';
 import { customerCodes, orders } from '../assets/scripts/Config';
+
+test('the board footer only shows selected goods and discard with confirmation', () => {
+    const play = new Play({save() {}, music() {}, sound() {}});
+    const r = recorder();
+    function draw() {
+        r.clear();
+        play.render(r.p);
+        ok(!r.labels.has('待补') && !r.labels.has('腾格'));
+        return [...r.labels].filter(([, [, y]]) => y > 1150 && y < 1211).map(([name]) => name);
+    }
+    function tap(name: string) {
+        const point = r.labels.get(name);
+        ok(point, name);
+        play.down(...point);
+        play.up(...point);
+        draw();
+    }
+    deepStrictEqual(draw(), []);
+    play.game.board[24] = { kind: 'goods', product: 0, level: 3 };
+    play.down(375, 621);
+    play.up(375, 621);
+    deepStrictEqual(draw(), ['黄油  ·  3 级', '丢弃']);
+    tap('丢弃');
+    tap('保留');
+    equal(play.game.board[24]?.level, 3);
+    tap('丢弃');
+    tap('确认丢弃');
+    equal(play.game.board[24], null);
+    deepStrictEqual(draw(), []);
+    play.game.board = play.game.board.map(c => c ?? { kind: 'goods', product: 0, level: 8 });
+    play.down(375, 713);
+    play.up(375, 713);
+    deepStrictEqual(draw(), []);
+});
 
 test('every active customer maps to the matching cell of the 18-portrait sheet', () => {
     const layout = 'RBDFL-' + 'NH-TG-' + 'UV-Q-J';
@@ -31,7 +65,20 @@ test('every active customer maps to the matching cell of the 18-portrait sheet',
     ok(!Object.keys(index).some(id => /^face\d+$/.test(id)));
 });
 
-test('a ready order keeps the same customer portrait on the ticket and in the receipt', () => {
+test('unfinished tickets keep centered portraits with low stock or a full board', () => {
+    const play = new Play({save() {}, music() {}, sound() {}});
+    const r = recorder();
+    for (const full of [false, true]) {
+        if (full) play.game.board = play.game.board.map(item => item ?? { kind: 'goods', product: 0, level: 8 });
+        r.clear();
+        play.render(r.p);
+        ok(!r.labels.has('待补') && !r.labels.has('腾格'));
+        const faces = r.sprites.filter(s => s.sprite.startsWith('customers') && s.y < 200);
+        deepStrictEqual(faces.map(s => s.x), [131, 375, 619]);
+    }
+});
+
+test('tapping a ready order portrait leaves the ticket and delivery button visible', () => {
     const play = new Play({save() {}, music() {}, sound() {}});
     const r = recorder();
     play.render(r.p);
@@ -46,15 +93,16 @@ test('a ready order keeps the same customer portrait on the ticket and in the re
     play.up(ticket.x, ticket.y);
     r.clear();
     play.render(r.p);
-    ok(r.labels.has('东街第一站'));
-    ok(r.sprites.some(s => s.sprite === 'customers0' && s.y > 200));
+    ok(!r.labels.has('东街第一站') && !r.labels.has('×'));
+    ok(r.labels.has('交付'));
+    equal(play.game.done.length, 0);
 });
 
 test('each product and machine has one matching master sheet under a stable name', () => {
     const keys = recipes.map(recipe => recipe.key);
     equal(new Set(keys).size, PRODUCTS.length);
     const sheets = (dir: string) => readdirSync(dir).filter(file => file.endsWith('.png')).sort();
-    deepStrictEqual(sheets('art/board/products').filter(file => file !== 'product-level-badges.png'),
+    deepStrictEqual(sheets('art/board/products'),
         keys.map(key => key + '.png').sort());
     deepStrictEqual(sheets('art/workshop/machines'), keys.map(key => key + '-machine.png').sort());
 });
@@ -69,11 +117,13 @@ test('directly exported textures match their editable sources', () => {
     }
 });
 
-test('harvest rows 7–10 preserve all pixels of the standalone item sheet', async () => {
+test('harvest rows 7–8 preserve all pixels of the standalone item sheet', async () => {
     const items = await sharp('art/board/items/harvest-items.png')
         .ensureAlpha().raw().toBuffer({ resolveWithObject: true });
-    const width = atlas.harvest[0] * 160, height = 4 * 160;
+    const width = atlas.harvest[0] * 160, height = 2 * 160;
     deepStrictEqual([items.info.width, items.info.height], [width, height]);
+    const sheet = await sharp('assets/production/harvest.png').metadata();
+    deepStrictEqual([sheet.width, sheet.height], atlas.harvest.map(n => n * 160));
     const rows = await sharp('assets/production/harvest.png')
         .extract({ left: 0, top: 6 * 160, width, height }).ensureAlpha().raw().toBuffer();
     ok(rows.equals(items.data));
@@ -89,7 +139,12 @@ test('each Douyin art bundle contains just the textures it loads', () => {
 
 test('all bundles can share a Cocos stage without replacing frames or sampling outside their textures', async () => {
     ok(boardArt.tray && bundleArt.resources.backdrop && !('shop4' in index));
+    for (const id of ['shop5', 'book1', 'tile7', 'shade', 'sun', 'fit6']) ok(!(id in index), id);
+    for (const id of ['shop6', 'book0', 'book2', 'book3', 'fit0', 'fit8']) ok(index[id], id);
+    deepStrictEqual(Object.keys(workshopArt).filter(id => workshopArt[id].page === 'hud0').sort(),
+        ['works/bar', 'works/build', 'works/pin', 'works/progress', 'works/vignette']);
     for (const id of ['spine1', 'track0-1', 'horizon', 'meadow', 'site5', 'pot1']) ok(workshopArt['works/' + id], id);
+    ok(!Object.keys(workshopArt).some(id => /^works\/(storageEarly\d+|prop2)$/.test(id)));
     const sizes = new Map<string, Point>();
     const frames = new Set<string>();
     for (const [name, entries] of Object.entries(bundleArt)) {
@@ -210,7 +265,7 @@ test('all three tabs share a wallet and preserve the farm location, bag and zoom
             ok(active && Math.abs(active.x + 37 - centers[id]![0]) < 1);
             tap(amount);
             draw();
-            equal(r.labels.has('取货、合成和交付都能赚金币'), id !== 2);
+            equal(r.labels.has('取货、合成和交付都能赚金币'), id === 1);
         }
         tap('农 庄');
         farm.magnify(1.25);
@@ -269,7 +324,7 @@ test('tabs work before the farm finishes loading and during workshop retries', a
     equal(loads, 1);
 });
 
-test('missing ingredients leave the farm tab unmarked and the workshop shows the shortage', () => {
+test('missing ingredients leave the farm tab and the factory overview free of shortage banners', () => {
     const play = new Play({ save() {}, music() {}, sound() {} }, undefined, new Viewport());
     play.openFarm = () => {};
     const factory = play.game.factory, r = recorder();
@@ -279,14 +334,12 @@ test('missing ingredients leave the farm tab unmarked and the workshop shows the
     play.tick(30);
     r.clear();
     play.render(r.p);
-    const flow = factory.flow()!;
-    equal(flow.device, 'feed');
-    equal(flow.title, '缺玉米、鲜奶');
-    ok(r.labels.has('农 庄') && !r.labels.has(flow.title));
+    equal(factory.shortage(0), '玉米、鲜奶');
+    ok(r.labels.has('农 庄') && !r.labels.has('缺玉米、鲜奶'));
     play.selectPage('factory');
     r.clear();
     play.render(r.p);
-    ok(r.labels.has(flow.title + ' · ' + flow.detail));
+    ok(!r.labels.has('缺玉米、鲜奶 · 黄油待料'));
     ok(![...r.labels.keys()].some(s => s.includes('去农庄')));
 });
 
@@ -304,13 +357,13 @@ test('visiting the farm from the workshop preserves live stock and returns to th
         const farm = new FarmScreen(viewport, play, async () => { ++loads; });
         play.openFarm = () => { void farm.enter(); };
         const r = recorder(farmArt);
-        function tap(label: string) {
+        function tap(label: string | Point) {
             r.clear();
             const screen = farm.active ? farm : play;
             if (farm.active) farm.render(r.stage, r.p);
             else play.render(r.p);
-            const point = r.labels.get(label);
-            ok(point, label);
+            const point = typeof label === 'string' ? r.labels.get(label) : label;
+            ok(point, String(label));
             const [x,y] = point, v = y * H / (H + pad);
             screen.down(x, v);
             screen.up(x, v);
@@ -320,7 +373,8 @@ test('visiting the farm from the workshop preserves live stock and returns to th
         ok(factory.queuedForPack().length);
         play.packing.begin(factory);
         ok(play.packing.progress);
-        tap('农庄原料仓');
+        const feed = stations(factory).find(station => station.device === 'feed')!;
+        tap(atStation(play.floor.camera.view(1081 + pad - play.dockRoom), feed));
         tap('农庄  ›');
         await Promise.resolve();
         ok(farm.active);
@@ -350,8 +404,8 @@ test('each repair animates only its conveyor and subsequent frames keep all open
         const camera = new FactoryCamera();
         camera.enter(factory);
         const state: Scenery = {factory, stations: stations(factory), view: camera.view(1081),
-            cargo: [{product:id, level:1, x:0, y:0, size:48, lit:true}], time:.34, next:g.nextProduct, repairable:false,
-            changed:{product:id, device:'repair', upgrade:'repair', start:0, stock:8, detail:''}};
+            cargo: [{product:id, level:1, x:0, y:0, size:48, lit:true}], time:.34,
+            changed:{product:id, device:'repair', upgrade:'repair', start:0, stock:8}};
         const r = recorder();
         r.p.workshop!(state);
         equal(r.masks, id % 2 ? 2 : 3);

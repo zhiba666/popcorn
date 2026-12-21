@@ -38,7 +38,7 @@ function button(p: Drawing, id: string, x: number, y: number, w: number, h: numb
 const buttonId = { mint: 0, gold: 1, berry: 2, disabled: 3, seal: 2 };
 function market(p: Drawing, kind: Surface, x: number, y: number, w: number, h: number, r: number) {
     switch (kind) {
-        case 'shadow': case 'shade': case 'sun': return art(p, kind, x, y, w, h);
+        case 'shadow': return art(p, kind, x, y, w, h);
         case 'counter': return art(p, 'counter', x, y - 190, w, h + 190);
         case 'frame': return panel(p, 'tray', x - 6, y - 9, w + 12, h + 17, 210, 81);
         case 'paper': return panel(p, 'shop7', x - 4, y - 5, w + 8, h + 15, 34, 35);
@@ -61,12 +61,6 @@ function hardware(p: Drawing, k: FactorySurface, x: number, y: number, w: number
             if (k === 'ready') p.box(x + 10, y + 10, w - 20, h - 20, 16, '#ffc0305e');
             if (k === 'stock' && tint) p.box(x + 10, y + 10, w - 20, h - 20, 16, tint + '38');
             return;
-        case 'plate': {
-            const corner = Math.min(22, h * .35), gap = corner * .31;
-            panel(p, 'fit6', x, y, w, h, 77, corner);
-            if (tint) p.box(x + gap, y + gap, w - gap * 2, h - gap * 2, corner * .83, tint + 'b8');
-            return;
-        }
         case 'rail': return panel(p, 'fit8', x - 6, y - 1, w + 12, h + 2, 68, 19);
         case 'slot': return panel(p, 'fit1', x, y, w, h, 94, 24);
         case 'ledger': case 'disabled':
@@ -102,9 +96,8 @@ function part(p: Drawing, k: ShopPart, x: number, y: number, w: number, h: numbe
     switch (k) {
         case 'journal': return journal(p, x, y, w, h);
         case 'ticket': return panel(p, 'shop7', x, y, w, h, 35, Math.min(23, h * .2));
-        case 'case': return panel(p, 'book1', x, y, w, h, 84, 24);
         case 'ribbon': return button(p, 'book3', x, y, w, h, 149);
-        default: art(p, {clip:'shop8', chest:'shop5', cameo:'book2'}[k], x, y, w, h);
+        default: art(p, {clip:'shop8', cameo:'book2'}[k], x, y, w, h);
     }
 }
 

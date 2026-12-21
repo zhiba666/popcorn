@@ -2,8 +2,7 @@
 import { createCanvas, loadImage } from '@napi-rs/canvas';
 import sharp from 'sharp';
 import { mkdirSync, writeFileSync } from 'node:fs';
-import { frames, sourceSheets } from './Art';
-import type { SourceArt } from './Art';
+import { frames } from './Art';
 import { roundLedger, surface } from './MarketArt';
 import { copyTextures } from '../static-art.cjs';
 import { maxGoodsLevel, productNames } from '../../../assets/scripts/Config';
@@ -15,10 +14,7 @@ const artDir = artRoot + '/board';
 const boardDir = 'assets/board';
 const productionDir = 'assets/production';
 const pngOptions = { palette: true, effort: 7, colours: 256, dither: .65 };
-const art = {} as SourceArt;
 type Canvas = ReturnType<typeof createCanvas>;
-const files = { fittings: 'fittings', tray: 'market-tray', market: 'market-kit',
-    joinery: 'market-joinery', album: 'market-album' };
 
 function canvas(w: number, h: number, draw: (ctx: CanvasRenderingContext2D) => void) {
     const out = createCanvas(w, h);
@@ -27,18 +23,6 @@ function canvas(w: number, h: number, draw: (ctx: CanvasRenderingContext2D) => v
     ctx.lineJoin = 'round';
     draw(ctx);
     return out;
-}
-
-async function decode() {
-    for (const key of Object.keys(files) as (keyof typeof files)[]) {
-        const img = await loadImage(artDir + '/shop/' + files[key] + '.png');
-        const [cols, rows] = sourceSheets[key];
-        const w = img.width / cols, h = img.height / rows;
-        art[key] = Array.from({ length: cols * rows }, (_, i) => {
-            const [x, y, a, b] = frames[key]?.[i] ?? [i % cols * w, Math.floor(i / cols) * h, w, h];
-            return canvas(a, b, c => c.drawImage(img, x, y, a, b, 0, 0, a, b));
-        }) as unknown as ImageBitmap[];
-    }
 }
 
 // Keep the wallet, tabs, retry button and screen edges available before any subpackage loads.
@@ -50,25 +34,31 @@ function add(id: string, bitmap: Canvas) {
     const bundle = navigation.has(id) ? 'resources' : id === 'tray' || id === 'counter' ? 'board' : 'production';
     groups[bundle].push({id, bitmap});
 }
-function cut(id: string, img: ImageBitmap, max: number) {
+
+// Isolate each crop before scaling to keep neighbouring pixels out of the border.
+function cut(id: string, img: Canvas, max = Infinity) {
     const s = Math.min(1, max / Math.max(img.width, img.height));
     const w = Math.round(img.width * s), h = Math.round(img.height * s);
-    add(id, canvas(w, h, c => c.drawImage(img, 0, 0, w, h)));
+    add(id, canvas(w, h, c => c.drawImage(img as unknown as ImageBitmap, 0, 0, w, h)));
 }
 
 // Keep illustrated borders at their original resolution for nine-slice controls.
-function shop() {
-    const copy = (prefix: string, list: ImageBitmap[], max: number, start = 0) =>
-        list.forEach((img, i) => { if (i >= start) cut(prefix + i, img, max); });
-    copy('wood', art.joinery, 512);
-    copy('book', art.album, 700);
-    copy('shop', art.market, 240, 5);
-    copy('fit', art.fittings, 512);
-    cut('tray', art.tray[0], 1500);
+async function shop() {
+    const load = (sheet: string) => loadImage(artDir + '/shop/' + sheet + '.png');
+    for (const [sheet, entries] of Object.entries(frames)) {
+        const img = await load(sheet);
+        for (const [id, [x, y, w, h]] of Object.entries(entries)) {
+            const frame = canvas(w, h, c => c.drawImage(img, x, y, w, h, 0, 0, w, h));
+            cut(id, frame);
+        }
+    }
+    const tray = await load('market-tray');
+    const { width, height } = tray;
+    const frame = canvas(width, height, c => c.drawImage(tray, 0, 0, width, height, 0, 0, width, height));
+    cut('tray', frame, 1500);
     add('counter', canvas(750, 1160, c => surface(c, 'counter', 0, 190, 750, 970, 0)));
     add('round', canvas(128, 128, c => { c.scale(2, 2); roundLedger(c, 0, 0, 64, 64); }));
-    for (const k of ['shadow', 'shade', 'sun'] as const)
-        add(k, canvas(128, 128, c => surface(c, k, 0, 0, 128, 128, k === 'sun' ? 16 : 0)));
+    add('shadow', canvas(128, 128, c => surface(c, 'shadow', 0, 0, 128, 128, 0)));
 }
 
 // Two pixels of empty gutter prevent linear filtering across neighbouring frames.
@@ -76,9 +66,9 @@ async function pack(bundle: Bundle) {
     const parts = groups[bundle], dir = 'assets/' + bundle;
     const index: Record<string, AtlasEntry> = {};
     if (bundle === 'board') {
-        // Keep the illustrated 4 × 2 tile sheet at its original colour depth.
+        // Cells 0–5 are paired backgrounds. Cell 6 is shared by all highlights.
         const size = 184;
-        for (let i = 0; i < 8; ++i) {
+        for (let i = 0; i < 7; ++i) {
             index['tile' + i] = { page: 'shopTiles', rect: [i % 4 * size, Math.floor(i / 4) * size, size, size] };
         }
     }
@@ -111,7 +101,7 @@ async function pack(bundle: Bundle) {
     writeFileSync(dir + '/atlas.json', JSON.stringify(index));
 }
 
-// Keep the four rows of materials and farm items lossless between the product rows.
+// Keep the two rows of materials and farm items lossless between the product rows.
 async function bakeGoods() {
     const flavours = ['butter-popcorn', 'caramel-popcorn', 'strawberry-popcorn-balls',
         'nut-popcorn-bars', 'waffle-popcorn-cones', 'chocolate-popcorn-squares'];
@@ -119,8 +109,8 @@ async function bakeGoods() {
     const output = Buffer.alloc(width * height * 4);
     const { data, info } = await sharp(artDir + '/items/harvest-items.png')
         .ensureAlpha().raw().toBuffer({ resolveWithObject: true });
-    if (info.width !== width || info.height !== 4 * size || info.channels !== 4)
-        throw Error('Expected four rows of 160px items in harvest-items.png');
+    if (info.width !== width || info.height !== 2 * size || info.channels !== 4)
+        throw Error('Expected two rows of 160px items in harvest-items.png');
     data.copy(output, 6 * size * width * 4);
     // The farm tab uses cell 79 even when the full harvest texture is absent.
     const cell = 79 - 6 * cols;
@@ -177,15 +167,14 @@ async function main() {
     await bakeGoods();
     if (process.argv.includes('--goods')) return;
     await bakeStock();
-    for (const bundle of ['board', 'resources', 'production', 'collection', 'workshop']) {
+    for (const bundle of ['board', 'resources', 'production', 'collection']) {
         const dir = 'assets/' + bundle;
         mkdirSync(dir, {recursive:true});
         copyTextures(bundle, artRoot, dir);
     }
-    await decode();
     await sharp(artDir + '/customers/customers.png').png(pngOptions).toFile('assets/collection/customers.png');
     await sharp(artDir + '/dispensers/dispensers.png').resize(768, 512).png(pngOptions).toFile(productionDir + '/dispensers.png');
-    shop();
+    await shop();
     const background = await loadImage(await sharp(artDir + '/shop/shop.jpg')
         .resize(153, 102).blur(2.6).modulate({brightness: .49, saturation: .78}).png().toBuffer());
     add('backdrop', canvas(153, 102, c => c.drawImage(background, 0, 0)));

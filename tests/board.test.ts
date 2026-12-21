@@ -35,8 +35,9 @@ function board(extra = 0, saved?: string) {
     return { play, art, draw, tap, drag, saved: () => saved, farms: () => farms };
 }
 
-test('all eight board backgrounds address the illustrated 4 × 2 sheet', () => {
-    for (let i = 0; i < 8; ++i) {
+test('six backgrounds and one shared highlight address the illustrated tile sheet', () => {
+    ok(!index.tile7);
+    for (let i = 0; i < 7; ++i) {
         deepStrictEqual(index['tile' + i], { page: 'shopTiles', rect: [i % 4 * 184, Math.floor(i / 4) * 184, 184, 184] });
     }
 });
@@ -54,7 +55,7 @@ test('goods, dispensers and order tickets render without grade badges, even whil
     ok(art.images.includes('dispensers0') && art.images.includes('stockPlate0'));
     ok(art.sprites.some(s => s.sprite === 'harvest5' && s.x === 131 && s.y === 215));
     ok(art.sprites.some(s => s.sprite === 'shadow' && s.width === 68 && s.x === cx(19) && s.y === cy(19) + 25));
-    for (const [from, sprite] of [[23, 'harvest110'], [center, 'dispensers0']] as const) {
+    for (const [from, sprite] of [[23, 'harvest90'], [center, 'dispensers0']] as const) {
         play.down(cx(from), cy(from));
         play.move(cx(17), cy(17));
         draw();

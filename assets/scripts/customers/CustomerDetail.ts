@@ -92,12 +92,11 @@ function customerCard(p: Paint, g: Game, order: Order, top: number, height: numb
         p.text(names[n.product] + ' ' + n.level + '级' + (n.count > 1 ? ' ×' + n.count : ''), 209, y, 23, '#815334', false, 'left');
     });
     if (order.stage === PRODUCTS.length) {
-        p.text('奖励 ' + numberText((active ? choiceReward(g, order).gold : g.orderGold(order))) + ' 金币', 638, top + 35, 18, green, true, 'right');
+        p.text('奖励 ' + numberText(active ? choiceReward(g, order).gold : order.gold) + ' 金币', 638, top + 35, 18, green, true, 'right');
     }
     if (style) {
         p.box(504, middle - 24, 134, 48, 24, style.badge);
-        p.text(style.label, 560, middle, 22, '#fffaf0');
-        p.text('›', 619, middle - 1, 32, '#fffaf0');
+        p.text(style.label, 571, middle, 22, '#fffaf0');
     } else if (done) {
         p.box(578, middle - 22, 44, 44, 22, '#228469');
         p.text('✓', 600, middle, 29, '#ffffff');
@@ -110,9 +109,9 @@ function customerCard(p: Paint, g: Game, order: Order, top: number, height: numb
 }
 
 export function drawCustomerDetail(dialog: Dialog, g: Game, customer: number, plans: OrderPlan[],
-                                   scroll: number | undefined, showOrder: (order: Order) => void,
+                                   scroll: number | undefined,
                                    notify: (message: string, seconds: number) => void) {
-    const { p, hit } = dialog;
+    const { p } = dialog;
     const code = codes[customer];
     let content = 0;
     const rows = g.orderList.filter(o => o.id[0] === code).map(order => {
@@ -127,8 +126,7 @@ export function drawCustomerDetail(dialog: Dialog, g: Game, customer: number, pl
     const y = frame(dialog, people[customer], 518 + height + 40, true);
     customerHeader(dialog, g, customer, y, count, rows.length, notify);
     const top = y + 518, bottom = top + height;
-    // On entry, keep one previous card visible if both fit. Returning from a
-    // receipt preserves the exact scroll position, including an offset of zero.
+    // On entry, keep one previous card visible if both fit.
     let offset = scroll ?? 0;
     if (scroll === undefined && count < rows.length) {
         const previous = rows[count - 1], current = rows[count];
@@ -141,7 +139,6 @@ export function drawCustomerDetail(dialog: Dialog, g: Game, customer: number, pl
             const first = Math.max(start, top), last = Math.min(start + row.height, bottom);
             if (first >= last) continue;
             customerCard(p, g, row.order, start, row.height, row.active);
-            if (row.active) hit(95, first, 560, last - first, () => showOrder(row.order));
         }
     };
     if (max > 0) {

@@ -7,28 +7,25 @@ import {
     regularCount, starReward,
 } from './Config';
 import type { Item, Order } from './Config';
-import { Collections, finalUnits } from './collections/Collections';
-import { planOrder } from './orders/OrderPlan';
+import { Collections } from './collections/Collections';
 import * as orderProgress from './orders/OrderProgress';
 import type { Progress } from './orders/OrderProgress';
-import { emptyNear, previewDrag, rememberGoods, visible } from './board/BoardRules';
+import { emptyNear, previewDrag, visible } from './board/BoardRules';
 import type { DragAction } from './board/BoardRules';
-import { readSave, restoredDiscoveries, restoredProgress, restoreFarm } from './SaveData';
+import { readSave, restoredProgress, restoreFarm } from './SaveData';
 import type { Save } from './SaveData';
 
 export { orders };
 export type { Item, Order, DragAction };
-export type RestockUpgrade = 'rank' | 'speed' | 'merge' | 'feed' | 'pack';
 
 export type UpgradeBlock = {
-    code: 'locked' | 'collected' | 'materialsReady' | 'alreadyOpen' | 'previousLine' | 'orders'
+    code: 'locked' | 'alreadyOpen' | 'previousLine' | 'orders'
         | 'boardFull' | 'repair' | 'max' | 'celebration' | 'seal' | 'coins';
     message: string;
 };
 
 export class Game {
     private collection = new Collections();
-    private discoveries = new Set<string>();
     private progress: Progress = { orderBook: 3 };
     factory = new Factory();
     board = initialBoard();
@@ -42,7 +39,6 @@ export class Game {
     sound = true;
     music = true;
     offline = 0;
-    lastProductionReward: { seconds: number; added: number } | null = null;
     loadFailed = false;
 
     constructor(saved?: string, demo?:string | null) {
@@ -68,7 +64,6 @@ export class Game {
             this.music = data.music;
             this.progress = restoredProgress(data, this.nextProduct);
             this.issueOrders(true);
-            this.discoveries = restoredDiscoveries(data, this.orderList);
         } catch {
             this.loadFailed = true;
         }
@@ -79,7 +74,6 @@ export class Game {
             v: 7, progress: this.progress, farm:this.farm.snapshot(), depot:this.depot,
             collection: this.collection.state,
             // Creator lowers array spread to concat, which doesn't iterate a Set.
-            discoveries: Array.from(this.discoveries),
             at: Date.now(), factory: this.factory.state, board: this.board,
             coins: this.coins, done: this.done,
             sound: this.sound, music: this.music,
@@ -87,20 +81,10 @@ export class Game {
         return JSON.stringify(data);
     }
 
-    get canCollect() { return this.factory.state.products.some(w => w.rank >= 3); }
     get collected() { return PRODUCTS.reduce<number>((n, p) => n + this.factory.stars(p), 0); }
-    guaranteedDrops(p: Product) { return this.collection.state.guaranteed[p]; }
     pendingCount(p: Product) { return this.collection.state.waiting?.filter(d => d.product === p).length ?? 0; }
     nextDropLevel(p: Product) { return this.collection.nextLevel(this.factory, this.board, p); }
     souvenirUnits(p: Product) { return this.collection.total(this.factory, this.board, p); }
-
-    orderGold(order: Order) {
-        return Math.round(order.gold * (100 + this.factory.bonus(0)) / 100);
-    }
-
-    mergeReward(level: number) {
-        return Math.round(mergeGold[level] * (100 + this.factory.bonus(level >= 9 ? 5 : 2)) / 100);
-    }
 
     private loadFarm(data: Save | undefined, demo?: string | null) {
         const restored = restoreFarm(data, demo, this.wallet, this.depot);
@@ -188,51 +172,40 @@ export class Game {
     }
 
     // A higher tier can pay with change. Over-merging must not strand finite order rewards.
-    construction(i:number) {
-        const f=this.farm.fields[i], cost=f.plot.cost[f.level]||0, plan=plans[f.level];
-        if(!plan)return {cost,reason:'建筑已满级',label:'已满级',tier:0};
-        const {level,material}=plan;
-        let tier=level;
-        while(tier<=materials[material].length && !this.depot[material][tier-1] &&
-            !this.board.some(a=>a?.kind==='building' && a.product===material && a.level===tier))tier++;
-        const label=materials[material][level-1];
-        const reason=!f.open?'地块未开放':tier>materials[material].length?'缺少'+label:
-            cost>this.coins?'还差 '+numberText(cost-this.coins)+' 金币':'';
-        return {cost,reason,label,tier};
+    construction(i: number) {
+        const f = this.farm.fields[i], cost = f.plot.cost[f.level] || 0, plan = plans[f.level];
+        if (!plan) return { cost, reason: '建筑已满级', label: '已满级', parts: [] };
+        // Each plan uses at most one item per material. Check every item before spending.
+        const parts = plan.map(({ material, level }) => {
+            const tier = this.depot[material].findIndex((n, j) => j >= level - 1 && (n > 0 ||
+                this.board.some(a => a?.kind === 'building' && a.product === material && a.level === j + 1))) + 1;
+            return { material, level, tier, name: materials[material][level - 1] };
+        });
+        const label = parts.map(p => p.name).join('、');
+        const missing = parts.filter(p => !p.tier).map(p => p.name);
+        const reason = !f.open ? '地块未开放' : missing.length ? '缺少' + missing.join('、') :
+            cost > this.coins ? '还差 ' + numberText(cost - this.coins) + ' 金币' : '';
+        return { cost, reason, label, parts };
     }
 
-    buildFarm(i:number) {
-        const station=this.farm.station;
-        if(station?.area!==i||station.action!=='build')return false;
-        const {cost,reason,tier}=this.construction(i);
-        if(reason)return false;
-        const f=this.farm.fields[i], {level,material}=plans[f.level];
-        const row=this.depot[material];
-        const cell=this.board.findIndex(a=>a?.kind==='building' && a.product===material && a.level===tier);
-        if(cell>=0)this.board[cell]=null;
-        else row[tier-1]--;
-        for(let j=tier-2;j>=level-1;j--)row[j]++;
-        this.coins-=cost;
+    buildFarm(i: number) {
+        const station = this.farm.station;
+        if (station?.area !== i || station.action !== 'build') return false;
+        const { cost, reason, parts } = this.construction(i);
+        if (reason) return false;
+        const f = this.farm.fields[i];
+        for (const { material, level, tier } of parts) {
+            const row = this.depot[material];
+            const cell = this.board.findIndex(a => a?.kind === 'building' && a.product === material && a.level === tier);
+            if (cell >= 0) this.board[cell] = null;
+            else row[tier - 1]--;
+            for (let j = tier - 2; j >= level - 1; j--) row[j]++;
+        }
+        this.coins -= cost;
         f.level++;
         this.farm.celebration={area:i,start:this.farm.clock};
         this.farm.say(f.plot.house+' · '+f.level+' 级，新增 1 个岗位');
         return true;
-    }
-
-    // Prefer the lowest eligible rank. During the celebration, prioritize
-    // ingredients missing from the current recipe.
-    get suggestedRank(): Product | undefined {
-        const open = PRODUCTS.filter(p => this.factory.state.products[p].open && !this.upgradeBlock(p, 'rank'));
-        if (!open.length) return;
-        open.sort((a, b) => this.factory.state.products[a].rank - this.factory.state.products[b].rank);
-        const focus = this.regularDone === regularCount ? this.current()[0] : undefined;
-        if (!focus) return open[0];
-        const wanted = open.filter(p => focus.needs.some(n => n.product === p && n.count > this.count(p, n.level)));
-        if (wanted.length < 2) return wanted[0] ?? open[0];
-        const rank = this.factory.state.products[wanted[0]].rank;
-        const rows = planOrder(this, focus).rows;
-        return wanted.find(p => this.factory.state.products[p].rank === rank &&
-            rows.some(r => r.product === p && r.missing)) ?? wanted[0];
     }
 
     rankBenefit(p: Product) {
@@ -240,16 +213,6 @@ export class Game {
         const level = Math.min(maxGoodsLevel, Math.max(6, rank + 4));
         const shots = 2 ** (level - rank);
         return '从零做 1 份 ' + level + ' 级，合成 ' + (shots - 1) + ' → ' + (shots / 2 - 1) + ' 次';
-    }
-
-    // Brief pauses in a single chamber are part of its ordinary cycle.
-    // For multiple missing bags compare sustained supply, cooking and merging.
-    restockOffer(p: Product, missing: number): RestockUpgrade | undefined {
-        if (missing <= 1) return;
-        const motor = this.factory.restockMotor(p);
-        if (!motor) return;
-        if (!this.upgradeBlock(p, motor)) return motor;
-        if (!this.upgradeBlock(p, 'rank')) return 'rank';
     }
 
     get regularDone(): number {
@@ -260,7 +223,6 @@ export class Game {
         if (!PRODUCTS.includes(p)) return false;
         if (k === 'capacity' || k === 'merge' || k === 'speed' || k === 'rank')
             return this.factory.state.products[p].open;
-        if (k === 'chance') return this.factory.info(p).rank >= 3;
         return true;
     }
 
@@ -290,16 +252,11 @@ export class Game {
                 }
             }
         }
-        rememberGoods(this.discoveries, this.board[target]!);
         return target;
     }
 
     previewDrag(from: number, to: number): DragAction {
         return previewDrag(this.board, from, to);
-    }
-
-    hasCreated(product: number, level: number) {
-        return this.discoveries.has(product + ':' + level);
     }
 
     drag(from: number, to: number): DragAction {
@@ -316,8 +273,7 @@ export class Game {
                 if (level >= 5) this.factory.collect(product, level - 4);
             } else {
                 this.board[to] = { kind: 'goods', product: a.product, level };
-                rememberGoods(this.discoveries, this.board[to]!);
-                this.coins += this.mergeReward(level);
+                this.coins += mergeGold[level];
             }
         } else {
             this.board[from] = this.board[to];
@@ -418,15 +374,10 @@ export class Game {
         this.done.push(order.id);
         this.openFarmFields();
         const after = this.stars(customer);
-        this.coins += this.orderGold(order) + (after > before ? starReward(customer, after) : 0);
+        this.coins += order.gold + (after > before ? starReward(customer, after) : 0);
         this.depot[order.material][0]+=order.amount;
         this.issueOrders();
-        this.lastProductionReward = null;
-        if (seconds) {
-            const stock = this.factory.totalStock;
-            this.factory.advance(seconds);
-            this.lastProductionReward = { seconds, added: this.factory.totalStock - stock };
-        }
+        if (seconds) this.factory.advance(seconds);
         return true;
     }
 
@@ -446,9 +397,6 @@ export class Game {
     // Keep this order consistent for the panel, shortcuts and final purchase.
     upgradeBlock(p: Product, k: Upgrade): UpgradeBlock | undefined {
         if (!this.unlocked(p, k)) return { code: 'locked', message: '尚未解锁' };
-        if (k === 'chance' && this.souvenirUnits(p) === finalUnits)
-            return this.factory.stars(p) === 3 ? { code: 'collected', message: '已集齐' }
-                : { code: 'materialsReady', message: '材料已备齐' };
         const info = this.factory.info(p);
         if (k === 'repair') {
             if (info.open) return { code: 'alreadyOpen', message: '已投产' };

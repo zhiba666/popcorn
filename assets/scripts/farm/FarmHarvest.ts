@@ -1,6 +1,6 @@
 import { clamp, depth, flightSeconds, harvestKinds } from './Farm';
 import type { Farm, Field, Reward, Spot } from './Farm';
-import { farmArt, pivots, terrain } from './FarmData';
+import { cropSizes, pivots, terrain } from './FarmData';
 import { milkOffset } from './FarmFieldArt';
 import { anchored, produce, shadow, spark, sprite } from './FarmSprites';
 import type { Brush } from './FarmSprites';
@@ -25,7 +25,7 @@ function variation(row:number,col:number) {
 
 function part(p:Brush,id:string,x:number,y:number,size:number,alpha:number,flip:boolean,
     rect:Rect,angle=0,jointX=0,jointY=0) {
-    const [,,w,h]=farmArt[id].rect, [u,v,a,b]=rect, [px,py]=pivots[id];
+    const [w,h]=cropSizes[id], [u,v,a,b]=rect, [px,py]=pivots[id];
     const scale=size/w, sign=flip?-1:1;
     const dx=u+a/2-jointX, dy=v+b/2-jointY;
     const c=Math.cos(angle),s=Math.sin(angle);
@@ -75,7 +75,7 @@ export function crops(p:Brush,farm:Farm,field:Field,area:number,ox:number,oy:num
             for(let n=1;n<4;n++)if(cut?plants[j+n].readyAt<=clock+8:plants[j+n].readyAt>clock)same=false;
             if(same) {
                 const id='row'+area+(cut?'cut':'ripe');
-                const [,,w,h]=farmArt[id].rect;
+                const [w,h]=cropSizes[id];
                 const cx=x+plot.dx*1.5;
                 if(cx+w*.5>=0)p.image(id,cx,y-h*.5,w,h);
                 col+=3;
@@ -192,7 +192,7 @@ function orchard(p:Brush,r:Reward,x:number,y:number,bag:Spot,seed:number) {
     const {plot,crop}=terrain.fields[r.area];
     const mix=variation(Math.round((r.y-plot.top)/plot.dy),Math.round((r.x-plot.left)/plot.dx));
     const side=mix<0?-1:1;
-    const [,,width,height]=farmArt[crop.ripe].rect;
+    const [width,height]=cropSizes[crop.ripe];
     const scale=crop.width*(1+mix*.052)/width;
     const fruit=nut?nutClusters:cocoaPods, jointY=nut?123:118;
     // Nuts fall from both sides of the crown and skip off the ground.

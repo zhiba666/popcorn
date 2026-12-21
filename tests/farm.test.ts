@@ -4,14 +4,14 @@ import { readFileSync, readdirSync } from 'node:fs';
 import sharp from 'sharp';
 import { depth, distance, Farm, flightSeconds, gateRadius, harvestKinds, insidePlot, plots, ringDepth, unloadSeconds, walkable } from '../assets/scripts/farm/Farm';
 import { onBridge, onRoad } from '../assets/scripts/farm/FarmMap';
-import { terrain } from '../assets/scripts/farm/FarmData';
+import { cropSizes, terrain } from '../assets/scripts/farm/FarmData';
 import type { FarmStation } from '../assets/scripts/farm/Farm';
 import { Factory, PRODUCTS } from '../assets/scripts/workshop/Factory';
 import { Game } from '../assets/scripts/Game';
 import { FarmScreen } from '../assets/scripts/farm/FarmScreen';
 import { crops, harvestEffects } from '../assets/scripts/farm/FarmHarvest';
 import type { Brush } from '../assets/scripts/farm/FarmSprites';
-import { farmArt, teamTop } from '../assets/scripts/farm/FarmView';
+import { farmArt } from '../assets/scripts/farm/FarmView';
 import { extraFarmPages } from '../assets/scripts/farm/FarmFieldArt';
 import { H, W, Viewport } from '../assets/scripts/Viewport';
 import { tabTop } from '../assets/scripts/ui/Navigation';
@@ -91,7 +91,7 @@ test('crop reactions use bounded atlas parts and distinct paths from the plant t
     const brush:Brush={
         text(){},box(){},
         image(id,x,y,w,h,alpha=1,angle=0,flip,slice,crop){
-            const [,,width,height]=farmArt[id].rect;
+            const [width,height]=cropSizes[id] ?? farmArt[id].rect.slice(2);
             ok(Number.isFinite(x+y+w+h+angle+alpha) && w>0 && h>0 && alpha>=0 && alpha<=1);
             if(crop){
                 const [u,v,a,b]=crop;
@@ -379,7 +379,7 @@ test('pre-road saves keep unlocked areas, staff and location in both southern va
     const twice=new Game(loaded.save());deepStrictEqual(twice.farm.player,f.player);
 });
 
-test('v4 converts rows, paid stations and resting workers once and preserves time and cargo',t=>{
+test('v4 relocates active workers and refunds off-duty workers with their cargo once',t=>{
     t.mock.method(Date,'now',()=>1000000);
     const save=valleySave(4),old=save.farm;
     old.player={x:510-192,y:4823-26};
@@ -392,14 +392,15 @@ test('v4 converts rows, paid stations and resting workers once and preserves tim
     ok(!loaded.loadFailed);
     equal(f.station?.action,'build');
     equal(f.dwell?.elapsed,Infinity);
-    equal(f.bags[3],17);equal(f.coins,2000);
+    equal(f.bags[3],17);equal(f.bags[4],8);equal(f.coins,2060);
     equal(field.plants[11].readyAt-f.clock,13);
-    for(const w of [field.workers[0],field.resting[0]]) {
-        ok(distance(w,field.plants[11])<.001);
-        equal(w.bag,8);equal(w.cursor,11);
-    }
+    equal(field.workers.length,1);
+    const w=field.workers[0];
+    ok(distance(w,field.plants[11])<.001);
+    equal(w.bag,8);equal(w.cursor,11);
     ok(f.fields[6].open);
     const again=new Game(loaded.save());
+    equal(again.coins,2060);
     equal(again.farm.snapshot().v,6);
     deepStrictEqual(again.farm.snapshot(),f.snapshot());
 });
@@ -461,7 +462,7 @@ test('missing resources prevent progress and payment is checked again at complet
     stand(f,0,'build');demo.tick(.3);
     const blocked=drawFarm(demo);
     ok(!blocked.arc);ok(blocked.labels.includes('缺少木板'));
-    ok(blocked.labels.includes('修复 · 木板 ×1 + 48 金币'));
+    ok(!blocked.labels.some(s=>s.includes('修复')));
     g.depot[0][1]=1;
     demo.tick(2);equal(field.level,0);equal(f.coins,48);
     stand(f,0,'unload');demo.tick(.1);stand(f,0,'build');demo.tick(.75);
@@ -471,7 +472,7 @@ test('missing resources prevent progress and payment is checked again at complet
     field.level=1;stand(f,0,1);demo.tick(.4);
     const short=drawFarm(demo);
     ok(!short.arc);ok(short.labels.includes('还差 13 金币'));
-    ok(short.labels.includes('搬运工 · 60 金币'));
+    ok(!short.labels.some(s=>s.includes('搬运工')));
     demo.tick(2);equal(field.workers.length,0);equal(f.coins,47);
     equal(pulses,0);
 });
@@ -569,7 +570,143 @@ test('the first order funds the farmhouse and a paid job before any manual harve
     ok(f.fields[0].plants.slice(0,24).every(a=>a.readyAt<=f.clock));
 });
 
-test('a full crew can rotate, keep their loads and be recalled without paying twice',async()=>{
+test('level four requires all three fittings and gold together, then closes the build pad',async()=>{
+    const v=new Viewport(),play=gameScreen(v),demo=new FarmScreen(v,play,async()=>{});
+    const g=play.game,f=g.farm,field=f.fields[0];
+    field.level=3;
+    g.coins=735;
+    g.depot[0][3]=1;
+    g.depot[1][3]=1;
+    const cell=g.withdraw(0,4);ok(cell>=0);
+    stand(f,0,'unload');
+    await demo.enter();
+    const idle=drawFarm(demo);
+    ok(!idle.labels.some(s=>/升级|\d级/.test(s)));
+    for(const frame of [61,66,71])ok(idle.images.has('harvest'+frame));
+    stand(f,0,'build');
+    demo.tick(1.5);
+    ok(!drawFarm(demo).labels.some(s=>/升级|735 金币/.test(s)));
+    equal(g.construction(0).reason,'缺少铁构件');
+    ok(!g.buildFarm(0));
+    equal(g.coins,735);
+    g.depot[2][3]=1;
+    g.coins=734;
+    equal(g.construction(0).reason,'还差 1 金币');
+    ok(!g.buildFarm(0));
+    equal(g.board[cell]?.kind,'building');
+    equal(g.depot[1][3],1);
+    equal(g.depot[2][3],1);
+    equal(field.level,3);
+    g.coins=735;
+    stand(f,0,'unload');demo.tick(.1);
+    stand(f,0,'build');demo.tick(1.5);
+    equal(field.level,4);
+    equal(g.coins,0);
+    deepStrictEqual(g.depot.map(row=>row[3]),[0,0,0]);
+    equal(g.board[cell],null);
+    equal(g.construction(0).reason,'建筑已满级');
+    equal(f.station,undefined);
+    ok(!g.buildFarm(0));
+});
+
+test('each farm has four slots with two per trade, including after reload',async()=>{
+    const v=new Viewport(),play=gameScreen(v),demo=new FarmScreen(v,play,async()=>{});
+    const g=play.game,f=g.farm;
+    g.coins=30000;
+    await demo.enter();
+    for(const [i,field] of f.fields.entries()){
+        field.open=true;
+        g.depot[0][1]=1;g.depot[1][2]=1;
+        g.depot[0][3]=1;g.depot[1][3]=1;g.depot[2][3]=2;
+        const before=g.coins;
+        const first=i%2?1:0,second=first?0:1;
+        for(const [slot,job] of ([first,first,second,second] as const).entries()){
+            stand(f,i,'build');
+            ok(g.buildFarm(i));
+            equal(field.level,slot+1);
+            if(slot>=2){
+                const balance=g.coins;
+                stand(f,i,first);
+                equal(f.station,undefined);
+                ok(!f.hire(i,first));
+                equal(g.coins,balance);
+            }
+            stand(f,i,job);
+            ok(f.hire(i,job));
+            equal(f.station,undefined);
+            ok(!f.hire(i,job));
+        }
+        equal(field.plot.cost[3],field.plot.cost[2]*1.5);
+        equal(before-g.coins,field.plot.cost.reduce((a,b)=>a+b,0)+216);
+        equal(field.workers.length,4);
+        for(const job of [0,1])equal(field.workers.filter(w=>w.job===job).length,2);
+    }
+    for(const field of f.fields)deepStrictEqual(field.stations.map(s=>s.action),['unload','build',0,1]);
+    stand(f,0,'unload');demo.tick(.1);
+    const {labels,images}=drawFarm(demo);
+    ok(!images.has('stationTeam'));
+    ok(!labels.some(s=>/岗位状态|岗位 \d|在岗|空岗/.test(s)));
+    const saved=new Game(g.save());
+    ok(!saved.loadFailed);
+    equal(saved.coins,g.coins);
+    saved.advance(120);
+    for(const [i,field] of saved.farm.fields.entries()){
+        equal(field.level,4);
+        equal(field.workers.length,4);
+        ok(saved.factory.state.supplies[i]>0);
+    }
+});
+
+test('old three-of-a-kind crews refund surplus hires and cargo once',t=>{
+    t.mock.method(Date,'now',()=>1000000);
+    for(const job of [0,1] as const){
+        const g=new Game(),field=g.farm.fields[0];
+        field.level=3;
+        g.coins=10;
+        g.farm.bags[0]=3;
+        const data=JSON.parse(g.save());
+        data.farm.fields[0].workers=[1,2,3].map(cursor=>({...field.gate,job,cursor,bag:cursor,right:true}));
+        const loaded=new Game(JSON.stringify(data));
+        ok(!loaded.loadFailed);
+        deepStrictEqual(loaded.farm.fields[0].workers.map(w=>w.cursor),[1,2]);
+        equal(loaded.coins,10+(job?60:48));
+        equal(loaded.farm.bags[0],6);
+        const resumed=new Game(loaded.save());
+        equal(resumed.coins,loaded.coins);
+        equal(resumed.farm.bags[0],6);
+        stand(resumed.farm,0,job);
+        ok(!resumed.farm.hire(0,job));
+        resumed.coins=60;
+        const other=job?0:1;
+        stand(resumed.farm,0,other);
+        ok(resumed.farm.hire(0,other));
+    }
+});
+
+test('v6 off-duty hires refund gold and cargo once without occupying empty slots',()=>{
+    const g=new Game(), f=g.farm, field=f.fields[0];
+    g.coins=23;
+    field.level=2;
+    f.bags[0]=3;
+    const data=JSON.parse(g.save());
+    const worker={...field.gate,right:true,cursor:0};
+    data.farm.fields[0].resting=[{...worker,job:0,bag:16},{...worker,job:1,bag:8}];
+    const loaded=new Game(JSON.stringify(data));
+    ok(!loaded.loadFailed);
+    equal(loaded.coins,131);
+    equal(loaded.farm.bags[0],27);
+    equal(loaded.farm.fields[0].workers.length,0);
+    const saved=loaded.save();
+    ok(!('resting' in JSON.parse(saved).farm.fields[0]));
+    const again=new Game(saved);
+    equal(again.coins,131);
+    equal(again.farm.bags[0],27);
+    stand(again.farm,0,0);
+    ok(again.farm.hire(0,0));
+    equal(again.coins,83);
+});
+
+test('the former crew pad is inert and the next hire still requires an upgrade and payment',async()=>{
     const v=new Viewport(),play=gameScreen(v);
     let pulses=0;
     const demo=new FarmScreen(v,play,async()=>{},()=>pulses++);
@@ -578,29 +715,26 @@ test('a full crew can rotate, keep their loads and be recalled without paying tw
     stand(f,0,'unload');
     f.coins=112;
     field.level=1;
-    const tap=(x:number,y:number)=>{demo.down(x,y);demo.up(x,y)};
     stand(f,0,0);demo.tick(1.5);
     g.advance(30);
     equal(field.workers[0].bag,16);
-    stand(f,0,'team');demo.tick(1.5);
-    tap(558,teamTop(H)+220);
-    equal(field.workers.length,0);
-    equal(field.resting[0].bag,16);
+    Object.assign(f.player,{x:2622,y:1983});
+    demo.tick(2);
+    equal(f.station,undefined);
+    equal(f.dwell,undefined);
+    ok(!drawFarm(demo).labels.some(s=>s.includes('岗位状态')));
+    equal(field.workers.length,1);
+    equal(field.workers[0].bag,16);
     stand(f,0,1);demo.tick(1.5);
-    equal(field.workers[0].job,1);
+    equal(field.workers.length,1);
+    equal(f.coins,64);
+    field.level++;
+    stand(f,0,1);demo.tick(1.5);
+    equal(f.coins,4);
     equal(pulses,2);
     const saved=new Game(g.save());
     ok(!saved.loadFailed);
-    equal(saved.farm.fields[0].resting[0].bag,16);
-    saved.farm.fields[0].level++;
-    const coins=saved.farm.coins;
-    stand(saved.farm,0,0);
-    ok(saved.farm.hire(0,0));
-    equal(saved.farm.coins,coins);
-    field.level++;
-    stand(f,0,0);demo.tick(1.5);
-    equal(field.workers.length,2);
-    equal(pulses,2);
+    deepStrictEqual(saved.farm.fields[0].workers.map(w=>w.job),[0,1]);
     saved.advance(5000);
     ok(saved.factory.state.supplies[0]>=512);
     const before=saved.farm.clock;

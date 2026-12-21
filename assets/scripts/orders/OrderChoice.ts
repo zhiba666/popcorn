@@ -9,7 +9,7 @@ export function choiceReward(g: Game, order: Order) {
     const code = order.id[0];
     const next = customerCount(g.done, code) + 1;
     const star = thresholdsFor(code).indexOf(next) + 1;
-    return { gold: g.orderGold(order) + (star ? starReward(code, star) : 0), star };
+    return { gold: order.gold + (star ? starReward(code, star) : 0), star };
 }
 
 export type MachineGoal = {

@@ -1,9 +1,8 @@
 import type { Game } from '../Game';
 import { ArtTask } from '../ArtBundles';
-import { clamp, jobCost } from './Farm';
+import { clamp, hirePrice } from './Farm';
 import type { FarmStation, HarvestKind } from './Farm';
-import { farmControl, FarmView, teamCard, teamTop, usesExtraArt } from './FarmView';
-import { farmBrush } from './FarmFieldArt';
+import { FarmView, usesExtraArt } from './FarmView';
 import { numberText, type Paint } from '../Paint';
 import { drawGold, drawTabs, farmTabAt, goldBounds, tabTop, type MainPage } from '../ui/Navigation';
 import type { Stick } from './FarmView';
@@ -11,7 +10,7 @@ import type { Drawing } from '../Decor';
 import { H, W } from '../Viewport';
 import type { Viewport } from '../Viewport';
 
-type Button = MainPage | number | 'retry' | 'dismiss' | NonNullable<ReturnType<typeof farmControl>>;
+type Button = MainPage | 'retry' | 'dismiss';
 interface FarmHost {
     readonly game: Game;
     sound(kind: HarvestKind | 'click'): void;
@@ -29,7 +28,6 @@ export class FarmScreen {
     private readonly extra?: ArtTask;
     progress?: number;
     readonly view=new FarmView();
-    private team=false;
     private stick?:Stick;
     private keys=new Set<string>();
     private press?:Button;
@@ -56,14 +54,12 @@ export class FarmScreen {
             void this.extra.load();
     }
 
-    get teamOpen(){return this.team}
     private get height(){return H+this.viewport.extra}
     private get game(){return this.play.game}
 
     async enter() {
         this.active=true;
         this.cancel();
-        this.team=false;
         const g=this.game;
         g.openFarmFields();
         g.farm.interruptDwell();
@@ -78,18 +74,18 @@ export class FarmScreen {
     }
 
     key(code:string,down:boolean) {
-        if(down && this.active && this.state==='ready' && !this.team)this.keys.add(code);
+        if(down && this.active && this.state==='ready')this.keys.add(code);
         else this.keys.delete(code);
     }
     magnify(factor:number) {
-        if(this.active && this.state==='ready' && !this.team && Number.isFinite(factor) && factor>0)
+        if(this.active && this.state==='ready' && Number.isFinite(factor) && factor>0)
             this.view.magnify(factor);
     }
 
     tick(dt:number) {
         if(!this.active)return;
         const g=this.game,f=g.farm;
-        const visible=this.state==='ready'&&!this.team&&this.press===undefined;
+        const visible=this.state==='ready'&&this.press===undefined;
         const held=(key:string,arrow:string)=>Number(this.keys.has(key)||this.keys.has(arrow));
         const dx=this.stick?.dx ?? (held('d','right')-held('a','left'));
         const dy=this.stick?.dy ?? (held('s','down')-held('w','up'));
@@ -116,10 +112,10 @@ export class FarmScreen {
     }
 
     private readonly checkStation=({area,action}:FarmStation)=>{
-        const g=this.game,f=g.farm;
+        const g=this.game;
         if(action==='build')return g.construction(area).reason;
         if(typeof action==='number') {
-            const missing=jobCost(f.fields[area],action)-g.coins;
+            const missing=hirePrice[action]-g.coins;
             if(missing>0)return '还差 '+numberText(missing)+' 金币';
         }
         return '';
@@ -128,17 +124,11 @@ export class FarmScreen {
     private complete(station:FarmStation) {
         const {area,action}=station;
         const g=this.game,f=g.farm;
-        if(action==='team'){
-            this.cancel();
-            this.team=true;
-            return;
-        }
-        const newHire=typeof action==='number' && jobCost(f.fields[area],action)>0;
         if((action==='build'&&!g.buildFarm(area)) || (typeof action==='number'&&!f.hire(area,action))) {
             f.say(this.checkStation(station));
             return;
         }
-        if(action==='build'||newHire)this.vibrate?.();
+        if(action==='build'||typeof action==='number')this.vibrate?.();
         this.savedAt=f.clock;
         this.play.persist();
     }
@@ -158,22 +148,15 @@ export class FarmScreen {
         }
         drawGold(shared,this.game,row);
         drawTabs(shared,{page:'farm',extra:this.viewport.extra,row,hasFarm:true});
-        if(this.team)teamCard(farmBrush(p),this.game,h);
     }
 
     private button(x:number,y:number):Button|undefined {
-        const h=this.height, f=this.game.farm;
-        if(this.team) {
-            const dy=y-teamTop(h)-220, slot=Math.round(dy/126);
-            if(x>=500&&x<=650&&Math.abs(dy-126*slot)<54&&f.fields[f.gate]?.workers[slot])return slot;
-            return 'dismiss';
-        }
+        const h=this.height;
         const row=this.viewport.menuRow;
         if(y>=tabTop(this.viewport.extra,row) && y<=h)return farmTabAt(x)??'dismiss';
         const gold=goldBounds(this.game,row);
         if(x>=gold.x&&x<gold.x+gold.w&&y>=gold.y&&y<gold.y+gold.h)return 'dismiss';
         if(this.state==='failed'&&Math.abs(x-375)<142&&Math.abs(y-h/2-53)<52)return 'retry';
-        if(this.state==='ready')return farmControl(x,y,h,row);
     }
     down(x:number,v:number) {
         const y=v*this.height/H;
@@ -194,7 +177,6 @@ export class FarmScreen {
         this.stick=undefined;
         this.game.farm.stop();
         if(hit===undefined||hit!==this.button(x,v*this.height/H))return;
-        const f=this.game.farm;
         if(hit==='board'||hit==='factory'){
             this.hide();
             this.play.persist();
@@ -209,10 +191,6 @@ export class FarmScreen {
             else if(this.extra?.state==='failed')void this.extra.load();
             return;
         }
-        if(this.team) {
-            if(typeof hit==='number' && f.rest(f.gate,hit))this.play.persist();
-            this.team=false;
-        }else if(hit!=='dismiss' && typeof hit!=='number')this.view.selectZoom(hit);
     }
     cancel(){this.keys.clear();this.press=undefined;this.stick=undefined;this.game.farm.stop()}
     hide(){this.cancel();this.game.farm.interruptDwell()}

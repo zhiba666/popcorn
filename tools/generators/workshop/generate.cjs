@@ -27,13 +27,13 @@ const files = {
   metal: join(workshop, 'equipment/hardware.png'),
   chambers: join(workshop, 'equipment/ranks.png'),
   fixtures: join(workshop, 'equipment/fixtures.png'),
-  field: join(art, 'farm/map/ring-ground.png'),
+  field: join(workshop, 'environment/ground-samples.png'),
   farm: join(art, 'shared/farm.png'),
   machines: join(art, 'shared/machines.png'),
   icons: join(art, 'shared/icons.png')
 };
 
-// Use the source crop rectangles from Art.ts and FarmView.
+// Keep sprite IDs stable when repacking the source sheets.
 const sprites = {};
 function cut(name, page, x, y, w, h = w) { sprites[name] = { page, x, y, w, h }; }
 function grid(name, page, count, cols, size, x = 0, y = 0) {
@@ -88,23 +88,33 @@ cells('chambers', 'pot1 pot2 pot3 pot4 pot5 pot6 pot7 gear', [
   [45, 59, 330, 331], [425, 35, 365, 358], [839, 57, 372, 335], [32, 441, 361, 350], [424, 414, 362, 374],
   [808, 473, 432, 320], [0, 795, 428, 429], [452, 855, 351, 345]
 ]);
-grid('prop', 'fixtures', 4, 2, 627);
+cut('prop0', 'fixtures', 0, 0, 627);
+cut('prop3', 'fixtures', 627, 0, 627);
 cut('m3', 'machines', 1152, 0, 384);
 grid('icon', 'icons', 16, 4, 160);
-grid('barn', 'farm', 4, 4, 280);
-grid('truck', 'farm', 3, 3, 186, 0, 280);
-grid('worker', 'farm', 16, 2, 160, 1120, 0);
-cells('farm', 'apple tree corn wheat grass flower fence hedge boxes wings tower shadow glint chick', [
-  [560, 280, 180], [740, 280, 180], [0, 560, 140], [140, 560, 140], [560, 560, 140], [700, 560, 140],
-  [0, 840, 140], [140, 840, 140], [420, 840, 140], [560, 840, 280], [840, 840, 280],
-  [0, 1120, 160], [800, 1120, 160], [1280, 960, 160]
+cut('barn0', 'farm', 0, 0, 280);
+grid('worker', 'farm', 8, 2, 160, 1120, 0);
+cells('farm', 'apple wheat grass flower fence boxes wings tower shadow glint chick', [
+  [560, 280, 180], [140, 560, 140], [560, 560, 140], [700, 560, 140], [0, 840, 140],
+  [420, 840, 140], [560, 840, 280], [840, 840, 280], [0, 1120, 160], [800, 1120, 160], [1280, 960, 160]
 ]);
+
+// Canvas filtering depends on the source origin and mipmap dimensions. Restore
+// the transparent margins offline so the cropped masters bake the same pixels.
+const margins = {
+  equipment: { top: 838, bottom: 3, left: 0, right: 0 },
+  metal: { top: 432, bottom: 473, left: 830, right: 15 },
+  machines: { top: 0, bottom: 768, left: 1152, right: 0 }
+};
 
 async function load() {
   await Promise.all(Object.entries(files).map(async ([key, src]) => {
-    images[key] = await loadImage(src);
+    const input = margins[key]
+      ? await sharp(src).extend({ ...margins[key], background: '#00000000' }).png().toBuffer()
+      : src;
+    images[key] = await loadImage(input);
   }));
-  yard.prepare(images.flooring, tile(187, 566, 286, 188), tile(912, 626, 215, 80));
+  yard.prepare(images.flooring, tile(0, 0, 286, 188), tile(0, 188, 215, 80));
 }
 
 function tile(x, y, w, h) {
@@ -260,7 +270,8 @@ function collector() {
     levels.fill(0, count, 6);
     const room = layout(levels);
     for (const east of [false, true]) {
-      if (east && count === 1 && lv < 3) continue;
+      // With at most two lines, capacity upgrades only reach storage tiers 1 and 2.
+      if (east && count === 1) continue;
       layer((east ? 'storage' : 'packing') + (count === 1 ? 'Early' : '') + lv, c => {
         onFloor(c, () => {
           c.beginPath();
@@ -290,7 +301,7 @@ function moving() {
   for (const [name, f] of Object.entries(sprites)) {
     const cap = name.startsWith('machine') ? 356 :
       /^pot\d$/.test(name) ? 210 : /^(packing|warehouse|m3|wings|barn0|delivery|courier)$/.test(name) ? 286 :
-        /^(worker[0-7]|icon(10|12|15)|plan|timber|tools|barrier|vessel|boxes|prop[023]|gear|shadow|glint)$/.test(name) ? 176 : 0;
+        /^(worker[0-7]|icon(10|12|15)|plan|timber|tools|barrier|vessel|boxes|prop[03]|gear|shadow|glint)$/.test(name) ? 176 : 0;
     if (!cap) continue;
     const ratio = Math.min(1, cap / Math.max(f.w, f.h));
     add(name, bitmap(f.w * ratio, f.h * ratio, c => draw(c, name, c.canvas.width / 2, c.canvas.height / 2, c.canvas.width, c.canvas.height)));
@@ -352,7 +363,7 @@ async function main() {
   await pack('ground');
   moving();
   await pack('moving');
-  require('./controls.cjs')({ bitmap, add, round, spot });
+  require('./controls.cjs')({ bitmap, add, round });
   await pack('hud');
   fs.writeFileSync(output + 'atlas.json', JSON.stringify(Object.fromEntries(Object.entries(index).map(([id, entry]) => ['works/' + id, entry]))) + '\n');
 }

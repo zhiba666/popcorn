@@ -1,6 +1,6 @@
 import type { SkinAtlas } from '../Decor';
 import { harvestKinds } from './Farm';
-import { farmArt, pivots, terrain } from './FarmData';
+import { cropSizes, pivots, terrain } from './FarmData';
 import type { Brush } from './FarmSprites';
 
 type Rect = [number, number, number, number];
@@ -8,23 +8,17 @@ type Field = typeof terrain.fields[number];
 type Frame = { id: string; x: number; y: number; w: number; h: number; flip: boolean; crop?: Rect };
 
 export const stationArt = {
-  active: 'stationActive', basket: 'stationBasket', team: 'stationTeam', label: 'stationLabel',
+  active: 'stationActive', basket: 'stationBasket',
 };
 
 // These textures only appear after the corresponding fields have been cleared.
 export const extraFarmPages = new Set(['orchard', 'pasture', 'strawberry', 'strawberry-soil']);
 
-// One ingredient is shared by every flight, field sign, worker, basket and
+// One ingredient is shared by every flight, worker, basket and
 // inventory indicator. Other screens can load without the farm bundle.
 export const fieldArt: Record<string, SkinAtlas[string] & { corner?: number }> = {
-  farmWood: { page: 'farm-hud', rect: [640, 4, 112, 120], corner: 54 },
-  farmSlot: { page: 'farm-hud', rect: [444, 520, 72, 80], corner: 34 },
-  farmLit: { page: 'farm-hud', rect: [520, 520, 72, 80], corner: 34 },
-  farmToast: { page: 'farm-hud', rect: [364, 520, 76, 84], corner: 36 },
-  farmRound: { page: 'farm-hud', rect: [756, 4, 112, 112] },
-  farmPlus: { page: 'farm-hud', rect: [1656, 4, 96, 96] },
-  farmMinus: { page: 'farm-hud', rect: [1756, 4, 96, 96] },
-  farmFit: { page: 'farm-hud', rect: [1856, 4, 96, 96] },
+  farmWood: { page: 'farm-hud', rect: [520, 4, 112, 120], corner: 54 },
+  farmToast: { page: 'farm-hud', rect: [520, 128, 76, 84], corner: 36 },
   farmVignette: { page: 'farm-hud', rect: [4, 4, 512, 512] },
   farm36: { page: 'stations', rect: [0, 0, 256, 256] },
   [stationArt.active]: { page: 'stations', rect: [256, 0, 256, 256] },
@@ -33,16 +27,14 @@ export const fieldArt: Record<string, SkinAtlas[string] & { corner?: number }> =
   harvest66: { page: 'stations', rect: [128, 256, 128, 128] },
   harvest71: { page: 'stations', rect: [256, 256, 128, 128] },
   [stationArt.basket]: { page: 'stations', rect: [384, 256, 128, 128] },
-  [stationArt.team]: { page: 'stations', rect: [0, 384, 176, 128] },
-  [stationArt.label]: { page: 'stations', rect: [176, 384, 96, 96], corner: 44 },
   rgTurf: { page: 'pasture', rect: [0, 0, 1232, 668], corner: 200 },
   rgCow: { page: 'orchard', rect: [6, 346, 160, 123] },
   cowBody: { page: 'orchard', rect: [174, 346, 160, 123] },
   cowHead: { page: 'orchard', rect: [342, 346, 94, 79] },
 };
-// The first frame of each job also appears on hiring pads and the team card.
+// The first frame of each job also appears on hiring pads.
 for (let i = 0; i < 4; i++) {
-  fieldArt['harvest' + (88 + i)] = {
+  fieldArt['farmWorker' + i] = {
     page: 'workers', rect: [i % 2 * 128, Math.floor(i / 2) * 128, 128, 128],
   };
 }
@@ -72,7 +64,7 @@ for (const field of terrain.fields) {
   if (kind === 'nut' || kind === 'cocoa') {
     for (const id of [crop.ripe, crop.cut]) {
       trees.set(id, field);
-      const [, , w, h] = farmArt[id].rect;
+      const [w, h] = cropSizes[id];
       for (let v = 0; v < 3; v++) {
         fieldArt[id + v] = { page: 'orchard',
           rect: [(id === crop.ripe ? 6 : 174) + v * 336, kind === 'nut' ? 6 : 174, w, h] };
@@ -88,7 +80,7 @@ for (const field of terrain.fields) {
     const key = 'row' + area + (ripe ? 'ripe' : 'cut');
     rows.set(key, field);
     if (ripe || berry) rows.set(ripe ? crop.ripe : crop.cut, field);
-    const h = berry ? (ripe ? 104 : 100) : Math.round(farmArt[key].rect[3] * 1.5);
+    const h = berry ? (ripe ? 104 : 100) : Math.round(cropSizes[key][1] * 1.5);
     const top = berry ? (ripe ? 8 : 324) : stripTop;
     const x = berry ? 12 : 6, page = berry ? 'strawberry' : 'stalks';
     for (let v = 0; v < 3; v++) {
@@ -131,7 +123,7 @@ export function fieldFrame(id: string, x: number, y: number, w: number, h: numbe
   const tree = trees.get(id);
   if (tree) {
     const { plot } = tree;
-    const [, , width, height] = farmArt[id].rect;
+    const [width, height] = cropSizes[id];
     const [, top, , partHeight] = crop ?? [0, 0, width, height];
     const rootY = y + (height * pivots[id][1] - top - partHeight / 2) * h / partHeight;
     const row = Math.round((rootY - plot.top) / plot.dy);
@@ -152,7 +144,7 @@ export function fieldFrame(id: string, x: number, y: number, w: number, h: numbe
   return { id: strip ? key : key + '-' + col % 4, x, y, h, w: strip ? 4 * plot.dx : w * plot.dx / size, flip: false };
 }
 
-// Only the world zooms. Draw the controls and team card with the same frames
+// Only the world zooms. Draw the controls with the same frames
 // at the fixed game scale, keeping all touches in viewport coordinates.
 export function farmBrush(p: Brush, scale = 1, ox = 0, oy = 0): Brush {
   return {

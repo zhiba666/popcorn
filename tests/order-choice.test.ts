@@ -4,6 +4,7 @@ import { Game } from '../assets/scripts/Game';
 import type { Product } from '../assets/scripts/workshop/Factory';
 import { arrivals, orderWave, orders } from '../assets/scripts/Config';
 import { advancesGoal, choiceReward, machineGoal } from '../assets/scripts/orders/OrderChoice';
+import { planOrder } from '../assets/scripts/orders/OrderPlan';
 
 function twoLines() {
     const g = new Game();
@@ -193,7 +194,7 @@ test('upgrading an existing order book keeps every visible customer but batches 
     ok(!restored.current().some(o => o.id === 'N5'));
 });
 
-test('the feast promotion points to the shortage, including two grades that share the same stock', () => {
+test('feast orders share stock between grades and still allow manual upgrades', () => {
     const g = through(5);
     g.done = orders.filter(o => o.stage < 6 || o.id === 'J1').map(o => o.id);
     g.coins = 180000;
@@ -205,12 +206,13 @@ test('the feast promotion points to the shortage, including two grades that shar
         ? { ...c, level: g.factory.info(c.product as Product).rank } : null);
     g.advance(86400);
     equal(g.current()[0].id, 'J2');
-    equal(g.suggestedRank, 2);
+    const status = () => planOrder(g, g.current()[0]).state;
+    equal(status(), '可合成');
     // Enough for either the 10 or the 9 separately, but short of the 24 for both.
     while (g.factory.info(3).stock > 20) ok(g.factory.take(3));
-    equal(g.suggestedRank, 3);
+    equal(status(), '缺少原料');
     g.board[0] = { kind: 'goods', product: 3, level: 9 };
-    equal(g.suggestedRank, 2);
+    equal(status(), '可合成');
     equal(g.coins, 180000);
     ok(g.buy(3, 'rank'));
 });

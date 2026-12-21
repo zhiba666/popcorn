@@ -57,25 +57,23 @@ test('stars, regular order count and production bonuses count different mileston
     equal(bonus('T1'), 0);
 });
 
-test('v5 restores discoveries and grants depot materials once, then writes v7 fields in order', () => {
+test('v5 discards retired discovery data and grants depot materials once, then writes v7 fields in order', () => {
     const legacy = JSON.parse(new Game().save());
     delete legacy.farm;
     delete legacy.depot;
     Object.assign(legacy, { v: 5, done: ['R1'], tracked: 'R2', discoveries: [{}], parts: [0, 0, 0, 0, 0] });
     const g = new Game(JSON.stringify(legacy));
     equal(g.loadFailed, false);
-    equal(g.hasCreated(0, 6), true);
     equal(g.depot[0][0], 4);
     const saved = g.save();
     const data = JSON.parse(saved);
     equal(data.v, 7);
-    deepStrictEqual(Object.keys(data), ['v', 'progress', 'farm', 'depot', 'collection', 'discoveries', 'at',
+    deepStrictEqual(Object.keys(data), ['v', 'progress', 'farm', 'depot', 'collection', 'at',
         'factory', 'board', 'coins', 'done', 'sound', 'music']);
     const restored = new Game(saved);
     equal(restored.loadFailed, false);
     deepStrictEqual(restored.done, ['R1']);
     deepStrictEqual(restored.depot, g.depot);
-    equal(restored.hasCreated(0, 6), true);
 });
 
 test('v6 combines both balances once and ignores a separate demo after the farm was integrated', () => {

@@ -4,11 +4,11 @@ import {
     customerCodes, customerNames, fireGold, maxGoodsLevel, mergeGold, orders, priorOrders, secondOrders, productNames, regularCount,
     starReward, thresholdsFor,
 } from '../assets/scripts/Config';
-import { maxRank, SOUVENIR_BONUS } from '../assets/scripts/workshop/Factory';
+import { maxRank } from '../assets/scripts/workshop/Factory';
 import { atlas, goodsArt, machineArt, portrait, productInk, productTint, stationArt, type Paint } from '../assets/scripts/Paint';
 import { souvenirArt } from '../assets/scripts/collections/SouvenirArt';
 
-test('each product grade, dispenser, machine, material, keepsake and customer uses its own atlas cell', () => {
+test('goods, dispensers, station icons, materials, keepsakes and customers use distinct atlas cells', () => {
     const seen = new Set<string>();
     const paint: Paint = {
         art(sheet, index) {
@@ -21,12 +21,12 @@ test('each product grade, dispenser, machine, material, keepsake and customer us
         box() {}, text() {}, clip() {},
     };
     equal(maxGoodsLevel, 12);
-    deepStrictEqual(atlas.harvest, [10, 12]);
-    ok(!('badges' in atlas));
+    deepStrictEqual(atlas.harvest, [10, 10]);
+    ok(!('badges' in atlas) && !('machines' in atlas));
     for (let p = 0; p < 6; ++p) {
         for (let level = 1; level <= maxGoodsLevel; ++level) {
             goodsArt(paint, p, level, 0, 0, 80);
-            const frame = level <= 10 ? 10 * p + level - 1 : (level === 11 ? 100 : 110) + p;
+            const frame = level <= 10 ? 10 * p + level - 1 : (level === 11 ? 80 : 90) + p;
             ok(seen.has('harvest/' + frame));
         }
         machineArt(paint, p, 0, 0, 80);
@@ -41,11 +41,11 @@ test('each product grade, dispenser, machine, material, keepsake and customer us
     equal(new Set(productTint).size, 6);
 });
 
-test('every promotion preserves the income of the skipped pickups and merge, even at full album bonus', () => {
+test('every promotion preserves the income of the skipped pickups and merge', () => {
     equal(fireGold.length, maxRank + 1);
-    for (const bonus of SOUVENIR_BONUS) for (let level = 2; level <= maxRank; level++) {
-        const skipped = fireGold[level - 1] * 2 + Math.round(mergeGold[level] * (100 + bonus) / 100);
-        ok(fireGold[level] >= skipped, 'rank ' + level + ', bonus ' + bonus);
+    for (let level = 2; level <= maxRank; level++) {
+        const skipped = fireGold[level - 1] * 2 + mergeGold[level];
+        ok(fireGold[level] >= skipped, 'rank ' + level);
     }
 });
 
@@ -65,7 +65,7 @@ test('all customer chains reach five stars and only request products available a
     equal(customerNames.length, customerCodes.length);
     equal(regularCount, 90);
     equal(orders.length, 96);
-    equal(new Set(orders.map(o => o.request)).size, orders.length);
+    for (const book of [orders, secondOrders, priorOrders]) ok(book.every(o => !('request' in o)));
     for (const code of customerCodes) {
         const chain = orders.filter(o => o.id[0] === code);
         const thresholds = thresholdsFor(code);
@@ -75,7 +75,7 @@ test('all customer chains reach five stars and only request products available a
         ok(thresholds.every((n, i) => i === 0 || n > thresholds[i - 1]));
         chain.forEach((order, i) => {
             equal(order.id, code + (i + 1));
-            ok(order.request.trim() && order.request.length <= 20, order.id);
+            ok(order.title.trim(), order.id);
             equal(order.stage === productNames.length, code === 'J');
             if (i) ok(chain[i - 1].stage <= order.stage);
             for (const need of order.needs) {

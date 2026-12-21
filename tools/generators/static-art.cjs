@@ -7,8 +7,6 @@ const sources = {
     board: ['board/shop/shopTiles.png'],
     production: ['board/shop/shop.jpg'],
     collection: ['board/collections/keepsakes.png', 'board/collections/materials.png'],
-    workshop: ['shared/machines.png'],
-    'farm-extra': ['farm/crops/strawberry.png'],
 };
 
 function copyTextures(bundle, art, out) {

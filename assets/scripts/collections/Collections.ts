@@ -4,15 +4,17 @@ import type { Factory, Product } from '../workshop/Factory';
 
 type Drop = { product: Product; level: number };
 // Only previously earned pieces from older saves can be waiting.
-export type CollectionSave = { waiting?: Drop[]; guaranteed: number[]; seed: number };
+export type CollectionSave = { waiting?: Drop[]; seed: number };
 const units = (level: number) => 2 ** (level - 1);
-export const finalUnits = units(7);
+const finalUnits = units(7);
+const dropProbability = 0.30;
 
 export class Collections {
     readonly state: CollectionSave;
 
     constructor(saved?: CollectionSave) {
-        this.state = saved ?? { guaranteed: PRODUCTS.map(() => 2), seed: Date.now() >>> 0 };
+        this.state = { seed: saved === undefined ? Date.now() >>> 0 : saved.seed };
+        if (saved?.waiting !== undefined) this.state.waiting = saved.waiting;
     }
 
     total(factory: Factory, board: (Item | null)[], product: Product) {
@@ -24,10 +26,8 @@ export class Collections {
     }
 
     restore(factory: Factory, board: (Item | null)[]) {
-        const { guaranteed, seed } = this.state;
-        if (!Number.isInteger(seed) || seed < 0 || seed > 0xffffffff ||
-            !Array.isArray(guaranteed) || guaranteed.length !== PRODUCTS.length ||
-            !guaranteed.every(n => Number.isInteger(n) && n >= 0 && n <= 2)) return false;
+        const { seed } = this.state;
+        if (!Number.isInteger(seed) || seed < 0 || seed > 0xffffffff) return false;
         if (factory.legacyDrops.length) {
             if (this.state.waiting !== undefined) return false;
             this.state.waiting = factory.legacyDrops.splice(0);
@@ -72,11 +72,7 @@ export class Collections {
         if (old >= 0) return s.waiting!.splice(old, 1)[0].level;
         const level = this.nextLevel(factory, board, p);
         if (!level) return 0;
-        if (s.guaranteed[p] > 0) {
-            s.guaranteed[p]--;
-            return level;
-        }
         s.seed = (Math.imul(1664525, s.seed) + 1013904223) >>> 0;
-        return s.seed / 0x100000000 < factory.info(p).chance / 100 ? level : 0;
+        return s.seed / 0x100000000 < dropProbability ? level : 0;
     }
 }

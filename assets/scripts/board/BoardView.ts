@@ -1,20 +1,15 @@
-import { productNames } from '../Config';
-import type { DragAction, Game, Item } from '../Game';
+import type { Game, Item } from '../Game';
 import type { Paint } from '../Paint';
 import { cream, finish, icon, tag } from '../Ui';
 import { coinX, headerY } from '../Viewport';
 import type { OrderPlan } from '../orders/OrderPlan';
-import type { Product } from '../workshop/Factory';
 import { breakLock, customerMarks, holdMeter, mergeSparkles } from './BoardFeedback';
 import type { BoardFeedback } from './BoardFeedback';
 import { cx, cy, held, pose } from './BoardMotion';
 import type { BoardMotion, Pose } from './BoardMotion';
 import { drawBadge, drawPiece } from './BoardPiece';
 
-const dropStyle: Record<DragAction, [string, string]> = {
-    move: ['#16867d', '移动'],
-    swap: ['#3873be', '交换'],
-    merge: ['#218442', '合成'],
+const dropStyle = {
     unseal: ['#b8640c', '解封'],
     '': ['#be4937', '退回'],
 };
@@ -32,17 +27,16 @@ interface BoardFrame {
     readonly touchY: number;
     readonly selected: number;
     readonly plans: OrderPlan[];
-    readonly highlight?: Readonly<{ from: number; to: number }>;
-    readonly sealTarget: number;
-    readonly pickupFocus?: Readonly<{ product: Product; start: number }>;
+    readonly located?: Readonly<{ cell: number; start: number }>;
     readonly reveal?: Readonly<{ cell: number; opened: number[]; start: number }>;
     readonly bursts: ReadonlyArray<{ i: number; start: number; tier: number; souvenir?: boolean }>;
-    readonly feedback: Pick<BoardFeedback, 'highlight' | 'stockPlate' | 'focus' | 'feature'>;
+    readonly feedback: Pick<BoardFeedback, 'highlight' | 'stockPlate'>;
     readonly motion: Pick<BoardMotion, 'sample'>;
 }
 
 function drawTiles(p: Paint, g: BoardGame, frame: BoardFrame) {
-    const { time, touch: t, selected, highlight, sealTarget, reveal } = frame;
+    const { time, touch: t, reveal } = frame;
+    const selected = t?.drag ? -1 : frame.selected;
     // Timber frame around the full 7 × 9 board.
     finish(p, 'counter', 0, 260, 750, 970 + frame.lower, 0);
     finish(p, 'frame', 27, 275, 696, 875, 34);
@@ -51,52 +45,45 @@ function drawTiles(p: Paint, g: BoardGame, frame: BoardFrame) {
         p.box(46, 293, 658, 840, 22, '#265f59');
     }
     const drag = t?.drag ? g.board[t.from] : null;
-    const index = t?.drag && t.hover !== t.from ? t.hover : -1;
-    const action = t && index >= 0 ? g.previewDrag(t.from, index) : '';
-    const [edge, label] = dropStyle[action];
-    const previews = drag && t ? g.board.map((_, i) => g.previewDrag(t.from, i)) : [];
+    const hover = t?.drag && t.hover !== t.from ? t.hover : -1;
+    const action = t && hover >= 0 ? g.previewDrag(t.from, hover) : undefined;
+    const hint = action === 'unseal' || action === '' ? dropStyle[action] : undefined;
+    const index = hint ? hover : -1;
+    const unseals = drag?.kind === 'goods' && t
+        ? g.board.map((item, i) => item?.kind === 'seal' && g.previewDrag(t.from, i) === 'unseal') : [];
     const pulse = 0.5 + 0.5 * Math.cos(time * 5);
     const visible = g.board.map((_, i) => g.visible(i));
     for (let i = 0; i < g.board.length; i++) {
         const item = g.board[i];
-        const preview = previews[i];
-        const tile = preview === 'merge' || preview === 'unseal'
-            ? 7
-            : i === selected || item?.kind === 'source'
-              ? 6
-              : !visible[i]
-                ? 2 + (i % 2)
-                : item?.kind === 'seal'
-                  ? 4 + (i % 2)
-                  : i % 2;
-        if (preview === 'merge' || preview === 'unseal') {
-            const locked = preview === 'unseal', focused = i === index;
-            const rim = locked ? '#b3650d' : '#10764b';
-            const fill = locked ? '#ffcf3e' : '#79eca2';
-            const size = (focused ? 68 : locked ? 71 : 76) + 3 * pulse;
-            p.box(cx(i) - 45, cy(i) - 45, 90, 90, 15, rim);
-            p.box(cx(i) - 42, cy(i) - 42, 84, 84, 12, focused ? cream : fill);
-            p.art('tiles', locked && p.shop ? 6 : tile, cx(i), cy(i), size);
-            if (locked) icon(p, 10, cx(i) + 28, cy(i) - 29, 20 + pulse * 9);
-        } else if ((i === sealTarget && item?.kind === 'seal') ||
-            (highlight && (highlight.from === i || highlight.to === i)) ||
-            (reveal && (reveal.cell === i || reveal.opened.includes(i)))) {
+        if (unseals[i]) {
+            const focused = i === index;
+            const size = (focused ? 68 : 71) + 3 * pulse;
+            p.box(cx(i) - 45, cy(i) - 45, 90, 90, 15, '#b3650d');
+            p.box(cx(i) - 42, cy(i) - 42, 84, 84, 12, focused ? cream : '#ffcf3e');
+            p.art('tiles', 6, cx(i), cy(i), size);
+            icon(p, 10, cx(i) + 28, cy(i) - 29, 20 + pulse * 9);
+            continue;
+        }
+        const tile = i === selected || item?.kind === 'source' ? 6
+            : !visible[i] ? 2 + (i % 2)
+            : item?.kind === 'seal' ? 4 + (i % 2) : i % 2;
+        if (reveal && (reveal.cell === i || reveal.opened.includes(i))) {
             const size = 77 + 3 * Math.cos(time * 6);
             p.box(cx(i) - 45, cy(i) - 45, 90, 90, 14, '#ffb326');
             p.box(cx(i) - 42, cy(i) - 42, 84, 84, 12, '#fffbc1');
             p.art('tiles', tile, cx(i), cy(i), size);
-        } else if (p.shop && i === selected && index !== i) {
+        } else if (p.shop && i === selected) {
             p.box(cx(i) - 46, cy(i) - 46, 92, 92, 18, '#ffb122');
             p.box(cx(i) - 43, cy(i) - 43, 86, 86, 15, '#fffac7');
             p.art('tiles', tile, cx(i), cy(i), 81);
-        } else if (index === i) {
-            p.box(cx(i) - 45, cy(i) - 45, 90, 90, 14, edge);
+        } else if (index === i && hint) {
+            p.box(cx(i) - 45, cy(i) - 45, 90, 90, 14, hint[0]);
             p.box(cx(i) - 40, cy(i) - 40, 80, 80, 10, cream);
             p.art('tiles', tile, cx(i), cy(i), 78);
         } else p.art('tiles', tile, cx(i), cy(i), p.shop ? 91 : 93);
     }
     if (!p.shop) for (const i of [0, 6, 56, 62]) icon(p, 14, i % 7 === 0 ? 38 : 711, i < 7 ? 310 : 1125, 78);
-    return { drag, index, edge, label, previews, pulse, visible };
+    return { drag, index, hint, unseals, pulse, visible };
 }
 
 function drawBursts(p: Paint, { time, bursts, boardInset }: BoardFrame) {
@@ -113,8 +100,8 @@ function drawBursts(p: Paint, { time, bursts, boardInset }: BoardFrame) {
 }
 
 export function drawBoard(p: Paint, g: BoardGame, frame: BoardFrame, drawTickets: () => void) {
-    const { time, touch: t, touchY, plans, feedback, motion, pickupFocus, reveal } = frame;
-    const { drag, index, edge, label, previews, pulse, visible } = drawTiles(p, g, frame);
+    const { time, touch: t, touchY, plans, feedback, motion, located, reveal } = frame;
+    const { drag, index, hint, unseals, pulse, visible } = drawTiles(p, g, frame);
     const pieces = { p, time, feedback, products: g.factory.state.products };
     const marks = customerMarks(g.board, plans);
     const revealAge = reveal ? time - reveal.start : 0;
@@ -125,7 +112,6 @@ export function drawBoard(p: Paint, g: BoardGame, frame: BoardFrame, drawTickets
     for (let i = 0; i < g.board.length; i++) {
         const item = g.board[i];
         if (!item || !visible[i] || (drag && t?.from === i)) continue;
-        if (feedback.focus === item) continue;
         const animated = motion.sample(item, time);
         if (animated) {
             if (item.kind === 'source') moving.unshift({ item, at: animated });
@@ -133,7 +119,7 @@ export function drawBoard(p: Paint, g: BoardGame, frame: BoardFrame, drawTickets
             continue;
         }
         const pressed = t?.from === i && !t.repeat && item.kind !== 'seal';
-        const matches = previews[i] === 'merge' || previews[i] === 'unseal';
+        const matches = unseals[i];
         const slot = reveal?.opened.indexOf(i) ?? -1;
         const show = slot < 0 || drag ? 1 : Math.max(0, Math.min(1, (revealAge - .22 - slot * .045) / .22));
         if (show > 0.35) stationary.push(i);
@@ -145,12 +131,12 @@ export function drawBoard(p: Paint, g: BoardGame, frame: BoardFrame, drawTickets
             at.y += (touchY - at.y - 18) * 0.16 * hover;
             at.sx = at.sy = 1 + 0.14 * hover;
         }
-        drawPiece(pieces, item, at, drag?.kind === 'goods' && !matches ? 0.65 : show);
+        drawPiece(pieces, item, at, show);
     }
     // Stationary badges stay legible. Travelling pieces and their own badges draw above them.
     for (const i of stationary) {
         const item = g.board[i]!;
-        drawBadge(pieces, item, cx(i), cy(i), marks.get(item), previews[i] === 'unseal');
+        drawBadge(pieces, item, cx(i), cy(i), marks.get(item), unseals[i]);
     }
     for (const { item, at } of moving) {
         drawPiece(pieces, item, at);
@@ -158,34 +144,21 @@ export function drawBoard(p: Paint, g: BoardGame, frame: BoardFrame, drawTickets
     }
     if (t && !t.drag && g.board[t.from]?.kind === 'source' && (t.shots || Number.isFinite(t.next)))
         holdMeter(p, t.from, t.shots, t.next - time);
-    if (pickupFocus && !t) {
-        const cell = g.board.findIndex(item => item?.kind === 'source' && item.product === pickupFocus.product);
-        if (cell >= 0) {
-            const offset = 6 * Math.cos((time - pickupFocus.start) * 8);
-            for (const dx of [-1, 1]) icon(p, 10, cx(cell) + dx * (39 + offset), cy(cell), 35);
-        }
-    }
-    const debut = feedback.feature(p, time);
-    if (debut) {
-        const { at, item } = debut;
-        drawPiece(pieces, item, at);
-        drawBadge(pieces, item, at.x, at.y, marks.get(item));
+    if (located && !t) {
+        const { cell, start } = located;
+        const offset = 6 * Math.cos((time - start) * 8);
+        for (const dx of [-1, 1]) icon(p, 10, cx(cell) + dx * (39 + offset), cy(cell), 35);
     }
     if (reveal) breakLock(p, reveal.cell, reveal.opened, revealAge);
 
-    // Ticket reactions sit behind the flying coins, debut title and dragged piece.
+    // Ticket reactions sit behind the flying coins and dragged piece.
     drawTickets();
     drawBursts(p, frame);
-    if (debut?.title) {
-        const { x, y } = debut.title, name = productNames[debut.item.product];
-        p.box(x - 96, y - 21, 192, 43, 20, '#783618');
-        p.box(x - 94, y - 19, 188, 38, 19, '#ffdb65');
-        p.text('首次合成 · ' + name + debut.item.level + '级', x, y, name.length > 2 ? 16 : 20, '#68320e');
-    }
     if (drag && t) {
         const at = held(t.x, touchY, time - t.dragStart);
         drawPiece(pieces, drag, at);
-        if (index >= 0) {
+        if (index >= 0 && hint) {
+            const [edge, label] = hint;
             let labelY = cy(index) - 66;
             if (drag.kind === 'source') {
                 // Keep the label clear of the lifted dispenser and the top row of tickets.

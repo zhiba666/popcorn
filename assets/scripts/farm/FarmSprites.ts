@@ -1,4 +1,4 @@
-import { farmArt, pivots } from './FarmData';
+import { cropSizes, farmArt, pivots } from './FarmData';
 import type { Drawing } from '../Decor';
 
 export type Brush = Pick<Drawing, 'art' | 'image' | 'text' | 'path' | 'box'>;
@@ -13,6 +13,8 @@ export function sprite(p:Brush,id:number|string,x:number,y:number,w:number,h=w,o
 }
 
 export function frameHeight(id:string,width:number) {
+    const size=cropSizes[id];
+    if(size)return width*size[1]/size[0];
     const rect=farmArt[id].rect;
     return width*rect[3]/rect[2];
 }

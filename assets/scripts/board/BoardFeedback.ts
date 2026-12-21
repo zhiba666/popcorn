@@ -1,4 +1,5 @@
-import { cx, cy, pose } from './BoardMotion';
+import { cx, cy } from './BoardMotion';
+import { holdDelay } from '../Config';
 import type { Game, Item } from '../Game';
 import type { OrderPlan } from '../orders/OrderPlan';
 import { portrait } from '../Paint';
@@ -40,7 +41,7 @@ export function holdMeter(p: Paint, i: number, shots: number, untilFirst: number
         for (let n = 0; n < 4; ++n)
             p.box(x - 11.5 + 6 * n, y - 2, 5, 5, 2, n < count ? '#fff07a' : '#ad693a');
     } else {
-        p.box(x - 12, y - 2, Math.max(1, 24 * (1 - untilFirst / 0.36)), 5, 2, '#ffe289');
+        p.box(x - 12, y - 2, Math.max(1, 24 * (1 - untilFirst / holdDelay)), 5, 2, '#ffe289');
     }
 }
 
@@ -107,9 +108,6 @@ const restockDuration = .42;
 export class BoardFeedback {
     private lastMerge = -10;
     private tier = 0;
-    private chain = 0;
-    private gold = 0;
-    private debut?: { item: Item; cell: number; start: number };
     private credits: Credit[] = [];
     private restocks = new Map<number, { start: number; fromEmpty: boolean }>();
 
@@ -136,19 +134,12 @@ export class BoardFeedback {
                 step, 18 * sy, stock ? 1 : .67);
     }
 
-    merge(item: Item, cell: number, now: number, first: boolean, earned: number) {
-        const connected = now - this.lastMerge <= 1.5;
-        this.chain = connected ? this.chain + 1 : 1;
-        this.gold = connected ? this.gold + earned : earned;
-        this.tier = Math.min(4, this.chain - 1);
+    merge(now: number) {
+        this.tier = now - this.lastMerge <= 1.5 ? Math.min(4, this.tier + 1) : 0;
         this.lastMerge = now;
-        if (first) this.debut = { item, cell, start: now };
         return this.tier;
     }
 
-    streak(now: number) {
-        if (this.chain >= 2 && now - this.lastMerge <= 1.5) return { count: this.chain, gold: this.gold };
-    }
     finishOrder() {
         this.lastMerge = -10;
         this.credits = [];
@@ -163,59 +154,27 @@ export class BoardFeedback {
         return true;
     }
 
-    interrupt() {
-        this.debut = undefined;
-    }
-
     advance(now: number, board: Game['board']) {
-        const playing = !!(this.debut || this.credits.length || this.restocks.size);
+        const playing = !!(this.credits.length || this.restocks.size);
         for (const [product, event] of this.restocks)
             if (now - event.start >= restockDuration) this.restocks.delete(product);
-        if (this.debut && (now - this.debut.start >= 0.78 || board[this.debut.cell] !== this.debut.item))
-            this.debut = undefined;
         if (this.credits.length) this.credits = this.credits.filter(event =>
             now - event.start < .82 && board[event.cell] === event.item);
         return playing;
     }
-
-    get focus() { return this.debut?.item; }
 
     // The mint pulse belongs to newly useful finished goods, including the
     // first of a pair. It leaves the permanent customer badge unobscured.
     highlight(p: Paint, now: number, board: Game['board']) {
         for (const { cell, item, start } of this.credits) {
             const u = (now - start) / .62;
-            if (u < 0 || u >= 1 || board[cell] !== item || item === this.focus) continue;
+            if (u < 0 || u >= 1 || board[cell] !== item) continue;
             const pulse = Math.sin(Math.PI * u);
             const r = 34 + 19 * pulse, x = cx(cell), y = cy(cell);
             p.box(x - r, y - r, r * 2, r * 2, r, '#35c795b3');
             p.box(x - r + 5, y - r + 5, r * 2 - 10, r * 2 - 10, r - 5, '#f4ffd8');
             for (const side of [-1, 1]) p.art('icons', 10, x + side * r, y - 23 * pulse, 30 * pulse);
         }
-    }
-
-    feature(p: Paint, now: number) {
-        if (!this.debut) return;
-        const { cell, start, item } = this.debut;
-        const u = Math.max(0, Math.min(1, (now - start) / .78));
-        const peak = Math.sin(Math.PI * u) ** 0.7;
-        const x = cx(cell), y = cy(cell) - peak * 18, r = 37 + 28 * peak;
-        p.box(x - r - 10 * peak, y - r - 10 * peak, 2 * r + 20 * peak, 2 * r + 20 * peak,
-            r + 10 * peak, '#fff2a462');
-        p.box(x - r, y - r, 2 * r, 2 * r, r, '#ffe96172');
-        p.box(x - r + 7, y - r + 7, 2 * r - 14, 2 * r - 14, r - 7, '#fff7cdb0');
-        p.glints?.(x, y, 81, u);
-        for (let i = 0; i < 10; i++) {
-            const a = Math.PI * (i / 5 + u / 3);
-            const radius = r + (i % 2 ? 16 : 4) * peak;
-            p.art('icons', 10, x + Math.cos(a) * radius, y + Math.sin(a) * radius,
-                (i % 2 ? 16 : 30 + item.level) * peak);
-        }
-        // The order trail crosses the title on the first rabbit delivery.
-        // Return its position so the board can paint the text above all particles.
-        const title = u > .1 && u < .9
-            ? { x: Math.max(111, Math.min(639, x)), y: y + (cell < 7 ? 79 : -78) } : undefined;
-        return { item, at: pose(x, y, 1 + 0.5 * peak), title };
     }
 
     // Send one trail even when two customers could claim the same item.

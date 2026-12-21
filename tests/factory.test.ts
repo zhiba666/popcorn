@@ -85,7 +85,7 @@ test('a new line delivers five per minute and the first cooker upgrade increases
     equal(minute(), 6);
 });
 
-test('motor rates preserve fractional souvenir bonuses after reloading', () => {
+test('collected souvenirs leave all motor rates unchanged after reloading', () => {
     const f = all();
     for (const p of [4, 3, 1] as const) ok(f.apply(p, 'rank') && f.apply(p, 'rank'));
     f.collect(4, 1);
@@ -93,9 +93,9 @@ test('motor rates preserve fractional souvenir bonuses after reloading', () => {
     f.collect(1, 3);
     f.advance(100);
     const restored = new Factory(f.state);
-    equal(restored.rate(0, 'speed'), 5.25);
-    equal(restored.rate(0, 'feed'), 26.4);
-    equal(restored.rate(0, 'pack'), 7.2);
+    equal(restored.rate(0, 'speed'), 5);
+    equal(restored.rate(0, 'feed'), 24);
+    equal(restored.rate(0, 'pack'), 6);
 });
 
 test('every line uses the six gold promotion prices, then stops', () => {
@@ -164,7 +164,7 @@ test('a busy chamber pauses intake while the front conveyor fills and the cooker
     const before = f.info(0);
     equal(before.phase, '前带已满');
     equal(before.rawWaiting, RAW_SLOTS);
-    equal(f.flow()?.device, 'merger');
+    ok(before.mergeJam);
     deepStrictEqual(w.raw, Array.from({ length: RAW_SLOTS }, (_, i) => i));
     ok(!w.cooking && !f.state.feeding && w.merging);
     const { left, duration } = w.merging;
@@ -200,7 +200,7 @@ test('the last available slot accepts 64 ingredients even though the raw belt on
     equal(next.totalStock, 64);
     equal(next.info(0).reserved, 0);
     equal(next.nextArrival(0), null);
-    equal(next.flow()?.device, 'store');
+    ok(next.info(0).full);
 });
 
 test('full warehouses sleep independently and their feeder turns go to products still in demand', () => {
@@ -240,7 +240,6 @@ test('running feeder and cooker finish at the old speed and subsequent pieces st
 
 test('packing pressure propagates to all upstream stations and the first upgrade moves the jam', () => {
     const f = busy();
-    equal(f.flow()?.device, 'pack');
     ok(f.state.products.slice(0, 2).every(w => w.output.length === OUTPUT_SLOTS));
     equal(f.state.spine[0].length, SPINE_SLOTS[0]);
     ok(packingState(f).jam && packingState(f).blocked.length);
@@ -253,8 +252,7 @@ test('packing pressure propagates to all upstream stations and the first upgrade
     f.advance(135);
     ok(f.totalStock >= old + 30);
     ok(!packingState(f).jam);
-    equal(f.flow()?.device, 'merger');
-    equal(f.flow()?.product, 1);
+    ok(f.info(1).mergeJam);
 });
 
 test('a single item in handoff does not falsely flag a packaging bottleneck', () => {
@@ -262,41 +260,30 @@ test('a single item in handoff does not falsely flag a packaging bottleneck', ()
     f.advance(head(f) + .2);
     ok(f.sharedStatus('pack').waiting <= 1);
     ok(!packingState(f).jam);
-    ok(f.flow()?.device !== 'pack');
 });
 
-test('a brief intake pause at grade five does not divert a restock investment from the actual limit', () => {
+test('a brief intake pause at grade five does not trigger a merger jam', () => {
     const f = supplied();
     for (let i = 0; i < 4; ++i) ok(f.apply(0, 'rank'));
     for (let i = 0; i < 5; ++i) ok(f.apply(0, 'speed'));
-    equal(f.restockMotor(0), 'feed');
     ok(f.apply(0, 'feed') && f.apply(0, 'feed'));
     let peak = 0;
     for (let i = 0; i < 500; ++i) {
         f.advance(.3);
         peak = Math.max(peak, f.info(0).rawWaiting);
-        equal(f.restockMotor(0), 'speed');
         equal(f.info(0).mergeJam, false);
     }
     ok(peak >= 3);
-    ok(f.apply(0, 'speed') && f.apply(0, 'speed') && f.apply(0, 'feed') && f.apply(0, 'feed'));
-    equal(f.restockMotor(0), 'merge');
-    ok(f.apply(0, 'merge'));
-    equal(f.restockMotor(0), 'speed');
-    f.advance(86400);
-    equal(f.restockMotor(0), undefined);
-    equal(busy().restockMotor(0), 'pack');
 });
 
 test('feed shortage, ordinary cooking and a genuinely full warehouse are distinct', () => {
     const f = all();
-    equal(f.flow()?.device, 'feed');
     equal(f.sharedStatus('feed').waiting, 5);
     const solo = supplied();
     solo.advance(3);
-    equal(solo.flow()?.device, 'machine');
+    equal(solo.info(0).phase, '加工中');
     solo.advance(86400);
-    equal(solo.flow()?.device, 'store');
+    ok(solo.info(0).full);
     ok(!packingState(solo).jam);
     ok(solo.apply(0, 'capacity'));
     equal(solo.sharedStatus('feed').current?.product, 0);
@@ -505,6 +492,7 @@ test('game migration credits retired lanes and grouped old reservations once, wi
     const saved = JSON.parse(new Game().save()), legacy = old(4);
     const w = legacy.products[0];
     w.rank = saved.board[31].level = 4;
+    Object.assign(w, { chanceLevel: 3 });
     w.held = [4, 0];
     legacy.jobs.push({ ...legacy.jobs[0], phase: 'pack', duration: 6, left: 3 },
         { ...legacy.jobs[0], phase: 'queue', line: 1, left: 0, duration: 0 });
@@ -518,10 +506,10 @@ test('game migration credits retired lanes and grouped old reservations once, wi
     const g = new Game(JSON.stringify(saved));
     ok(!g.loadFailed);
     equal(g.coins, 16023);
+    ok(!('chanceLevel' in g.factory.state.products[0]));
     equal(g.factory.totalStock, 11);
     // Settling a legacy batch must not create collectibles on its own.
     equal(g.souvenirUnits(0), 1);
-    equal(g.guaranteedDrops(0), 2);
     const reopened = new Game(g.save());
     equal(reopened.souvenirUnits(0), 1);
     equal(reopened.nextDropLevel(0), 1);
