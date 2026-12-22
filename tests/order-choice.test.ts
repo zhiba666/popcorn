@@ -2,112 +2,69 @@ import { test } from 'node:test';
 import { deepStrictEqual, equal, ok } from 'node:assert/strict';
 import { Game } from '../assets/scripts/Game';
 import type { Product } from '../assets/scripts/workshop/Factory';
-import { arrivals, orderWave, orders } from '../assets/scripts/Config';
-import { advancesGoal, choiceReward, machineGoal } from '../assets/scripts/orders/OrderChoice';
+import { arrivals, orderWave, orders, thresholdsFor } from '../assets/scripts/Config';
+import { machineGoal } from '../assets/scripts/orders/OrderChoice';
 import { planOrder } from '../assets/scripts/orders/OrderPlan';
 
 function twoLines() {
     const g = new Game();
     g.done = ['R1', 'B1', 'R2', 'F1', 'B2'];
-    g.coins = 1498;
+    g.cash = 1498;
     ok(g.buy(1, 'repair'));
     return g;
 }
 
-function marked(g: Game) {
-    const goal = machineGoal(g);
-    return g.current().filter(o => advancesGoal(goal, o)).map(o => o.id);
-}
-
-test('the opening choices include the current star gift and both repair paths', () => {
+test('order payment is independent of stars and cannot cover a workshop purchase', () => {
     const g = twoLines();
-    deepStrictEqual(g.current().map(o => [o.id, choiceReward(g, o).gold, o.amount]), [
-        ['R3', 2100, 4], ['B3', 3000, 4], ['D1', 1950, 4], ['F2', 1800, 4], ['L1', 1050, 4],
+    deepStrictEqual(g.current().map(o => [o.id, o.gold, o.amount]), [
+        ['R3', 1800, 4], ['B3', 2700, 4], ['D1', 1800, 4], ['F2', 1800, 4], ['L1', 900, 4],
     ]);
-    deepStrictEqual(machineGoal(g), {
-        product: 2, cost: 3000, any: false, missingGold: 2502, needsSpace: false,
-        routes: [{ code: 'R', left: 2 }, { code: 'F', left: 2 }],
-    });
-    deepStrictEqual(marked(g), ['R3', 'F2']);
-    g.done.push('R3');
-    deepStrictEqual(marked(g), ['R4', 'F2']);
-    g.done.push('R4', 'F2');
-    deepStrictEqual(machineGoal(g)?.routes, [{ code: 'R', left: 0 }, { code: 'F', left: 1 }]);
-    deepStrictEqual(marked(g), ['F3']);
-    g.done.push('F3');
-    deepStrictEqual(marked(g), []);
     g.coins = 12500;
-    equal(machineGoal(g)?.missingGold, 0);
-    g.board = g.board.map(c => c ?? { kind: 'goods', product: 0, level: 1 });
-    equal(machineGoal(g)?.needsSpace, true);
-});
-
-test('early repair grants retain a cheaper last-order subsidy, gates and space checks', () => {
-    const g = twoLines();
-    const prices = [0, 1000, 12000, 42000, 105000, 220000];
-    for (const p of [2, 3, 4, 5] as const) {
-        const local = g.orderList.filter(o => o.stage < p).map(o => o.id);
-        g.coins = 0;
-        for (let remaining = 5; remaining >= 0; remaining--) {
-            g.done = local.slice(0, local.length - remaining);
-            const ready = g.repairRequirements(p).every(gate => gate.met);
-            const cost = prices[p] * Math.min(ready ? (p === 2 ? 1 : 2) : 4, remaining) / 4;
-            equal(g.quote(p, 'repair').cost, cost);
-            equal(g.quote(p, 'repair').funded, prices[p] - cost);
-            const goal = machineGoal(g)!;
-            const counts = goal.routes.map(r => r.left);
-            const required = goal.any && counts.length ? Math.min(...counts) : counts.reduce((n, v) => n + v, 0);
-            const cap = prices[p] * Math.min(p === 2 ? 1 : 2, remaining - required) / 4;
-            equal(goal.missingGold, cap);
-            if (ready) equal(cap, cost);
-            if (cost) {
-                ok(!g.buy(p, 'repair'));
-                equal(g.coins, 0);
-            }
-        }
-        equal(g.current().length, 0);
-        const savedBoard = g.board;
-        g.board = g.board.map(c => c ?? { kind: 'goods', product: 0, level: 6 });
-        equal(g.blocked(p, 'repair'), '请为发射器留出一格');
-        ok(!g.buy(p, 'repair'));
-        g.board = savedBoard;
-        ok(g.buy(p, 'repair'));
-        equal(g.coins, 0);
-        equal(g.factory.info(p).stock, 8);
-        ok(!g.buy(p, 'repair') && g.current().length > 0);
-        equal(new Game(g.save()).loadFailed, false);
-    }
-});
-
-test('the early repair discount is charged exactly once and the quote respects unmet order requirements', () => {
-    const g = twoLines();
-    g.done.push('R3', 'R4', 'F2', 'D1', 'D2', 'L1', 'L2', 'B3');
-    equal(g.quote(2, 'repair').cost, 3000);
-    equal(g.quote(2, 'repair').budget, 0); // The last required order pays the remaining quarter.
-    g.coins = 3000;
-    equal(g.blocked(2, 'repair'), '先完成 F3');
+    deepStrictEqual(machineGoal(g), { product: 2, cost: 12000, missingCash: 11502, needsSpace: false });
     ok(!g.buy(2, 'repair'));
-    g.done[g.done.indexOf('B3')] = 'F3';
-    equal(machineGoal(g)?.cost, 3000);
+    g.done.push('R3', 'R4', 'F2', 'F3');
+    equal(machineGoal(g)?.cost, 12000);
+    equal(machineGoal(g)?.missingCash, 11502);
+    g.cash = 12000;
     ok(g.buy(2, 'repair'));
-    equal(g.coins, 0);
-    equal(g.quote(3, 'repair').funded, 0);
+    equal(g.cash, 0);
+    equal(g.coins, 12500);
 });
 
-test('either stick-machine path clears the badge on the other path', () => {
-    for (const code of ['H', 'N']) {
-        const g = twoLines();
-        g.done.push('R3', 'R4', 'F2', 'F3');
-        g.coins = 12000;
-        ok(g.buy(2, 'repair'));
-        equal(machineGoal(g)?.any, true);
-        deepStrictEqual(marked(g), ['N1', 'H1']);
-        g.done.push('N1', 'H1', 'H2', 'N2', 'N3', 'H3');
-        deepStrictEqual(marked(g), ['N4', 'H4']);
-        g.done.push(code + '4');
-        deepStrictEqual(marked(g), []);
-        deepStrictEqual(machineGoal(g)?.routes, []);
+test('all five lines require their previous line, cash and one empty tile, even before the first order', () => {
+    const g = new Game();
+    const prices = [0, 1000, 12000, 42000, 105000, 220000];
+    g.cash = prices[5];
+    equal(g.upgradeBlock(2, 'repair')?.code, 'previousLine');
+    ok(!g.buy(2, 'repair'));
+    for (const p of [1, 2, 3, 4, 5] as const) {
+        const cost = prices[p];
+        g.cash = cost - 1;
+        equal(g.quote(p, 'repair').cost, cost);
+        equal(machineGoal(g)?.missingCash, 1);
+        ok(!g.buy(p, 'repair'));
+        g.cash = cost;
+        const board = g.board;
+        g.board = board.map(c => c ?? { kind: 'goods', product: 0, level: 6 });
+        equal(machineGoal(g)?.needsSpace, true);
+        equal(g.upgradeBlock(p, 'repair')?.code, 'boardFull');
+        ok(!g.buy(p, 'repair'));
+        equal(g.cash, cost);
+        g.board = board;
+        const slots = g.board.filter(c => !c).length;
+        ok(g.buy(p, 'repair'));
+        equal(g.cash, 0);
+        equal(g.factory.info(p).stock, 8);
+        equal(g.board.filter(c => !c).length, slots - 1);
+        equal(g.board.filter(c => c?.kind === 'source' && c.product === p).length, 1);
+        ok(!g.buy(p, 'repair'));
+        const saved = new Game(g.save());
+        equal(saved.loadFailed, false);
+        deepStrictEqual(saved.done, []);
+        deepStrictEqual(saved.board, g.board);
+        deepStrictEqual(saved.current(), g.current());
     }
+    equal(machineGoal(g), undefined);
 });
 
 function through(stage: number) {
@@ -115,6 +72,7 @@ function through(stage: number) {
     while (g.nextProduct !== undefined && g.nextProduct <= stage) {
         const p = g.nextProduct;
         g.done = orders.filter(o => o.stage < p).map(o => o.id);
+        g.cash = g.quote(p, 'repair').cost;
         ok(g.buy(p, 'repair'));
     }
     return g;
@@ -156,48 +114,28 @@ test('each customer route can open the next wave without clearing earlier orders
     }
 });
 
-test('a v4 order book upgraded before the first new delivery keeps its visible customers', () => {
-    const data = JSON.parse(through(2).save());
-    data.v = 4;
-    data.parts = [0,0,0,0,0];
-    data.progress.orderBook = 2;
-    data.progress.graduated = true;
-    data.tracked = 'R5';
-    const g = new Game(JSON.stringify(data));
-    equal(g.loadFailed, false);
-    equal(g.activeWave.index, 1);
-    ok(g.current().some(o => o.id === 'R5'));
-    deepStrictEqual(new Game(g.save()).current(), g.current());
-    ok(!('tracked' in JSON.parse(g.save())));
-});
-
-test('upgrading an existing order book keeps every visible customer but batches later machines', () => {
+test('customer ordering and active waves survive new saves before and after a construction', () => {
     const g = through(2);
     g.done.push('N1');
-    const data = JSON.parse(g.save());
-    data.v = 4;
-    data.parts = [0,0,0,0,0];
-    data.progress.graduated = true;
-    data.progress.orderBook = 2;
     ok(!g.current().some(o => o.id === 'R5'));
-    const old = new Game(JSON.stringify(data));
-    ok(old.current().some(o => o.id === 'R5'));
-    equal(old.activeWave.index, 1);
-    equal(old.orderList.find(o => o.id === 'H1')!.amount, 6);
-    old.done.push('N2', 'N3', 'N4');
-    old.coins = 42000;
-    ok(old.buy(3, 'repair'));
-    const restored = new Game(old.save());
-    ok(restored.current().some(o => o.id === 'R5'));
-    equal(restored.activeWave.index, 0);
-    deepStrictEqual(restored.activeWave.after, ['T2', 'G2']);
-    ok(!restored.current().some(o => o.id === 'N5'));
+    const restored = new Game(g.save());
+    equal(restored.loadFailed, false);
+    deepStrictEqual(restored.current(), g.current());
+    restored.cash = 42000;
+    ok(restored.buy(3, 'repair'));
+    const next = new Game(restored.save());
+    equal(next.loadFailed, false);
+    equal(next.activeWave.index, 0);
+    deepStrictEqual(next.activeWave.after, ['T2', 'G2']);
+    ok(!next.current().some(o => o.id === 'N5'));
+    equal(next.orderList.find(o => o.id === 'H1')!.amount, 6);
+    deepStrictEqual(next.current(), restored.current());
 });
 
 test('feast orders share stock between grades and still allow manual upgrades', () => {
     const g = through(5);
     g.done = orders.filter(o => o.stage < 6 || o.id === 'J1').map(o => o.id);
-    g.coins = 180000;
+    g.cash = 180000;
     g.factory.deliverSupplies(Array(7).fill(10000));
     for (const p of [2, 3] as const) {
         for (let i = 0; i < 5; ++i) ok(g.factory.apply(p, 'rank'));
@@ -210,19 +148,11 @@ test('feast orders share stock between grades and still allow manual upgrades', 
     equal(status(), '可合成');
     // Enough for either the 10 or the 9 separately, but short of the 24 for both.
     while (g.factory.info(3).stock > 20) ok(g.factory.take(3));
-    equal(status(), '缺少原料');
+    equal(status(), '库存不足');
     g.board[0] = { kind: 'goods', product: 3, level: 9 };
     equal(status(), '可合成');
-    equal(g.coins, 180000);
+    equal(g.cash, 180000);
     ok(g.buy(3, 'rank'));
-});
-
-test('any first delivery satisfies the caramel requirement on a legacy free-play save', () => {
-    const g = new Game(JSON.stringify({ ...JSON.parse(new Game().save()), v: 1 }));
-    deepStrictEqual(marked(g), ['R1', 'B1', 'D1']);
-    g.done.push('D1');
-    deepStrictEqual(machineGoal(g)?.routes, []);
-    deepStrictEqual(marked(g), []);
 });
 
 test('displayed delivery rewards agree with settlement through the last celebration', () => {
@@ -230,16 +160,18 @@ test('displayed delivery rewards agree with settlement through the last celebrat
     for (const o of g.orderList) {
         const goal = machineGoal(g);
         if (goal && goal.product === o.stage) {
-            g.coins = goal.cost;
+            g.cash = goal.cost;
             ok(g.buy(goal.product, 'repair'));
         }
         for (const n of o.needs) for (let i = 0; i < n.count; i++)
             g.board[g.board.indexOf(null)] = { kind: 'goods', product: n.product, level: n.level };
-        const { gold, star } = choiceReward(g, o);
-        const before = g.coins, stars = g.stars(o.id[0]);
+        const before = g.coins, cash = g.cash, stored = g.storedMaterials;
+        const num = Number(o.id.slice(1));
         ok(g.deliver(o), o.id);
-        equal(g.coins - before, gold, o.id);
-        equal(g.stars(o.id[0]), star || stars, o.id);
+        equal(g.coins - before, o.gold, o.id);
+        equal(g.cash, cash);
+        equal(g.storedMaterials - stored, o.amount);
+        equal(g.stars(o.id[0]), thresholdsFor(o.id[0]).filter(n => n <= num).length, o.id);
     }
     equal(machineGoal(g), undefined);
 });

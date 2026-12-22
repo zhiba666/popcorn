@@ -9,7 +9,7 @@ import { saveKey } from './Paint';
 import type { Effect, Host, Sheet } from './Paint';
 import { Play } from './Play';
 import { DebugPanel } from './ui/DebugPanel';
-import { farmKey, harvestKinds } from './farm/Farm';
+import { harvestKinds } from './farm/Farm';
 import { FarmScreen } from './farm/FarmScreen';
 import { grids, inlineArt, PageArt, type ArtName } from './ArtBundles';
 import { texturePages } from './Decor';
@@ -36,7 +36,8 @@ export class Popcorn extends Component implements Host {
     private stage!: CocosStage;
     private play: Play | null = null;
     private farm?: FarmScreen;
-    private debug?: DebugPanel;
+    private panels?: Record<'board' | 'factory' | 'farm', DebugPanel>;
+    private get debug() { return this.play && this.panels?.[this.play.currentPage]; }
     private assets: Asset[] = [];
     private sounds: Partial<Record<Effect, AudioClip>> = {};
     private bgm!: AudioSource;
@@ -47,6 +48,7 @@ export class Popcorn extends Component implements Host {
     private finger: number | null = null;
     private spread?: { x: number; y: number; length: number };
     private hidden = false;
+    private resumedAt?: number;
     private fpsStart?: number;
     private fpsFrames = 0;
     private retry = false;
@@ -188,14 +190,17 @@ export class Popcorn extends Component implements Host {
             this.readError = true;
             console.warn(error);
         }
-        let legacyFarm: string | null = null;
-        try { legacyFarm = sys.localStorage.getItem(farmKey); }
-        catch (error) { console.warn(error); }
         this.stage.fit(typeof tt !== 'undefined' ? tt : undefined);
         const viewport = this.stage.viewport;
         this.vibrate = typeof tt !== 'undefined' ? deviceVibration(tt) : undefined;
-        this.play = new Play(this, saved, viewport, legacyFarm);
-        this.debug = new DebugPanel(this.play, viewport);
+        this.play = new Play(this, saved, viewport, true);
+        this.panels = {
+            board: new DebugPanel(this.play, viewport),
+            factory: new DebugPanel(this.play, viewport),
+            farm: new DebugPanel(this.play, viewport, () => {
+                if (this.play) this.farm?.view.relocate(this.play.game.farm);
+            }),
+        };
         this.farm = new FarmScreen(viewport, this.play, () => this.prepareArt('farm'),
             this.vibrate, () => this.prepareArt('farm-extra'));
         this.play.startFarm(() => { void this.farm?.enter(); });
@@ -239,6 +244,16 @@ export class Popcorn extends Component implements Host {
             }
         }
         if (!this.play) return;
+        if (this.play.restoring) {
+            this.play.continueRestore();
+            if (this.play.restoring) this.loadingText('正在恢复进度…');
+            return;
+        }
+        // The first frame on resume can still include time settled by Play.show().
+        if (this.resumedAt !== undefined) {
+            dt = Math.min(dt, Math.max(0, Date.now() - this.resumedAt) / 1000);
+            this.resumedAt = undefined;
+        }
         const paused = this.debug?.opened;
         if (paused && !this.play.dirty) return;
         if (this.farm?.active) {
@@ -264,7 +279,7 @@ export class Popcorn extends Component implements Host {
 
     private keyDown(e: EventKeyboard): void {
         const direction = directions.get(e.keyCode);
-        if (direction && this.farm?.active && !this.hidden && !this.debug?.capturing) this.farm.key(direction, true);
+        if (direction && !this.play?.restoring && this.farm?.active && !this.hidden && !this.debug?.capturing) this.farm.key(direction, true);
     }
 
     private keyUp(e: EventKeyboard): void {
@@ -273,7 +288,7 @@ export class Popcorn extends Component implements Host {
     }
 
     private wheel(e: EventMouse): void {
-        if (this.hidden || !this.play || this.finger !== null || this.debug?.opened) return;
+        if (this.hidden || !this.play || this.play.restoring || this.finger !== null || this.debug?.opened) return;
         const factor = Math.exp(Math.max(-240, Math.min(240, e.getScrollY() / 5)) * .00175);
         if (this.farm?.active) this.farm.magnify(factor);
         else if (this.play.inWorkshop) {
@@ -283,7 +298,7 @@ export class Popcorn extends Component implements Host {
     }
 
     private pinch(e: EventTouch) {
-        if (!this.play || this.hidden || this.debug?.capturing) return false;
+        if (!this.play || this.play.restoring || this.hidden || this.debug?.capturing) return false;
         if (!this.farm?.active && !this.play.inWorkshop) return false;
         const touches = e.getAllTouches();
         if (touches.length !== 2) return false;
@@ -300,7 +315,7 @@ export class Popcorn extends Component implements Host {
     }
 
     private press(e: EventTouch): void {
-        if (this.hidden || this.pinch(e) || this.finger !== null) return;
+        if (this.hidden || this.play?.restoring || this.pinch(e) || this.finger !== null) return;
         if (this.retry) { void this.loadArt(); return; }
         if (!this.play) return;
         const pos = this.stage.point(e);
@@ -353,6 +368,7 @@ export class Popcorn extends Component implements Host {
         if (!this.hidden) return;
         this.hidden = false;
         this.resize();
+        this.resumedAt = Date.now();
         this.play?.show();
         if (this.play) this.play.dirty = true;
     }

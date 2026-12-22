@@ -45,6 +45,8 @@ export function holdMeter(p: Paint, i: number, shots: number, untilFirst: number
     }
 }
 
+export const sparkleDuration = .5;
+
 export function mergeSparkles(p: Paint, x: number, y: number, age: number, tier: number) {
     // A single merge only scatters crumbs. Add glints, then a ring, as
     // successive merges climb the five notes of the combo.

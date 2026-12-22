@@ -3,7 +3,6 @@ import type { Game, Order } from '../Game';
 import { goodsArt, numberText, portrait } from '../Paint';
 import type { Paint } from '../Paint';
 import { green, icon, ink } from '../Ui';
-import { choiceReward } from '../orders/OrderChoice';
 import type { OrderPlan } from '../orders/OrderPlan';
 import { PRODUCTS } from '../workshop/Factory';
 import type { Product } from '../workshop/Factory';
@@ -14,7 +13,7 @@ import { customerReply } from './CustomerReply';
 const orderStyles = {
     已齐货: { label: '可交付', fill: '#e5f3ce', edge: '#69b783', badge: '#187765' },
     可合成: { label: '可合成', fill: '#fff0bc', edge: '#efb343', badge: '#a15b0d' },
-    缺少原料: { label: '缺少原料', fill: '#ffe5c7', edge: '#f0a66b', badge: '#ad5124' },
+    库存不足: { label: '库存不足', fill: '#ffe5c7', edge: '#f0a66b', badge: '#ad5124' },
 };
 
 function customerHeader(dialog: Dialog, g: Game, customer: number, y: number, count: number, total: number,
@@ -92,7 +91,7 @@ function customerCard(p: Paint, g: Game, order: Order, top: number, height: numb
         p.text(names[n.product] + ' ' + n.level + '级' + (n.count > 1 ? ' ×' + n.count : ''), 209, y, 23, '#815334', false, 'left');
     });
     if (order.stage === PRODUCTS.length) {
-        p.text('奖励 ' + numberText(active ? choiceReward(g, order).gold : order.gold) + ' 金币', 638, top + 35, 18, green, true, 'right');
+        p.text('奖励 ' + numberText(order.gold) + ' 金币', 638, top + 35, 18, green, true, 'right');
     }
     if (style) {
         p.box(504, middle - 24, 134, 48, 24, style.badge);
@@ -104,7 +103,7 @@ function customerCard(p: Paint, g: Game, order: Order, top: number, height: numb
         const repair = order.stage < PRODUCTS.length && !g.factory.info(order.stage as Product).open;
         p.art('icons', 8, 540, middle, 38, 38, 0.8);
         const condition = g.waveLocked(order) ? '第' + (orderWave(order.id) + 1) + '批' : '未开启';
-        p.text(repair ? '待修复' : condition, 599, middle, 22, '#805c3d');
+        p.text(repair ? '待建设' : condition, 599, middle, 22, '#805c3d');
     }
 }
 
@@ -119,7 +118,8 @@ export function drawCustomerDetail(dialog: Dialog, g: Game, customer: number, pl
         if (content) content += 14;
         const top = content;
         content += height;
-        return { order, top, height, active: plans.find(q => q.order === order) };
+        const active = plans.find(q => q.order.id === order.id);
+        return { order: active?.order ?? order, top, height, active };
     });
     const count = rows.filter(r => g.done.includes(r.order.id)).length;
     const height = Math.min(content, 490), max = content - height;

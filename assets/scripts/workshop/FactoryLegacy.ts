@@ -154,7 +154,7 @@ function valid(s: LegacyFactory): boolean {
 // reserved tray once, with the old per-line rounding, without minting pickup
 // coins, order credit, or rolls on the new single-piece stream.
 export function migrateFactory(s: LegacyFactory) {
-    if (!valid(s)) throw new Error('工厂存档无效');
+    if (!valid(s)) throw new Error('工坊存档无效');
     const fine = s.version === 4;
     const products = s.products.map((w, i) => ({
         open: !!w.held.length,

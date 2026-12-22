@@ -20,7 +20,7 @@ function cleared() {
 function bothProducts() {
     const g = cleared();
     g.done = ['B1'];
-    g.coins = 1000;
+    g.cash = 1000;
     ok(g.buy(1, 'repair'));
     g.factory.deliverSupplies([140,70,70,0,0,0,0]);
     return g;
@@ -38,11 +38,12 @@ test('a relocated source can unseal a tile and dispense at the upgraded rank', (
     const g = new Game();
     equal(g.drag(31, 23), 'move');
     g.factory.state.products[0].stock = 0;
+    g.factory.deliverSupplies([4, 4, 0, 0, 0, 0, 0]);
     g.advance(g.factory.nextArrival(0)!);
     const item = g.fire(23);
     equal(g.drag(item, 15), 'unseal');
     g.board[15] = null;
-    g.coins = 1000;
+    g.cash = 1000;
     ok(g.buy(0, 'rank'));
     g.board[16] = { kind: 'goods', product: 0, level: 1 };
     g.board[17] = { ...g.board[16] };
@@ -55,6 +56,7 @@ test('order planning leaves a reserved bag alone while making the second one', (
     g.done.push('R1');
     g.board[16] = { kind: 'goods', product: 0, level: 6 };
     const order = plan(g, 'R2').order;
+    g.factory.deliverSupplies([64, 64, 0, 0, 0, 0, 0]);
     g.advance(900);
     const row = plan(g, 'R2').rows[0];
     deepStrictEqual([row.cells, row.missing], [[16], 0]);
@@ -73,11 +75,11 @@ test('only revealed seals reduce the shortfall', () => {
     const g = new Game();
     equal(g.visible(14), false);
     const first = plan(g, 'R1');
-    equal(first.state, '缺少原料');
+    equal(first.state, '库存不足');
     const row = first.rows[0];
     // Visible seals contribute 1 + 2 + 4 + 4. The hidden level 5 contributes nothing.
     deepStrictEqual([g.factory.info(0).stock, row.missing], [8, 13]);
-    ok(g.factory.info(0).reserved > 0);
+    equal(g.factory.info(0).reserved, 0);
     equal(g.drag(g.fire(31), 15), 'unseal');
     ok(g.visible(14));
     const next = plan(g, 'R1');
@@ -91,6 +93,7 @@ test('a high seal reduces demand but still requires a matching piece', () => {
     const g = cleared();
     g.board[14] = { kind: 'seal', product: 0, level: 5 };
     equal(plan(g, 'R1').rows[0].missing, 8);
+    g.factory.deliverSupplies([16, 16, 0, 0, 0, 0, 0]);
     g.advance(180);
     equal(plan(g, 'R1').state, '可合成');
 });
@@ -109,7 +112,7 @@ test('two requested items share visible seals, inventory and board goods only on
     equal(ready.rows[0].missing, 0);
     ok(g.ready(ready.order));
     equal(g.drag(16, 17), 'merge');
-    equal(plan(g, 'R2').state, '缺少原料');
+    equal(plan(g, 'R2').state, '库存不足');
     equal(plan(g, 'D1').state, '已齐货');
 });
 
@@ -120,14 +123,28 @@ test('board stock and warehouse stock combine, including complete pairs left aft
     const row = plan(g, 'B1').rows[0];
     equal(row.missing, 0);
     for (let i = 0; i < 3; i++) ok(g.fire(31) >= 0);
-    g.coins = 2000;
-    g.coins = 1000;
+    g.cash = 1000;
     ok(g.buy(0, 'rank'));
     const upgraded = plan(g, 'B1').rows[0];
     // Two level 1 pieces make one level 2, the third has no partner.
     deepStrictEqual([g.factory.info(0).stock, upgraded.missing], [3, 0]);
     ok(g.factory.take(0));
     equal(plan(g, 'B1').rows[0].missing, 1);
+});
+
+test('an issued level six ticket can still use two fives after promotion to seven', () => {
+    const g = cleared();
+    g.cash = 200000;
+    for (let i = 1; i < 7; i++) ok(g.buy(0, 'rank'));
+    while (g.factory.take(0)) {}
+    equal(plan(g, 'R1').order.needs[0].level, 6);
+    g.board[0] = { kind: 'goods', product: 0, level: 5 };
+    equal(plan(g, 'R1').state, '库存不足');
+    g.board[1] = { ...g.board[0] };
+    equal(plan(g, 'R1').state, '可合成');
+    equal(g.drag(0, 1), 'merge');
+    equal(plan(g, 'R1').state, '已齐货');
+    ok(g.deliver(plan(g, 'R1').order));
 });
 
 test('a full board can merge in place and finish a ticket', () => {
@@ -162,7 +179,7 @@ test('checking each available recipe leaves stock and other orders untouched', (
     const dog = plan(g, 'D1');
     const rabbit = plan(g, 'R1');
     const fox = plan(g, 'F1');
-    equal(dog.state, '缺少原料');
+    equal(dog.state, '库存不足');
     equal(rabbit.state, '可合成');
     equal(fox.state, '可合成');
     equal(JSON.stringify(g), before);
@@ -175,7 +192,7 @@ test('one bag counts for multiple customers until someone actually takes deliver
     g.factory.state.products[1].stock = 0;
     const bear = plan(g, 'B3');
     const rabbit = plan(g, 'R3');
-    equal(bear.state, '缺少原料');
+    equal(bear.state, '库存不足');
     equal(rabbit.state, '已齐货');
     ok(bear.rows.some(r => r.cells.includes(16)));
     ok(rabbit.rows.some(r => r.cells.includes(16)));
@@ -186,7 +203,7 @@ test('one bag counts for multiple customers until someone actually takes deliver
 
 test('all 96 recipes agree with live delivery matching at each step of preparation', () => {
     const g = cleared();
-    g.coins = 703000;
+    g.cash = 703000;
     for (const order of orders) {
         for (const p of PRODUCTS)
             if (p <= order.stage && !g.factory.info(p).open) ok(g.buy(p, 'repair'));
@@ -207,8 +224,7 @@ test('all 96 recipes agree with live delivery matching at each step of preparati
 function celebration(rank: number) {
     const g = cleared();
     g.done = orders.filter(o => o.stage < PRODUCTS.length).map(o => o.id);
-    g.coins = 4000000;
-    g.coins=2_000_000;
+    g.cash = 2_000_000;
     for (const p of PRODUCTS) {
         if (p) ok(g.buy(p, 'repair'));
         for (let i = 1; i < rank; i++) ok(g.buy(p, 'rank'));
@@ -225,7 +241,7 @@ test('a later feast recipe with enough ingredients stays unavailable until the f
     equal(planOrder(g, orders.find(o => o.id === 'J2')!).state, '可合成');
     deepStrictEqual(active(), ['J1']);
     stock[1].stock = 24;
-    equal(plan(g, 'J1').state, '缺少原料');
+    equal(plan(g, 'J1').state, '库存不足');
     deepStrictEqual(active(), ['J1']);
 });
 
@@ -235,7 +251,7 @@ test('J1 keeps exact nines, consumes surplus only once and shares seals and stoc
     g.factory.state.products[1].stock = 24;
     const first = plan(g, 'J1');
     deepStrictEqual(first.rows.map(r => r.missing), [0, 4, 0, 0]);
-    equal(first.state, '缺少原料');
+    equal(first.state, '库存不足');
     g.board[0] = { kind: 'seal', product: 0, level: 6 };
     const sealed = plan(g, 'J1');
     deepStrictEqual(sealed.rows.slice(0, 2).map(r => r.missing), [0, 3]);
@@ -301,18 +317,16 @@ test('levels eleven and twelve can be planned without spending them on old ticke
     deepStrictEqual(g.allocations(needs.slice(0, 1)), [[2]]);
 });
 
-test('gold rank seven is optional and requires the whole neighbourhood', () => {
+test('rank seven is available with cash and cleared seals before celebration, even after reload', () => {
     const g = celebration(6);
-    const last = g.done.pop()!;
-    g.coins=0;
-    equal(g.blocked(0, 'rank'), '庆典开席后可升阶');
+    g.done = [];
+    g.cash = 0;
+    equal(g.upgradeBlock(0, 'rank')?.code, 'cash');
     ok(!g.buy(0, 'rank'));
-    g.done.push(last);
-    equal(g.blocked(0, 'rank'), '金币不足');
-    g.coins=64000*6;
-    const before = g.coins;
+    g.cash = 64000 * 6;
+    const before = g.cash;
     g.board[0] = { kind: 'seal', product: 0, level: 6 };
-    ok(g.blocked(0, 'rank').includes('解封'));
+    equal(g.upgradeBlock(0, 'rank')?.code, 'seal');
     ok(!g.buy(0, 'rank'));
     g.board[0] = null;
     for (const p of PRODUCTS) {
@@ -320,13 +334,10 @@ test('gold rank seven is optional and requires the whole neighbourhood', () => {
         equal(g.quote(p, 'rank').cost, 64000);
         ok(g.buy(p, 'rank'));
         equal(g.factory.info(p).stock, Math.ceil(old / 2));
-        equal(g.blocked(p, 'rank'), '已满级');
+        equal(g.upgradeBlock(p, 'rank')?.code, 'max');
     }
-    equal(before - g.coins,64000*6);
-    equal(g.coins,0);
-    const saved = JSON.parse(g.save());
-    saved.done.pop();
-    ok(new Game(JSON.stringify(saved)).loadFailed);
+    equal(before - g.cash,64000*6);
+    equal(g.cash,0);
     const restored = new Game(g.save());
     ok(!restored.loadFailed);
     for (const p of PRODUCTS) {

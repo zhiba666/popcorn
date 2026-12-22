@@ -17,7 +17,7 @@ import { atStation, FactoryCamera, stations } from '../assets/scripts/workshop/F
 import type { Point, Scenery } from '../assets/scripts/workshop/FactoryMap';
 import { PRODUCTS, maxRank } from '../assets/scripts/workshop/Factory';
 import { recipes } from '../assets/scripts/workshop/WorkshopLayout';
-import { customerCodes, orders } from '../assets/scripts/Config';
+import { customerCodes } from '../assets/scripts/Config';
 
 test('the board footer only shows selected goods and discard with confirmation', () => {
     const play = new Play({save() {}, music() {}, sound() {}});
@@ -189,7 +189,8 @@ test('the safe area, menu and long-screen extensions have the same inverse touch
 function unlocked() {
     const g = new Game();
     g.done = ['R1'];
-    g.coins = 1_200_000;
+    g.coins = 4_321;
+    g.cash = 500_000;
     return g;
 }
 
@@ -218,8 +219,10 @@ test('the native board, workshop, dialog and tabs remain live on short and tall 
         tap(...labels.get('×')!);
         tap(75,1275+pad);
         ok(!play.workshopVisible && images.includes('tray'));
-        tap(520,45);
-        ok(labels.has('街坊图鉴') && images.includes('book0'));
+        tap(586,45);
+        ok(!labels.has('街坊图鉴') && !images.includes('book0') && images.includes('tray'));
+        tap(...labels.get('射')!);
+        ok(labels.has('发射器') && labels.has('工坊升阶'));
     }
 });
 
@@ -245,27 +248,32 @@ test('all three tabs share a wallet and preserve the farm location, bag and zoom
             input.down(x, top);
             input.up(x, top);
         }
-        const amount = '1,200,000';
+        const amount = '4,321', cash = '500,000';
         draw();
         const coin = r.sprites.find(s => s.sprite === 'icons0' && s.y < 90);
-        const balance = r.labels.get(amount);
-        const tabs = ['合 成', '工 厂', '农 庄'];
+        const balance = r.labels.get(amount), cashBalance = r.labels.get(cash);
+        const tabs = ['农 庄', '合 成', '工 坊'];
         const centers = tabs.map(s => r.labels.get(s));
-        ok(coin && balance && centers.every(Boolean));
-        for (const id of [2, 1, 0, 1, 2, 0]) {
+        ok(coin && balance && cashBalance && centers.every(Boolean));
+        ok(centers[0]![0] < centers[1]![0] && centers[1]![0] < centers[2]![0]);
+        for (const id of [0, 2, 1, 2, 0, 1]) {
             tap(tabs[id]);
             await Promise.resolve();
             draw();
-            equal(farm.active, id === 2);
-            equal(play.inWorkshop, id === 1);
+            equal(farm.active, id === 0);
+            equal(play.inWorkshop, id === 2);
             deepStrictEqual(r.sprites.find(s => s.sprite === 'icons0' && s.y < 90), coin);
             deepStrictEqual(r.labels.get(amount), balance);
+            deepStrictEqual(r.labels.get(cash), cashBalance);
             deepStrictEqual(tabs.map(s => r.labels.get(s)), centers);
             const active = r.sprites.find(s => s.sprite === 'wood1' && s.y > H + pad - 123);
             ok(active && Math.abs(active.x + 37 - centers[id]![0]) < 1);
             tap(amount);
             draw();
-            equal(r.labels.has('取货、合成和交付都能赚金币'), id === 1);
+            equal(r.labels.has(amount + ' 金币'), !farm.active);
+            tap(cash);
+            draw();
+            equal(r.labels.has(cash + ' 钞票'), !farm.active);
         }
         tap('农 庄');
         farm.magnify(1.25);
@@ -274,15 +282,16 @@ test('all three tabs share a wallet and preserve the farm location, bag and zoom
         farm.key('s', false);
         const f = play.game.farm, position = { ...f.player }, bag = f.pack;
         ok(bag > 0);
-        const label = (1_200_000 + bag).toLocaleString('en-US');
-        for (const tab of ['工 厂', '合 成', '农 庄']) {
+        // Carried produce only earns cash on delivery.
+        for (const tab of ['工 坊', '合 成', '农 庄']) {
             tap(tab);
             draw();
-            ok(r.labels.has(label));
+            deepStrictEqual(r.labels.get(amount), balance);
+            deepStrictEqual(r.labels.get(cash), cashBalance);
             deepStrictEqual(f.player, position);
             equal(f.pack, bag);
         }
-        equal(r.sprites.find(s => s.sprite === 'farm16')?.width, 71 * 1.25);
+        ok(r.sprites.some(s => s.sprite === 'farm16' && s.width === 71 * 1.25));
         ok(!r.labels.has('返回') && !r.images.includes('farm33'));
     }
 });
@@ -309,11 +318,11 @@ test('tabs work before the farm finishes loading and during workshop retries', a
     draw();
     tap('农 庄');
     ok(r.labels.has('正在打开农庄…'));
-    tap('工 厂');
-    ok(r.labels.has('工厂画面加载失败'));
+    tap('工 坊');
+    ok(r.labels.has('工坊画面加载失败'));
     tap('重新加载');
     equal(retries, 1);
-    ok(r.labels.has('正在准备工厂…'));
+    ok(r.labels.has('正在准备工坊…'));
     tap('合 成');
     ready();
     await Promise.resolve();
@@ -368,21 +377,24 @@ test('visiting the farm from the workshop preserves live stock and returns to th
             screen.down(x, v);
             screen.up(x, v);
         }
-        tap('工 厂');
+        tap('工 坊');
         const factory = play.game.factory;
         ok(factory.queuedForPack().length);
         play.packing.begin(factory);
         ok(play.packing.progress);
         const feed = stations(factory).find(station => station.device === 'feed')!;
         tap(atStation(play.floor.camera.view(1081 + pad - play.dockRoom), feed));
-        tap('农庄  ›');
+        r.clear();
+        play.render(r.p);
+        ok(r.labels.has('原料仓') && !r.labels.has('农庄  ›'));
+        tap('农 庄');
         await Promise.resolve();
         ok(farm.active);
         equal(play.packing.progress, undefined);
         const before = factory.totalStock;
         farm.tick(30);
         ok(factory.totalStock > before);
-        tap('工 厂');
+        tap('工 坊');
         ok(!farm.active && play.inWorkshop && !play.floor.panel);
         const restored = new Game(saved);
         ok(!restored.loadFailed);
@@ -399,7 +411,6 @@ test('visiting the farm from the workshop preserves live stock and returns to th
 test('each repair animates only its conveyor and subsequent frames keep all opened lines', () => {
     const g = unlocked(), factory = g.factory;
     for (const id of PRODUCTS.slice(1)) {
-        if (id > 1) g.done = orders.filter(o => o.stage < id).map(o => o.id);
         ok(g.buy(id, 'repair'));
         const camera = new FactoryCamera();
         camera.enter(factory);

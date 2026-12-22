@@ -50,6 +50,14 @@ export interface Paint {
 export type OrderFood = (product: number, level: number, x: number, y: number, size: number, opacity: number, p: Paint) => void;
 export const numberText = (n: number) => String(n).replace(/\B(?=(\d{3})+(?!\d))/g, ',');
 
+// Reserve precise numbers for the balance tap when the host capsule leaves little room.
+export function balanceText(n: number, width: number) {
+    const full = numberText(n);
+    if (n < 10000 || full.length * 11 <= width) return full;
+    const unit = n >= 1e8 ? 1e8 : 1e4;
+    return Math.floor(n / unit * 10) / 10 + (unit === 1e8 ? '亿' : '万');
+}
+
 // In customerCodes order. The other five cells are reserved for future customers.
 export const customerFrames: readonly number[] = [
     0, 1, 2, 3, 4,   // R B D F L
@@ -87,4 +95,4 @@ export interface Host {
     music(enabled: boolean): void;
     vibrate?: Vibrate;
 }
-export const saveKey = 'popcorn-v1';
+export const saveKey = 'popcorn-economy-v8';

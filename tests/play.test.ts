@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import { deepStrictEqual, equal, ok } from 'node:assert/strict';
 import { Play } from '../assets/scripts/Play';
-import { customerCodes, orders, regularCount } from '../assets/scripts/Config';
+import { customerCodes, orders } from '../assets/scripts/Config';
 import { atlas, customerFrames } from '../assets/scripts/Paint';
 import type { Effect, Host, Paint, Sheet } from '../assets/scripts/Paint';
 import { Game } from '../assets/scripts/Game';
@@ -9,7 +9,7 @@ import { atStation, stations } from '../assets/scripts/workshop/FactoryMap';
 import type { Product } from '../assets/scripts/workshop/Factory';
 
 type Point = { x: number; y: number };
-type Snapshot = Pick<Game, 'board' | 'coins' | 'done' | 'depot'>;
+type Snapshot = Pick<Game, 'board' | 'cash' | 'coins' | 'done' | 'depot'>;
 
 // Use positions from the last frame, as a player would. Never call private
 // handlers or inject items, currency, order progress or factory levels.
@@ -25,7 +25,6 @@ class Screen implements Host, Paint {
     private snacks: (Point & { index: number; w: number })[] = [];
     private digits: (Point & { index: number })[] = [];
     private outlines: Point[] = [];
-    stars: number[] = [];
     hands: Point[] = [];
 
     constructor(saved?: string) {
@@ -62,7 +61,6 @@ class Screen implements Host, Paint {
             ok(id >= 0, 'Unexpected customer cell ' + index);
             this.faces[id] = { x, y };
         }
-        if (sheet === 'icons' && index === 10 && y < 1211) this.stars.push(opacity);
         if (sheet === 'icons' && index === 11) this.hands.push({ x, y });
         if (sheet === 'harvest' && index<60) this.snacks.push({ index, x, y, w });
     }
@@ -75,7 +73,6 @@ class Screen implements Host, Paint {
         this.tiles = [];
         this.labels = [];
         this.faces = [];
-        this.stars = [];
         this.hands = [];
         this.snacks = [];
         this.digits = [];
@@ -189,6 +186,15 @@ class Screen implements Host, Paint {
         this.draw();
     }
 
+    // Cash comes from real deliveries. Wait for the fields to regrow between trips.
+    earnCash(minimum: number) {
+        for (let trip = 0; trip < 100 && this.play.game.cash < minimum; trip++) {
+            this.draw(33);
+            this.gather(0, 1, 2);
+        }
+        ok(this.state.cash >= minimum, 'Insufficient farm deliveries');
+    }
+
     make(level: number, product = 0, rank = 1): number {
         if (level === rank) {
             const before = this.saved ? this.state.board : [];
@@ -199,12 +205,15 @@ class Screen implements Host, Paint {
                 const f = this.play.game.factory;
                 if (f.nextArrival(product as Product) === null) {
                     ok(f.shortage(product as Product));
+                    this.draw(33);
                     this.gather(0, product+1);
                 }
-                ok(!this.labels.some(a => /正在补货|秒入库|秒到货|工厂缺/.test(a.text)));
-                const wait = f.nextArrival(product as Product);
-                ok(wait !== null);
-                this.draw(wait + .01);
+                ok(!this.labels.some(a => /正在补货|秒入库|秒到货|工坊缺/.test(a.text)));
+                if (!f.info(product as Product).stock) {
+                    const wait = f.nextArrival(product as Product);
+                    ok(wait !== null);
+                    this.draw(wait + .01);
+                }
                 this.tap(this.tile(source));
             }
             const i = this.state.board.findIndex((c, j) => c?.kind === 'goods' && !before[j]);
@@ -245,13 +254,36 @@ class Screen implements Host, Paint {
     }
 }
 
-// Exercise saves from the original order book.
-function oldGame() {
-    const { progress, ...save } = JSON.parse(new Game().save());
-    return new Screen(JSON.stringify({ ...save, v: 1, parts:[0,0,0,0,0] }));
-}
+test('the farm opens first and three tabs preserve the shared game but drop workshop panels', () => {
+    const s = new Screen();
+    const game = s.play.game;
+    let entries = 0;
+    s.play.startFarm(() => ++entries);
+    equal(s.play.currentPage, 'farm');
+    equal(entries, 1);
+    s.play.selectPage('board');
+    s.draw();
+    ok(s.label('农 庄').x < s.label('合 成').x && s.label('合 成').x < s.label('工 坊').x);
+    s.tap(s.tile(31));
+    s.tap('工 坊');
+    s.label('7/64');
+    s.tapMachine(0);
+    s.label('黄油爆米花');
+    s.tap('农 庄');
+    equal(entries, 2);
+    equal(s.play.currentPage, 'farm');
+    equal(s.play.floor.panel, undefined);
+    s.play.selectPage('factory');
+    s.draw();
+    equal(s.play.game, game);
+    s.label('7/64');
+    equal(s.play.floor.panel, undefined);
+    s.tap('合 成');
+    equal(s.stockAt(31), '7');
+    equal(game.count(0, 1), 1);
+});
 
-test('a new shop starts with three customers, both tabs and no automatic gestures', () => {
+test('a new shop starts with three customers and no automatic gestures', () => {
     const s = new Screen();
     deepStrictEqual(s.tickets, ['R', 'B', 'D']);
     equal(s.hasLabel('订单总览'), false);
@@ -262,12 +294,12 @@ test('a new shop starts with three customers, both tabs and no automatic gesture
     s.tap({ x: 375, y: 1273 });
     equal(s.hasLabel('×'), false);
     equal(s.hasLabel('领取'), false);
-    s.tap('工 厂');
+    s.tap('工 坊');
     ok(!s.hasLabel('全景'));
     s.tapMachine(0);
     s.label('黄油爆米花');
     s.tap('合 成');
-    s.tap({ x: 365, y: 49 });
+    s.tap({ x: 420, y: 49 });
     s.label('建材库');
     s.tap('×');
     s.drag(31, 23);
@@ -292,14 +324,14 @@ test('a first hold keeps dispensing past four pickups and a stalled frame only f
     const { x, y } = s.tile(31);
     s.play.down(x, y);
     s.draw(2);
-    equal(s.state.coins, 1);
+    equal(s.play.game.count(0, 1), 1);
     s.draw(.079);
-    equal(s.state.coins, 1);
+    equal(s.play.game.count(0, 1), 1);
     s.draw(.001);
     for (let i = 0; i < 4; ++i) s.draw(.08);
     s.play.up(x, y);
     s.draw(.5);
-    equal(s.state.coins, 6);
+    equal(s.state.coins, 0);
     equal(s.state.board.filter(c => c?.kind === 'goods').length, 6);
     equal(s.hands.length, 0);
 });
@@ -320,22 +352,25 @@ test('the bear can be served first without a scripted return gift or forced purc
     useSeals(s, 0, [15, 22, 29, 36, 14]);
     s.deliver(1, '散步回家');
     deepStrictEqual(s.state.done, ['B1']);
-    equal(s.state.coins, 1325);
+    equal(s.state.coins, 900);
     ok(s.state.depot.some(r=>r[0]>0));
     equal(s.state.board[14], null);
-    s.tap('工 厂');
+    s.earnCash(1000);
+    const cash = s.state.cash;
+    s.tap('工 坊');
     s.tapMachine(1);
     s.tap('修复');
     s.draw(2);
     ok(s.play.inWorkshop);
-    equal(s.state.coins, 325);
+    equal(s.state.coins, 900);
+    equal(s.state.cash, cash - 1000);
     s.tap('合 成');
     deepStrictEqual(s.tickets, ['R', 'B', 'D']);
     equal(s.hands.length, 0);
 });
 
 test('a mid-order reload ignores the old pin and allows either a merge or delivery', () => {
-    let s = oldGame();
+    let s = new Screen();
     useSeals(s, 0, [15, 22, 29, 36, 14]);
     s.deliver(0, '东街第一站');
     s.draw(900);
@@ -360,12 +395,12 @@ test('a mid-order reload ignores the old pin and allows either a merge or delive
     force.play.show();
     force.draw();
     equal(force.state.board[second]?.level, 7);
-    equal(force.state.coins, 2633);
+    equal(force.state.coins, 900);
     force.tapTicket(0);
     force.label('0 / 2');
 
     s.deliver(0, '晚班搭档');
-    equal(s.state.coins, 4033);
+    equal(s.state.coins, 2700);
     ok(s.state.depot.some(r=>r[0]>0));
 });
 
@@ -373,31 +408,31 @@ function twoLines() {
     const s = new Screen();
     useSeals(s, 0, [15, 22, 29, 36, 14]);
     s.deliver(0, '东街第一站');
+    s.earnCash(7000);
     s.draw(900);
     s.make(6);
     s.deliver(1, '散步回家');
-    s.tap('工 厂');
+    s.tap('工 坊');
     s.tapMachine(1);
     s.tap('修复');
     s.draw(2);
     s.tapMerger(0);
     s.tap('升阶');
-    s.draw(.35);
-    s.tap('1,000  确认升阶');
+    equal(s.play.game.factory.info(0).rank, 2);
     s.tap('合 成');
     s.gather(0,1,2);
     s.draw(900);
     s.make(6, 0, 2);
     s.make(6, 0, 2);
     s.deliver(0, '晚班搭档');
-    s.tap('工 厂');
+    s.tap('工 坊');
     s.tapMachine(0);
     s.tap('提速');
     s.tap('合 成');
     useSeals(s, 1, [9, 10, 3, 8, 7]);
     s.swipe(436, 188, 38, 188);
     s.deliver(3, '到了先歇脚');
-    s.tap('工 厂');
+    s.tap('工 坊');
     s.tapMachine(1);
     s.tap('提速');
     s.tap('合 成');
@@ -408,7 +443,7 @@ function twoLines() {
     s.make(6, 1);
     s.swipe(38, 188, 480, 188);
     s.deliver(1, '翻相册的午后');
-    s.tap('工 厂');
+    s.tap('工 坊');
     s.tapMachine('pack');
     s.tap('提速');
     s.draw(2);
@@ -452,9 +487,7 @@ test('all five tickets stay on the board and shared goods go to the chosen deliv
     deepStrictEqual(s.tickets, ['R', 'B', 'D']);
     equal(s.hasLabel('2,100'), false);
     s.tap('5 / ' + orders.length);
-    s.label('下一台  ·  草莓球机');
-    s.label('兔快递员还差 2 单  ＋  狐狸旅行者还差 2 单');
-    s.tap('×');
+    ok(!s.hasLabel('街坊图鉴') && !s.hasLabel('×'));
     for (const face of [0, 1, 2, 3, 4]) {
         if (face === 3) s.swipe(710, 188, 220, 188);
         s.tapTicket(face);
@@ -475,7 +508,7 @@ test('all five tickets stay on the board and shared goods go to the chosen deliv
     deepStrictEqual(s.tickets, ['R', 'B', 'D']);
     deepStrictEqual(s.state.done, before.done);
     s.tapDelivery(2);
-    equal(s.state.coins - before.coins, 1950);
+    equal(s.state.coins - before.coins, 1800);
     equal(s.state.depot[2][0] - before.depot[2][0], 4);
     deepStrictEqual(s.state.done, [...before.done, 'D1']);
     equal(s.play.game.stars('D'), 1);
@@ -483,235 +516,134 @@ test('all five tickets stay on the board and shared goods go to the chosen deliv
     equal(s.hasLabel('选择交付对象  ›'), false);
     equal(s.hasLabel('交付'), false);
     s.tap('6 / ' + orders.length);
-    s.label('兔快递员还差 2 单  ＋  狐狸旅行者还差 2 单');
+    ok(!s.hasLabel('街坊图鉴') && !s.hasLabel('×'));
 });
 
-test('touch-only play opens the third product through both customer chains', () => {
+test('full-price repair before the next order unlocks a third dispenser and new customers', () => {
     let s = twoLines();
-    s.tap('5 / ' + orders.length);
-    s.label('常规订单  5 / ' + regularCount);
-    s.label('再送 ' + (regularCount - 5) + ' 单开启庆典');
-    equal(s.hasLabel('庆典订单'), false);
-    s.tap('×');
-    s.tap({ x: 365, y: 49 });
+    s.tap({ x: 420, y: 49 });
     s.label('建材库');
     s.label('木片');
     s.label('铁片');
     s.tap('×');
-
-    s.draw(300);
-    s.make(7, 0, 2);
-    s.deliver(0, '河边慢慢吃');
-    s.tap('6 / ' + orders.length);
-    s.label('兔快递员还差 1 单  ＋  狐狸旅行者还差 2 单');
-    s.tap('×');
-    s.draw(300);
-    s.make(8, 0, 2);
-    s.deliver(0, '周末替班包');
-    ok(s.state.coins >= 12000);
-    equal(s.hasLabel('草莓球可修复'), false);
-    const blocked = s.saved;
-    s.tap('工 厂');
-    s.tap({ x: 315, y: 1135 }); // Third stock slot.
-    s.label('狐狸旅行者还差 2 单');
-    s.tap('查看订单  ›');
-    equal(s.hasLabel('×'), false);
-    ok(s.tickets.includes('F'));
-    equal(s.saved, blocked);
-
-    s.draw(300);
-    s.make(7, 1);
-    s.deliver(3, '寄回家的伴手礼');
-    s.draw(300);
-    s.make(7, 1);
-    s.make(6, 0, 2);
-    s.deliver(3, '周边路线补给');
-    equal(s.hasLabel('草莓球可修复'), false);
-    const coins = s.state.coins;
-    s.tap('工 厂');
-    s.tapMachine(2);
+    s.tap('射');
+    s.label('发射器');
+    s.tap('工坊建设');
     s.label('修复草莓球机');
-    s.tap('修复');
+    ok(!s.hasLabel('查看订单  ›'));
+    const cost = s.play.game.quote(2, 'repair').cost;
+    equal(cost, 12000);
     s.tap('合 成');
-    equal(s.state.coins, coins - 3000);
+    s.earnCash(cost);
+    const { cash, coins, done } = s.state;
+    s.tap('射');
+    s.tap('工坊建设');
+    s.tap('修复');
+    equal(s.state.cash, cash - cost);
+    equal(s.state.coins, coins);
+    deepStrictEqual(s.state.done, done);
+    s.tap('合 成');
     deepStrictEqual(s.tickets, ['L', 'N', 'H']);
-    ok(!('tracked' in s.state));
 
     s = new Screen(s.saved);
     equal(s.state.board.filter(c => c?.kind === 'source').length, 3);
-    s.draw(300);
     useSeals(s, 2, [19, 12, 11, 4, 13]);
-    // The two new customers are offscreen. Swiping near the end should
-    // expose them without also opening the pressed ticket.
-    deepStrictEqual(s.tickets, ['B', 'D', 'F']);
-    s.tap('9 / ' + orders.length);
-    s.label('猫老师还差 4 单  或  刺猬花店主还差 4 单');
-    s.tap('×');
+    deepStrictEqual(s.tickets, ['R', 'B', 'D']);
     s.play.down(590, 206);
     s.play.move(550, 206);
     s.play.up(590, 206); // End on the original card after dragging.
     s.draw(.3);
     equal(s.hasLabel('×'), false);
-    s.play.down(590, 206);
-    s.play.move(102, 206);
-    s.draw(.05);
-    s.play.up(102, 206);
-    s.draw(.3);
-    equal(s.hasLabel('×'), false);
-    deepStrictEqual(s.tickets, ['F', 'L', 'N']);
-    s.swipe(80, 208, 600, 208);
-    deepStrictEqual(s.tickets, ['B', 'D', 'F']);
+    s.swipe(715, 208, 15, 208);
     s.swipe(715, 208, 15, 208);
     deepStrictEqual(s.tickets, ['L', 'N', 'H']);
     s.tapTicket(6);
-    deepStrictEqual(s.tickets, ['L', 'N', 'H']);
     s.tapTicket(5);
-    const beforeDelivery = s.state.coins;
     s.tapDelivery(5);
-    equal(s.state.coins, beforeDelivery + 1200);
+    equal(s.state.coins, coins + orders.find(o => o.id === 'N1')!.gold);
     equal(s.play.game.stars('N'), 1);
-    deepStrictEqual(s.state.done, ['R1', 'B1', 'R2', 'F1', 'B2', 'R3', 'R4', 'F2', 'F3', 'N1']);
-    s.tap('10 / ' + orders.length);
-    s.label('下一台  ·  坚果棒机');
-    s.label('猫老师还差 3 单  或  刺猬花店主还差 4 单');
-    s.tap('看订单');
-    s.label('猫老师');
-    s.label('1 / 6');
-    s.tap('?');
-    s.label('交付第 1、3、4、5、6 单时升星');
-    s.tap('观察小队的点心');
-    s.label('观察小队的点心');
-    s.label('街坊订单');
-    equal(s.hasLabel('交付订单'), false);
-    s.label('猫老师');
-    s.tap('×');
-    s.tap('猫老师');
-    s.tap('×');
-    s.tap('狗修车匠');
-    s.tap('修车间午休');
-    s.label('街坊订单');
-    equal(s.hasLabel('+1,950'), false);
+    deepStrictEqual(s.state.done, [...done, 'N1']);
 });
 
-test('customer detail separates four early deliveries from the seven-order chain and five stars', () => {
-    const s = oldGame();
+test('the dispenser panel locates moved sources and opens the exact workshop device without spending', () => {
+    const s = new Screen();
+    s.drag(31, 16);
+    s.tap(s.tile(16));
+    s.tap('射');
+    s.label('发射器');
+    s.label('黄油  ·  1 级');
+    s.label('库存 7 / 64');
+    equal(s.countLabels('未建设'), 5);
+    s.tap('定位');
+    equal(s.play.currentPage, 'board');
+    equal(s.state.board[16]?.kind, 'source');
+    ok(!s.hasLabel('×'));
+    s.tap('发');
+    s.tap('工坊升阶');
+    equal(s.play.currentPage, 'factory');
+    deepStrictEqual(s.play.floor.panel, { product: 0, device: 'merger' });
+    s.label('黄油合成机');
+    equal(s.play.game.factory.info(0).rank, 1);
+    equal(s.play.game.factory.info(0).stock, 7);
+    s.tap('合 成');
+    s.tap('器');
+    s.tap('工坊建设');
+    deepStrictEqual(s.play.floor.panel, { product: 1, device: 'repair' });
+    s.label('还差 1,000 钞票');
+    equal(s.state.cash, 0);
+    deepStrictEqual(s.state.done, []);
+});
+
+test('the order counter is read-only and star progress persists without customer book links or extra gold', () => {
+    const s = new Screen();
     s.tap('0 / ' + orders.length);
-    s.tap('兔快递员');
-    s.label('尚未结识');
-    s.label('交付首单升至 1 星');
-    s.tap('晚班搭档');
-    s.label('街坊订单');
-    s.tap('东街第一站');
-    s.label('街坊订单');
-    s.tap('×');
-    s.tap('×');
-    s.draw(900);
-    s.make(6);
+    ok(!s.hasLabel('街坊图鉴') && !s.hasLabel('街坊订单') && !s.hasLabel('×'));
+    useSeals(s, 0, [15, 22, 29, 36, 14]);
     s.deliver(0, '东街第一站');
-    s.draw(900);
     s.make(6);
     s.make(6);
     s.deliver(0, '晚班搭档');
-    s.draw(900);
     s.make(7);
-    s.tap('2 / ' + orders.length);
-    s.tap('兔快递员');
-    s.label('今晚两个人都有份了，辛苦啦！');
-    s.label('再交付 1 单升至 2 星');
-    s.tap('可交付');
-    s.label('河边慢慢吃');
-    deepStrictEqual(s.state.done, ['R1', 'R2']);
-    s.label('街坊订单');
-    s.tap('×');
-    s.tap('×');
-    s.tapDelivery(0);
-    equal(s.play.game.stars('R'), 2);
-    // Refill between batches while the spare level 6/7 goods also satisfy other customers.
-    const makeSeven = () => {
-        s.draw(450);
-        const first = s.make(6);
-        s.draw(450);
-        const second = s.make(6);
-        s.drag(first, second);
-        return second;
-    };
-    s.drag(makeSeven(), makeSeven());
-    s.deliver(0, '周末替班包');
-    s.draw(1);
-    s.tap('4 / ' + orders.length);
-    s.tap('兔快递员');
-    s.label('4 / 7');
-    s.label('带着这份香味，去送下一封信啦！');
-    equal(s.stars.length, 5);
-    equal(s.stars.filter(alpha => alpha === 1).length, 2);
-    s.label('再交付 1 单升至 3 星');
-    s.tap('?');
-    s.label('交付第 1、3、5、6、7 单时升星');
-    s.tap('周末替班包');
-    s.label('街坊订单');
-    s.tap('×');
-    s.label('街坊图鉴');
-    s.tap('熊邻居');
-    ok(s.label('焦糖 6级').y > s.label('翻相册的午后').y);
-    s.label('待修复');
-});
-
-test('a long customer history scrolls independently and cards stay read-only', () => {
-    const s = oldGame();
-    s.tap('0 / ' + orders.length);
-    s.tap('兔快递员');
-    const header = s.label('交付进度');
-    const { x, y } = s.label('东街第一站');
-    s.play.down(x, y);
-    s.play.move(x, y - 40);
-    s.play.up(x, y);
-    s.draw();
-    s.label('街坊订单');
-    s.swipe(header.x, header.y, header.x, header.y - 300);
-    equal(s.label('东街第一站').y, y);
-    s.play.down(x, y);
-    s.play.move(x, y - 650);
-    s.play.up(x, y - 650);
-    s.draw(1);
-    deepStrictEqual(s.label('交付进度'), header);
-    s.label('整条街的问候');
-    s.swipe(x, y, x, y + 500);
-    s.swipe(x, y, x, y + 300);
-    s.tap('东街第一站');
-    s.label('街坊订单');
-    equal(s.hasLabel('+1,050'), false);
+    s.deliver(0, '河边慢慢吃');
+    const next = new Screen(s.saved);
+    next.tap('3 / ' + orders.length);
+    equal(next.play.currentPage, 'board');
+    ok(!next.hasLabel('街坊图鉴') && !next.hasLabel('×'));
+    equal(next.play.game.stars('R'), 2);
+    equal(next.state.coins, 4500);
 });
 
 test('tap, hold, cancel and drag distinguish pickup from moving the machine', () => {
-    const s = oldGame();
+    const s = new Screen();
     const source = s.tile(31);
     s.tap(source);
-    equal(s.state.coins, 1);
+    equal(s.play.game.count(0, 1), 1);
     s.play.down(source.x, source.y);
     s.draw(.249);
-    equal(s.state.coins, 1);
+    equal(s.play.game.count(0, 1), 1);
     s.draw(.001);
-    equal(s.state.coins, 2);
+    equal(s.play.game.count(0, 1), 2);
     s.draw(.079);
-    equal(s.state.coins, 2);
+    equal(s.play.game.count(0, 1), 2);
     s.draw(.001);
     s.draw(.08);
     s.play.up(source.x, source.y);
-    equal(s.state.coins, 4);
+    equal(s.play.game.count(0, 1), 4);
     deepStrictEqual(s.effects, ['pop', 'pop', 'pop', 'pop']);
     s.play.down(source.x, source.y);
     s.play.cancel();
     s.draw(1);
-    equal(s.state.coins, 4);
+    equal(s.play.game.count(0, 1), 4);
     s.drag(31, 16);
     equal(s.state.board[16]?.kind, 'source');
-    equal(s.state.coins, 4);
+    equal(s.play.game.count(0, 1), 4);
     s.tap(s.tile(16));
-    equal(s.state.coins, 5);
+    equal(s.play.game.count(0, 1), 5);
+    equal(s.state.coins, 0);
 });
 
 test('pickup travels from the machine, lifts and settles without a movement hint', () => {
-    const s = oldGame();
+    const s = new Screen();
     const from = s.make(1), a = s.tile(from), b = s.tile(18);
     const flying = s.piece(1);
     s.draw(.35);
@@ -739,7 +671,7 @@ test('pickup travels from the machine, lifts and settles without a movement hint
 });
 
 test('a drag can start in flight and the merge bounce supersedes both pickup animations', () => {
-    const s = oldGame();
+    const s = new Screen();
     const from = s.make(1), to = s.make(1);
     const a = s.tile(from), b = s.tile(to);
     s.play.down(a.x, a.y);
@@ -749,11 +681,10 @@ test('a drag can start in flight and the merge bounce supersedes both pickup ani
     equal(s.hasLabel('合成'), false);
     equal(s.pieces(1).length, 2);
     s.play.up(b.x, b.y);
-    // The target pickup is now older than its bounce but its coin is still flying.
     s.draw(.12);
     equal(s.state.board[from], null);
     equal(s.state.board[to]?.level, 2);
-    equal(s.state.coins, 4);
+    equal(s.state.coins, 0);
     equal(s.pieces(1).length, 0);
     const peak = s.piece(2);
     s.draw(.35);
@@ -763,7 +694,7 @@ test('a drag can start in flight and the merge bounce supersedes both pickup ani
 });
 
 test('swap animates the displaced piece and a mismatched lock sends the drag back', () => {
-    const s = oldGame();
+    const s = new Screen();
     const two = s.make(2), one = s.make(1);
     s.draw(.8);
     const a = s.tile(one), b = s.tile(two);
@@ -771,14 +702,19 @@ test('swap animates the displaced piece and a mismatched lock sends the drag bac
     equal(s.state.board[one]?.level, 2);
     equal(s.state.board[two]?.level, 1);
     const displaced = s.piece(2);
-    ok(displaced.x > Math.min(a.x, b.x) && displaced.x < Math.max(a.x, b.x));
+    // The central facilities can make the first two available slots vertical.
+    const dx = a.x - b.x, dy = a.y - b.y;
+    const distance = (displaced.x - b.x) * dx + (displaced.y + 6 - b.y) * dy;
+    ok(distance > 0 && distance < dx * dx + dy * dy);
     s.play.dirty = false;
     s.draw(.01);
-    ok(s.play.dirty, 'The swap must keep repainting even with no coins in flight');
+    ok(s.play.dirty, 'The swap must keep repainting');
     s.draw(.25);
     const rest = s.piece(2);
     equal(rest.x, a.x);
+    equal(rest.y, a.y - 6);
     equal(s.piece(1).x, b.x);
+    equal(s.piece(1).y, b.y - 6);
 
     s.tap(a);
     s.label('丢弃');
@@ -793,13 +729,13 @@ test('swap animates the displaced piece and a mismatched lock sends the drag bac
 
 test('long press keeps firing across frames, and cancelling a drag restores one copy', () => {
     for (const fps of [30, 60, 165]) {
-        const s = oldGame();
+        const s = new Screen();
         const source = s.tile(31);
         s.play.down(source.x, source.y);
         // Release between the fifth shot (570 ms) and the sixth (650 ms).
         for (let frame = 0; frame < Math.round(.6 * fps); frame++) s.draw(1 / fps);
         s.play.up(source.x, source.y);
-        equal(s.state.coins, 5);
+        equal(s.state.coins, 0);
         equal(s.effects.length, 5);
         const a = s.tile(24), b = s.tile(15);
         s.play.down(a.x, a.y);
@@ -816,20 +752,25 @@ test('long press keeps firing across frames, and cancelling a drag restores one 
     }
 });
 
-test('empty stock replenishes without a bottom countdown', () => {
-    const s = oldGame();
+test('empty stock requires workshop production and never replenishes for free', () => {
+    const s = new Screen();
     for (let i = 0; i < 8; i++) s.tap(s.tile(31));
     equal(s.hasLabel('正在补货 · 供料中 · 下一件约 57 秒入库'), false);
     s.draw(5);
     equal(s.hasLabel('正在补货 · 加工中 · 下一件约 52 秒入库'), false);
     s.draw(52);
     s.tap(s.tile(31));
-    equal(s.state.coins, 9);
+    equal(s.play.game.count(0, 1), 8);
+    s.gather(0, 1);
+    s.draw(57);
+    s.tap(s.tile(31));
+    equal(s.play.game.count(0, 1), 9);
 });
 
 test('the factory paints loose items until packing and shows the actual stock after arrival', () => {
-    const s = oldGame();
-    s.tap('工 厂');
+    const s = new Screen();
+    s.gather(0, 1);
+    s.tap('工 坊');
     s.draw(15);
     const belt = () => s.snacks.filter(item => item.index === 0 && item.w < 42 && item.y < 1081);
     equal(belt().length, 1);
@@ -845,8 +786,8 @@ test('the factory paints loose items until packing and shows the actual stock af
     s.label('+1');
 });
 
-test('order taps stay on the board and direct delivery credits production without interrupting play', () => {
-    const s = oldGame();
+test('order taps stay on the board and direct delivery credits coins without interrupting play', () => {
+    const s = new Screen();
     s.tapTicket(0);
     equal(s.hasLabel('交付'), false);
     equal(s.hasLabel('目标'), false);
@@ -864,7 +805,8 @@ test('order taps stay on the board and direct delivery credits production withou
     s.tapTicket(0);
     const stock = s.play.game.factory.totalStock;
     s.tapDelivery(0);
-    equal(s.play.game.factory.totalStock, stock + 2);
+    equal(s.play.game.factory.totalStock, stock);
+    equal(s.state.coins, 900);
     s.draw(1);
     ok(!s.hasLabel('订单完成') && !s.hasLabel('继续'));
     s.play.hide();
@@ -875,11 +817,12 @@ test('order taps stay on the board and direct delivery credits production withou
     s.draw(450);
     s.make(6);
     s.deliver(1, '散步回家');
-    s.tap('工 厂');
+    s.earnCash(1000);
+    s.tap('工 坊');
     s.tapMachine(1);
     s.tap('修复');
     s.tap('合 成');
-    equal(s.state.coins, 1829);
+    equal(s.state.coins, 1800);
     s.gather(0,1,2);
     s.draw(1500);
     s.make(7);
@@ -896,10 +839,10 @@ test('order taps stay on the board and direct delivery credits production withou
 });
 
 test('touch-only opening, manual deliveries, upgrades, caramel and returning from a save', () => {
-    const s = oldGame();
+    const s = new Screen();
     s.tap(s.tile(31));
     s.tap(s.tile(31));
-    equal(s.state.coins, 2);
+    equal(s.play.game.count(0, 1), 2);
     const [first, second] = s.state.board.flatMap((c, i) => c?.kind === 'goods' ? [i] : []);
     s.drag(first, second);
     equal(s.state.board[second]?.level, 2);
@@ -911,26 +854,27 @@ test('touch-only opening, manual deliveries, upgrades, caramel and returning fro
     s.drag(second, 36);
     s.drag(29, 36);
     s.drag(36, 14);
-    equal(s.state.coins, 275);
+    equal(s.state.coins, 0);
     equal(s.effects.filter(e => e === 'unlock').length, 5);
     deepStrictEqual(s.state.done, []);
     s.deliver(0, '东街第一站');
-    equal(s.state.coins, 1325);
-    s.tap('工 厂');
+    equal(s.state.coins, 900);
+    s.tap('工 坊');
     s.tapMachine('pack');
     s.tap('提速');
-    s.label('还差 1,675 金币');
-    equal(s.state.coins, 1325);
+    s.label('还差 3,000 钞票');
+    equal(s.state.coins, 900);
     s.tap('×');
     s.tap('合 成');
     s.draw(300);
     s.make(6);
     s.deliver(1, '散步回家');
-    equal(s.state.coins, 2829);
-    s.tap('工 厂');
+    equal(s.state.coins, 1800);
+    s.earnCash(3000);
+    s.tap('工 坊');
     s.tapMachine(0);
     s.tap('提速');
-    equal(s.state.coins, 1829);
+    equal(s.state.coins, 1800);
     s.tapMachine(0);
     s.label('10 → 15 件/分');
     s.tap('合 成');
@@ -943,25 +887,22 @@ test('touch-only opening, manual deliveries, upgrades, caramel and returning fro
     s.make(7);
     s.deliver(2, '修车间午休');
     ok(s.state.depot.some(r=>r[0]>0));
-    s.tap('工 厂');
+    s.tap('工 坊');
     s.tapMerger(0);
     s.tap('升阶');
-    s.draw(.35);
-    s.tap('1,000  确认升阶');
     equal(s.state.board.find(c=>c?.kind==='source')?.level,2);
     s.tapMachine(1);
     s.tap('修复');
     s.tap('合 成');
     ok(s.state.board.some(c => c?.kind === 'source' && c.product === 1));
-    // This route gathers by hand when both opening stocks run out.
-    const harvest = s.play.game.farm.fields.reduce((total, f) => total + f.gathered * f.plot.price, 0);
-    ok(harvest > 0);
-    equal(s.state.coins, 5795 + harvest);
+    equal(s.state.coins, 5400);
+    const cash = s.state.cash;
+    ok(cash >= 0);
     equal(s.effects.filter(e => e === 'buy').length, 3);
 
     const restored = new Screen(s.saved);
     restored.label('4 / ' + orders.length);
-    restored.tap('工 厂');
+    restored.tap('工 坊');
     ok(!restored.hasLabel('2级'));
     restored.tapMerger(0);
     restored.label('2 → 3 级');
@@ -971,14 +912,16 @@ test('touch-only opening, manual deliveries, upgrades, caramel and returning fro
     restored.tap('合 成');
     restored.draw(60);
     restored.tap(restored.tile(31));
-    equal(restored.state.coins, 5805 + harvest);
+    equal(restored.state.coins, 5400);
+    equal(restored.state.cash, cash);
     deepStrictEqual(restored.state.done, ['R1', 'B1', 'R2', 'D1']);
 });
 
 test('backgrounding cancels pending input, resumes audio and restores elapsed production once', t => {
     let now = Date.now();
     t.mock.method(Date, 'now', () => now);
-    const s = oldGame();
+    const s = new Screen();
+    s.gather(0, 1);
     const { x, y } = s.tile(31);
     s.play.down(x, y);
     s.play.hide();
@@ -992,16 +935,16 @@ test('backgrounding cancels pending input, resumes audio and restores elapsed pr
     s.play.up(x, y);
     s.draw();
     equal(s.playing, true);
-    equal(s.hasLabel('欢迎回来，工厂已补货 6 件'), false);
+    equal(s.hasLabel('欢迎回来，工坊已补货 6 件'), false);
     equal(s.effects.length, 0);
-    s.tap('工 厂');
+    s.tap('工 坊');
     s.label('14/64');
 });
 
 const settings = { x: 681, y: 48 };
 
 test('restart requires a separate confirmation; close and cancel preserve the current game', () => {
-    const s = oldGame();
+    const s = new Screen();
     s.make(2);
     const before = s.saved;
     s.tap(settings);
@@ -1018,24 +961,27 @@ test('restart requires a separate confirmation; close and cancel preserve the cu
     }
     s.tap('×');
     s.tap(s.tile(31));
-    equal(s.state.coins, 5);
+    equal(s.play.game.count(0, 1), 1);
+    equal(s.play.game.count(0, 2), 1);
+    equal(s.state.coins, 0);
 });
 
 test('confirmed restart replaces progress, keeps audio choices and survives resume and reload', t => {
     t.mock.method(Date, 'now', () => 1_800_000_000_000);
     const fresh = new Screen();
     fresh.play.hide();
-    const s = oldGame();
+    const s = new Screen();
+    s.earnCash(1000);
     s.draw(900);
     s.make(7);
     s.deliver(2, '修车间午休');
     ok(s.state.depot[2][0] > 0);
-    s.tap('工 厂');
+    s.tap('工 坊');
     s.tapMachine(1);
     s.tap('修复');
     s.tap('合 成');
     ok(s.state.board.some(c => c?.kind === 'source' && c.product === 1));
-    s.tap('工 厂');
+    s.tap('工 坊');
     s.tap(settings);
     s.tap('开启');
     s.tap('开启');
@@ -1053,13 +999,14 @@ test('confirmed restart replaces progress, keeps audio choices and survives resu
     deepStrictEqual(restored.tickets, ['R', 'B', 'D']);
     restored.tapTicket(0);
     restored.tap(restored.tile(31));
-    equal(restored.state.coins, 1);
+    equal(restored.play.game.count(0, 1), 1);
+    equal(restored.state.coins, 0);
     deepStrictEqual(restored.state.done, []);
     deepStrictEqual(restored.effects, []);
 });
 
 test('a failed restart write keeps the original progress in storage and memory', t => {
-    const s = oldGame();
+    const s = new Screen();
     s.make(2);
     const before = s.saved;
     s.tap(settings);
@@ -1070,7 +1017,7 @@ test('a failed restart write keeps the original progress in storage and memory',
     equal(s.saved, before);
     write.mock.restore();
     s.play.hide();
-    equal(s.state.coins, 4);
+    equal(s.state.coins, 0);
     deepStrictEqual(s.state.board, JSON.parse(before).board);
     s.play.show();
     s.draw();

@@ -82,3 +82,40 @@ test('the keypad, supply selector and time buttons affect and persist only the s
         deepStrictEqual(restored.factory.state, g.factory.state);
     }
 });
+
+test('each page operates on a single world and presets replace all modules together', t => {
+    t.mock.method(Date, 'now', () => 100000);
+    const { play, tap, draw, saves } = screen(466);
+    const g = play.game;
+    tap('调试');
+    tap('16×');
+    equal(g.speed, 16);
+    tap('1 分钟');
+    equal(g.farm.clock, 60);
+    tap('备齐订单');
+    ok(g.ready(g.current()[0]));
+    tap('中期');
+    tap('取消');
+    equal(play.game, g);
+    tap('中期');
+    tap('确认切换');
+    const replacement = play.game;
+    ok(replacement !== g && replacement.done.length > 0);
+    ok(replacement.farm.fields.some(field => field.workers.length > 0));
+    equal(replacement.factory.state.products.filter(p => p.open).length, 3);
+    ok(!new Game(saves[saves.length - 1]).loadFailed);
+    play.selectPage('factory');
+    draw();
+    tap('调试');
+    tap('全部出库');
+    equal(replacement.factory.totalStock, 0);
+    tap('补满库存');
+    ok(replacement.factory.totalStock > 0);
+    tap('×');
+    play.startFarm(() => {});
+    draw();
+    tap('调试');
+    tap('建材各 +10');
+    equal(play.game, replacement);
+    equal(new Game(saves[saves.length - 1]).storedMaterials, replacement.storedMaterials);
+});

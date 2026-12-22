@@ -1,23 +1,17 @@
 import type { Game, Item } from '../Game';
 import type { Paint } from '../Paint';
 import { cream, finish, icon, tag } from '../Ui';
-import { coinX, headerY } from '../Viewport';
 import type { OrderPlan } from '../orders/OrderPlan';
-import { breakLock, customerMarks, holdMeter, mergeSparkles } from './BoardFeedback';
+import { breakLock, customerMarks, holdMeter, mergeSparkles, sparkleDuration } from './BoardFeedback';
 import type { BoardFeedback } from './BoardFeedback';
 import { cx, cy, held, pose } from './BoardMotion';
 import type { BoardMotion, Pose } from './BoardMotion';
-import { drawBadge, drawPiece } from './BoardPiece';
+import { drawBadge, drawPiece, isFacility } from './BoardPiece';
 
-const dropStyle = {
-    unseal: ['#b8640c', '解封'],
-    '': ['#be4937', '退回'],
-};
-
-type BoardGame = Readonly<Pick<Game, 'board' | 'factory' | 'visible' | 'previewDrag'>>;
+type BoardGame = Readonly<Pick<Game, 'board' | 'warehouse' | 'processing' | 'processingProgress' |
+    'factory' | 'visible' | 'previewDrag'>>;
 interface BoardFrame {
     readonly lower: number;
-    readonly boardInset: number;
     readonly time: number;
     readonly touch?: Readonly<{
         x: number; from: number; next: number; repeat: boolean; shots: number;
@@ -29,7 +23,7 @@ interface BoardFrame {
     readonly plans: OrderPlan[];
     readonly located?: Readonly<{ cell: number; start: number }>;
     readonly reveal?: Readonly<{ cell: number; opened: number[]; start: number }>;
-    readonly bursts: ReadonlyArray<{ i: number; start: number; tier: number; souvenir?: boolean }>;
+    readonly bursts: ReadonlyArray<{ i: number; start: number; tier: number }>;
     readonly feedback: Pick<BoardFeedback, 'highlight' | 'stockPlate'>;
     readonly motion: Pick<BoardMotion, 'sample'>;
 }
@@ -47,8 +41,7 @@ function drawTiles(p: Paint, g: BoardGame, frame: BoardFrame) {
     const drag = t?.drag ? g.board[t.from] : null;
     const hover = t?.drag && t.hover !== t.from ? t.hover : -1;
     const action = t && hover >= 0 ? g.previewDrag(t.from, hover) : undefined;
-    const hint = action === 'unseal' || action === '' ? dropStyle[action] : undefined;
-    const index = hint ? hover : -1;
+    const index = action === 'unseal' || action === '' ? hover : -1;
     const unseals = drag?.kind === 'goods' && t
         ? g.board.map((item, i) => item?.kind === 'seal' && g.previewDrag(t.from, i) === 'unseal') : [];
     const pulse = 0.5 + 0.5 * Math.cos(time * 5);
@@ -64,10 +57,14 @@ function drawTiles(p: Paint, g: BoardGame, frame: BoardFrame) {
             icon(p, 10, cx(i) + 28, cy(i) - 29, 20 + pulse * 9);
             continue;
         }
-        const tile = i === selected || item?.kind === 'source' ? 6
+        const tile = i === selected || isFacility(item) ? 6
             : !visible[i] ? 2 + (i % 2)
             : item?.kind === 'seal' ? 4 + (i % 2) : i % 2;
-        if (reveal && (reveal.cell === i || reveal.opened.includes(i))) {
+        if (action === 'store' && hover === i) {
+            p.box(cx(i) - 46, cy(i) - 46, 92, 92, 16, '#007864');
+            p.box(cx(i) - 43, cy(i) - 43, 86, 86, 13, '#95ffcc');
+            p.art('tiles', tile, cx(i), cy(i), 76 + 3 * pulse);
+        } else if (reveal && (reveal.cell === i || reveal.opened.includes(i))) {
             const size = 77 + 3 * Math.cos(time * 6);
             p.box(cx(i) - 45, cy(i) - 45, 90, 90, 14, '#ffb326');
             p.box(cx(i) - 42, cy(i) - 42, 84, 84, 12, '#fffbc1');
@@ -76,33 +73,21 @@ function drawTiles(p: Paint, g: BoardGame, frame: BoardFrame) {
             p.box(cx(i) - 46, cy(i) - 46, 92, 92, 18, '#ffb122');
             p.box(cx(i) - 43, cy(i) - 43, 86, 86, 15, '#fffac7');
             p.art('tiles', tile, cx(i), cy(i), 81);
-        } else if (index === i && hint) {
-            p.box(cx(i) - 45, cy(i) - 45, 90, 90, 14, hint[0]);
+        } else if (index === i) {
+            p.box(cx(i) - 45, cy(i) - 45, 90, 90, 14, '#be4937');
             p.box(cx(i) - 40, cy(i) - 40, 80, 80, 10, cream);
             p.art('tiles', tile, cx(i), cy(i), 78);
         } else p.art('tiles', tile, cx(i), cy(i), p.shop ? 91 : 93);
     }
     if (!p.shop) for (const i of [0, 6, 56, 62]) icon(p, 14, i % 7 === 0 ? 38 : 711, i < 7 ? 310 : 1125, 78);
-    return { drag, index, hint, unseals, pulse, visible };
-}
-
-function drawBursts(p: Paint, { time, bursts, boardInset }: BoardFrame) {
-    for (const b of bursts) {
-        const age = (time - b.start) / 0.72;
-        if (age < 0) continue;
-        const x = cx(b.i),
-            y = cy(b.i);
-        if (b.tier >= 0 && age < 0.7) mergeSparkles(p, x, y, age / 0.7, b.tier);
-        if (b.souvenir) continue;
-        const k = age * age;
-        icon(p, 0, x + (coinX - x) * k, y + (headerY - boardInset - y) * k - (35 + 130 * age) * (1 - age), 34);
-    }
+    return { drag, index, unseals, pulse, visible };
 }
 
 export function drawBoard(p: Paint, g: BoardGame, frame: BoardFrame, drawTickets: () => void) {
     const { time, touch: t, touchY, plans, feedback, motion, located, reveal } = frame;
-    const { drag, index, hint, unseals, pulse, visible } = drawTiles(p, g, frame);
-    const pieces = { p, time, feedback, products: g.factory.state.products };
+    const { drag, index, unseals, pulse, visible } = drawTiles(p, g, frame);
+    const pieces = { p, time, feedback, products: g.factory.state.products, warehouseCount: g.warehouse.length,
+        processing: g.processing, processingProgress: g.processingProgress };
     const marks = customerMarks(g.board, plans);
     const revealAge = reveal ? time - reveal.start : 0;
     const hover = t && index >= 0 ? Math.min(1, (time - t.hoverStart) / 0.09) : 0;
@@ -114,7 +99,7 @@ export function drawBoard(p: Paint, g: BoardGame, frame: BoardFrame, drawTickets
         if (!item || !visible[i] || (drag && t?.from === i)) continue;
         const animated = motion.sample(item, time);
         if (animated) {
-            if (item.kind === 'source') moving.unshift({ item, at: animated });
+            if (isFacility(item)) moving.unshift({ item, at: animated });
             else moving.push({ item, at: animated });
             continue;
         }
@@ -151,21 +136,11 @@ export function drawBoard(p: Paint, g: BoardGame, frame: BoardFrame, drawTickets
     }
     if (reveal) breakLock(p, reveal.cell, reveal.opened, revealAge);
 
-    // Ticket reactions sit behind the flying coins and dragged piece.
     drawTickets();
-    drawBursts(p, frame);
+    for (const b of frame.bursts) mergeSparkles(p, cx(b.i), cy(b.i), (time - b.start) / sparkleDuration, b.tier);
     if (drag && t) {
         const at = held(t.x, touchY, time - t.dragStart);
         drawPiece(pieces, drag, at);
-        if (index >= 0 && hint) {
-            const [edge, label] = hint;
-            let labelY = cy(index) - 66;
-            if (drag.kind === 'source') {
-                // Keep the label clear of the lifted dispenser and the top row of tickets.
-                const gap = 46 * at.sy + 22;
-                labelY = at.y - gap < 300 ? at.y + gap : at.y - gap;
-            }
-            tag(p, label, cx(index), labelY, 62, edge, 20);
-        }
+        if (unseals[index]) tag(p, '解封', cx(index), cy(index) - 66, 62, '#b8640c', 20);
     }
 }

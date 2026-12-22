@@ -1,159 +1,324 @@
-import { Farm, plans } from './farm/Farm';
+import { Farm, upgradePrices, upgradeValue, type UpgradeKey } from './farm/Farm';
 import { numberText } from './Paint';
-import { Factory, PRODUCTS, regularRank } from './workshop/Factory';
+import { Factory, PRODUCTS, regularRank, maxRank } from './workshop/Factory';
 import type { PackedItem, Product, Upgrade } from './workshop/Factory';
 import {
-    center, fireGold, initialBoard, materials, maxGoodsLevel, mergeGold, orders, productNames,
-    regularCount, starReward,
+    center, initialBoard, materials, maxGoodsLevel, orders, productNames,
+    processingLevel, processingReward, processingSize,
 } from './Config';
-import type { Item, Order } from './Config';
+import type { Item, Order, Processing } from './Config';
 import { Collections } from './collections/Collections';
 import * as orderProgress from './orders/OrderProgress';
 import type { Progress } from './orders/OrderProgress';
 import { emptyNear, previewDrag, visible } from './board/BoardRules';
 import type { DragAction } from './board/BoardRules';
-import { readSave, restoredProgress, restoreFarm } from './SaveData';
+import { readSave } from './SaveData';
 import type { Save } from './SaveData';
 
 export { orders };
 export type { Item, Order, DragAction };
 
+export const offlineLimit = 8 * 3600;
+export type Preset = 'start' | 'middle' | 'late' | 'party';
 export type UpgradeBlock = {
-    code: 'locked' | 'alreadyOpen' | 'previousLine' | 'orders'
-        | 'boardFull' | 'repair' | 'max' | 'celebration' | 'seal' | 'coins';
+    code: 'locked' | 'alreadyOpen' | 'previousLine'
+        | 'boardFull' | 'repair' | 'max' | 'seal' | 'cash';
     message: string;
 };
 
 export class Game {
     private collection = new Collections();
-    private progress: Progress = { orderBook: 3 };
+    private progress: Progress = {};
     factory = new Factory();
     board = initialBoard();
-    private readonly wallet = { coins: 0 };
+    warehouse: Item[] = [];
+    processing: Processing = { product: 0, cells: [] };
+    private readonly wallet = { coins: 0, cash: 0 };
     get coins() { return this.wallet.coins; }
     set coins(value: number) { this.wallet.coins = value; }
+    get cash() { return this.wallet.cash; }
+    set cash(value: number) { this.wallet.cash = value; }
     farm = new Farm(this.wallet);
+    get supplies() { return this.factory.state.supplies; }
+    get elapsed() { return this.farm.clock; }
+    speed: 1 | 4 | 16 = 1;
+    private lastSaved = 0;
     depot = materials.map(row=>row.map(()=>0));
-    importedFarm = false;
     done: string[] = [];
     sound = true;
     music = true;
     offline = 0;
     loadFailed = false;
 
-    constructor(saved?: string, demo?:string | null) {
+    constructor(saved?: string, defer?: (task: Generator<void>) => void) {
         if (!saved) {
-            if (demo) this.loadFarm(undefined, demo);
+            this.issueOrders();
             return;
         }
         try {
             const { data, factory, collection } = readSave(saved);
-            // Resume the same conveyors online and offline. Retired trays have already settled.
+            const farm = Farm.load(data.farm, this.wallet);
             this.factory = factory;
             this.board = data.board;
+            this.warehouse = data.warehouse;
+            this.processing = data.processing;
             this.collection = collection;
-            const before = factory.totalStock;
-            this.coins = data.coins + factory.lineRefund;
-            this.loadFarm(data, demo);
-            this.flushSupplies();
-            this.advance(Math.max(0, Date.now() - data.at) / 1000);
-            this.offline = factory.totalStock - before;
+            this.coins = data.coins;
+            this.cash = data.cash;
+            this.depot = data.depot;
+            this.farm = farm;
             this.done = data.done;
-            this.openFarmFields();
             this.sound = data.sound;
             this.music = data.music;
-            this.progress = restoredProgress(data, this.nextProduct);
+            this.progress = data.progress;
             this.issueOrders(true);
+            this.lastSaved = Math.max(Date.now(), data.at);
+            this.flushSupplies();
+            const seconds = Math.min(offlineLimit, (this.lastSaved - data.at) / 1000);
+            const work = this.restoreProduction(seconds);
+            if (defer && seconds >= 60) defer(work);
+            else for (const _ of work) { /* synchronous host */ }
         } catch {
             this.loadFailed = true;
         }
     }
 
+    private *restoreProduction(seconds: number) {
+        const before = this.factory.totalStock;
+        yield* this.simulate(seconds);
+        this.offline = this.factory.totalStock - before;
+    }
+
     save(): string {
+        // Never bank elapsed time beyond the cap or replay a backwards clock change.
+        this.lastSaved = Math.max(this.lastSaved, Date.now());
         const data: Save = {
-            v: 7, progress: this.progress, farm:this.farm.snapshot(), depot:this.depot,
-            collection: this.collection.state,
-            // Creator lowers array spread to concat, which doesn't iterate a Set.
-            at: Date.now(), factory: this.factory.state, board: this.board,
-            coins: this.coins, done: this.done,
-            sound: this.sound, music: this.music,
+            v: 8, at: this.lastSaved, progress: this.progress, farm: this.farm.snapshot(),
+            depot: this.depot, collection: this.collection.state, factory: this.factory.state,
+            warehouse: this.warehouse, processing: this.processing, board: this.board,
+            coins: this.coins, cash: this.cash, done: this.done, sound: this.sound, music: this.music,
         };
         return JSON.stringify(data);
     }
 
+    // Presets start clean. They never migrate a save from another game.
+    static preset(mode: Preset) {
+        const g = new Game();
+        if (mode === 'start') return g;
+        const unlocked = mode === 'middle' ? 3 : PRODUCTS.length;
+        const rank = mode === 'middle' ? 3 : mode === 'late' ? regularRank : maxRank;
+        const stage = mode === 'middle' ? 1 : mode === 'late' ? 2 : 3;
+        const completed = orders.filter(o => o.stage < (mode === 'party' ? unlocked : unlocked - 1));
+        g.done = completed.map(o => o.id);
+        g.coins = mode === 'middle' ? 50000 : 600000;
+        g.cash = mode === 'middle' ? 50000 : 600000;
+        for (const o of completed) g.depot[o.material][0] += o.amount;
+        g.board = g.board.map(c => c?.kind === 'warehouse' || c?.kind === 'processor' ||
+            (c?.kind === 'seal' && c.product >= unlocked) ? c : null);
+        const slots = [center, center + 6, center + 7, center - 7, center - 8, center - 6];
+        const f = g.factory;
+        // Use the same purchase transitions as live play before supplying a line.
+        for (let i = 0; i < stage * 3; i++) {
+            f.apply(0, 'feed');
+            f.apply(0, 'pack');
+        }
+        for (const p of PRODUCTS.slice(0, unlocked)) {
+            if (p) f.apply(p, 'repair');
+            for (let n = 1; n < rank; n++) f.apply(p, 'rank');
+            for (let n = 0; n < stage * 3; n++) f.apply(p, 'speed');
+            for (let n = 0; n < stage; n++) f.apply(p, 'merge');
+            for (let n = 1; n < stage; n++) f.apply(p, 'capacity');
+            f.state.products[p].stock = 64;
+            g.board[slots[p]] = { kind: 'source', product: p, level: rank };
+        }
+        g.farm.applyPreset(stage);
+        g.factory.deliverSupplies(g.supplies.map(() => 1000));
+        g.progress = {};
+        g.issueOrders();
+        return g;
+    }
+
+    // Prepare only missing pieces. A full board must never lose existing items.
+    prepareTicket(order: Order): boolean {
+        const current = this.current().find(o => o.id === order.id);
+        if (!current) return false;
+        const rows = this.allocations(current.needs);
+        const missing: Item[] = [];
+        current.needs.forEach(({product, level, count}, i) => {
+            for (let n = rows[i].length; n < count; n++) missing.push({ kind: 'goods', product, level });
+        });
+        if (missing.length > this.board.filter(c => !c).length) return false;
+        for (const item of missing) this.board[emptyNear(this.board, center)] = item;
+        return true;
+    }
+
     get collected() { return PRODUCTS.reduce<number>((n, p) => n + this.factory.stars(p), 0); }
     pendingCount(p: Product) { return this.collection.state.waiting?.filter(d => d.product === p).length ?? 0; }
-    nextDropLevel(p: Product) { return this.collection.nextLevel(this.factory, this.board, p); }
-    souvenirUnits(p: Product) { return this.collection.total(this.factory, this.board, p); }
-
-    private loadFarm(data: Save | undefined, demo?: string | null) {
-        const restored = restoreFarm(data, demo, this.wallet, this.depot);
-        this.farm = restored.farm;
-        this.depot = restored.depot;
-        this.importedFarm = restored.importedFarm;
-    }
-
-    flushSupplies() {
-        if (!this.farm.incoming.some(Boolean)) return;
-        this.factory.deliverSupplies(this.farm.incoming);
-        this.farm.incoming.fill(0);
-    }
-
-    advance(seconds:number, packed?:PackedItem[], active=false):void {
-        if(!Number.isFinite(seconds) || seconds<=0)return;
-        this.flushSupplies();
-        // Skip dormant time in one step, but interleave all actual worker shipments.
-        while(seconds>1e-8) {
-            const dt=this.farm.elapse(seconds,this.factory.state.supplies,active,seconds>60 && this.factory.idle);
-            const start=packed?.length ?? 0;
-            this.factory.advance(dt,packed);
-            seconds-=dt;
-            if(packed)for(let j=start;j<packed.length;j++)packed[j].secondsAgo+=seconds;
-            this.flushSupplies();
-        }
-    }
+    // Stored souvenirs count toward the drop cap even while unavailable for merging.
+    private get collectionPieces() { return this.warehouse.length ? this.board.concat(this.warehouse) : this.board; }
+    nextDropLevel(p: Product) { return this.collection.nextLevel(this.factory, this.collectionPieces, p); }
+    souvenirUnits(p: Product) { return this.collection.total(this.factory, this.collectionPieces, p); }
 
     get orderList(): Order[] {
-        return orderProgress.orderList(this.progress);
+        return orders;
     }
 
     get nextProduct(): Product | undefined {
         return PRODUCTS.find(p => !this.factory.state.products[p].open);
     }
 
-    repairRequirements(p: Product) { return orderProgress.requirements(p, this.done); }
+    quote(p: Product, k: Upgrade) {
+        return this.factory.quote(p, k);
+    }
 
-    // A line's order milestones open its crop even before the player buys the repair.
-    openFarmFields() {
-        const next=this.nextProduct;
-        for(const p of PRODUCTS) {
-            if(p===0)continue;
-            if(this.factory.state.products[p].open || (p===next && this.repairRequirements(p).every(r=>r.met)))
-                this.farm.fields[p+1].open=true;
+    flushSupplies() {
+        const load = this.farm.incoming;
+        if (!load.some(Boolean)) return;
+        this.factory.deliverSupplies(load);
+        for (let i = 0; i < load.length; i++) this.cash += load[i] * (1 + this.farm.fields[i].quality);
+        load.fill(0);
+    }
+
+    // Only real-time frames use the test multiplier. Offline catch-up and
+    // explicit time skips always advance the requested number of seconds.
+    advance(dt: number, packed?: PackedItem[], active = false) {
+        this.advanceTime(dt * this.speed, packed, active, this.speed);
+    }
+
+    advanceTime(seconds: number, packed?: PackedItem[], active = false, rate = 1) {
+        for (const _ of this.simulate(seconds, packed, active, rate)) { /* finish the requested step */ }
+    }
+
+    private *simulate(seconds: number, packed?: PackedItem[], active = false, rate = 1) {
+        if (!Number.isFinite(seconds) || seconds <= 0) return;
+        this.flushSupplies();
+        // Workers normally step on quarter-second beats. Without workers elapse()
+        // can cover the entire absence in one call, so bound factory time too.
+        const slice = 32;
+        let remaining = slice;
+        while (seconds > 1e-8) {
+            if (remaining <= 1e-8) {
+                yield;
+                remaining = slice;
+            }
+            // Once no line can use any further deliveries, the independent
+            // farm cycle simulation can skip repeated worker routes safely.
+            if (!active && seconds >= 60 && !this.farm.shipments.length && this.factory.idle &&
+                !this.canResumeProduction()) {
+                yield* this.farm.offline(seconds);
+                this.flushSupplies();
+                break;
+            }
+            const dt = this.farm.elapse(Math.min(seconds, remaining), active, rate);
+            remaining -= dt;
+            const start = packed?.length ?? 0;
+            this.factory.advance(dt, packed);
+            seconds -= dt;
+            if (packed) for (let j = start; j < packed.length; j++)
+                packed[j].secondsAgo = (packed[j].secondsAgo + seconds) / rate;
+            this.flushSupplies();
         }
     }
 
-    // Front-load the neighbourhood subsidy on meeting the recipe requirements.
-    // Keep the old catch-up discount when it is larger, including a free repair.
-    quote(p: Product, k: Upgrade) {
-        const quote = this.factory.quote(p, k);
-        let funded = 0, budget = quote.cost;
-        if (k === 'repair' && p >= 2 && p === this.nextProduct) {
-            const left = this.orderList.filter(o => o.stage < p && !this.done.includes(o.id)).length;
-            const remaining = this.repairRequirements(p).filter(r => !r.met);
-            const required = remaining.reduce((sum, route) => sum + Math.min(...route.ids.map(id =>
-                Number(id.slice(1)) - orderProgress.customerCount(this.done, id[0]))), 0);
-            // The first new flavour has the smallest cash reserve at its gate.
-            const quarters = p === 2 ? 3 : 2;
-            funded = quote.cost * Math.max(remaining.length ? 0 : quarters, 4 - left) / 4;
-            // Finishing the shortest qualifying route can itself earn a larger
-            // grant. Show the maximum payable then, without crediting it now.
-            budget = quote.cost * Math.max(0, Math.min(4 - quarters, left - required)) / 4;
-        }
-        return { ...quote, cost: quote.cost - funded, funded, budget };
+    private canResumeProduction() {
+        const stocked = (i: number) => this.supplies[i] > 0 ||
+            this.farm.fields[i].workers.some(w => w.job === 1);
+        return stocked(0) && PRODUCTS.some(p => this.factory.state.products[p].open &&
+            !this.factory.info(p).full && stocked(p + 1));
+    }
+
+    upgradeInfo(area: number, key: UpgradeKey) {
+        const f = this.farm.fields[area];
+        const level = key === 'house' ? f.level : f[key];
+        const prices = upgradePrices[key], max = prices.length;
+        return {
+            level, max, cost: prices[level] ?? 0,
+            current: upgradeValue(area, key, level),
+            next: upgradeValue(area, key, Math.min(level + 1, max)),
+        };
+    }
+
+    upgrade(area: number, key: UpgradeKey) {
+        return this.farm.upgrade(area, key);
     }
 
     get storedMaterials() { return this.depot.reduce((total,row)=>total+row.reduce((a,b)=>a+b,0),0); }
+
+    get warehouseIndex() { return this.board.findIndex(c => c?.kind === 'warehouse'); }
+
+    takeWarehouse(slot: number): number {
+        if (!Number.isInteger(slot) || slot < 0 || slot >= this.warehouse.length) return -1;
+        const origin = this.warehouseIndex;
+        if (origin < 0) return -1;
+        const tile = emptyNear(this.board, origin);
+        if (tile < 0) return -1;
+        this.board[tile] = this.warehouse.splice(slot, 1)[0];
+        return tile;
+    }
+
+    get processorIndex() { return this.board.findIndex(c => c?.kind === 'processor'); }
+
+    get processingProgress() {
+        // Each successful merge frees exactly one slot. There are no other exits.
+        return this.processing.cells.reduce((count, item) => count + Number(!item), 0);
+    }
+
+    acceptProcessing(): boolean {
+        const { product, cells } = this.processing;
+        if (cells.length) return false;
+        this.processing.cells = Array.from({ length: processingSize ** 2 },
+            (): Item => ({ kind: 'goods', product, level: 1 }));
+        return true;
+    }
+
+    private nextProcessing() {
+        this.processing = { product: (this.processing.product + 1) % PRODUCTS.length, cells: [] };
+    }
+
+    abandonProcessing(): boolean {
+        this.nextProcessing();
+        return true;
+    }
+
+    deliverProcessing(): boolean {
+        const { product, cells } = this.processing;
+        if (this.processingProgress !== processingSize ** 2 - 1 ||
+            !cells.some(c => c?.kind === 'goods' && c.product === product && c.level === processingLevel) ||
+            !Number.isSafeInteger(this.coins + processingReward)) return false;
+        this.coins += processingReward;
+        this.nextProcessing();
+        return true;
+    }
+
+    dragProcessing(from: number, to: number): 'move' | 'swap' | 'merge' | '' {
+        const { cells } = this.processing;
+        const action = previewDrag(cells, from, to);
+        if (action === 'merge') {
+            cells[to] = { ...cells[from]!, level: cells[from]!.level + 1 };
+            cells[from] = null;
+        } else if (action === 'move' || action === 'swap') {
+            const item = cells[from];
+            cells[from] = cells[to];
+            cells[to] = item;
+        } else return '';
+        return action;
+    }
+
+    processingPartner(from: number): number {
+        const { cells } = this.processing;
+        let partner = -1, best = Infinity;
+        for (let i = 0; i < cells.length; i++) {
+            if (previewDrag(cells, from, i) !== 'merge') continue;
+            const dx = i % processingSize - from % processingSize;
+            const dy = Math.floor(i / processingSize) - Math.floor(from / processingSize);
+            const distance = dx * dx + dy * dy;
+            if (distance < best) {
+                partner = i;
+                best = distance;
+            }
+        }
+        return partner;
+    }
 
     withdraw(product:number,level:number) {
         const row=this.depot[product], index=emptyNear(this.board, center);
@@ -167,52 +332,8 @@ export class Game {
         const a=this.board[i];
         if(a?.kind!=='building')return false;
         this.depot[a.product][a.level-1]++;
-        this.board[i]=null;
+        this.board[i] = null;
         return true;
-    }
-
-    // A higher tier can pay with change. Over-merging must not strand finite order rewards.
-    construction(i: number) {
-        const f = this.farm.fields[i], cost = f.plot.cost[f.level] || 0, plan = plans[f.level];
-        if (!plan) return { cost, reason: '建筑已满级', label: '已满级', parts: [] };
-        // Each plan uses at most one item per material. Check every item before spending.
-        const parts = plan.map(({ material, level }) => {
-            const tier = this.depot[material].findIndex((n, j) => j >= level - 1 && (n > 0 ||
-                this.board.some(a => a?.kind === 'building' && a.product === material && a.level === j + 1))) + 1;
-            return { material, level, tier, name: materials[material][level - 1] };
-        });
-        const label = parts.map(p => p.name).join('、');
-        const missing = parts.filter(p => !p.tier).map(p => p.name);
-        const reason = !f.open ? '地块未开放' : missing.length ? '缺少' + missing.join('、') :
-            cost > this.coins ? '还差 ' + numberText(cost - this.coins) + ' 金币' : '';
-        return { cost, reason, label, parts };
-    }
-
-    buildFarm(i: number) {
-        const station = this.farm.station;
-        if (station?.area !== i || station.action !== 'build') return false;
-        const { cost, reason, parts } = this.construction(i);
-        if (reason) return false;
-        const f = this.farm.fields[i];
-        for (const { material, level, tier } of parts) {
-            const row = this.depot[material];
-            const cell = this.board.findIndex(a => a?.kind === 'building' && a.product === material && a.level === tier);
-            if (cell >= 0) this.board[cell] = null;
-            else row[tier - 1]--;
-            for (let j = tier - 2; j >= level - 1; j--) row[j]++;
-        }
-        this.coins -= cost;
-        f.level++;
-        this.farm.celebration={area:i,start:this.farm.clock};
-        this.farm.say(f.plot.house+' · '+f.level+' 级，新增 1 个岗位');
-        return true;
-    }
-
-    rankBenefit(p: Product) {
-        const rank = this.factory.info(p).rank;
-        const level = Math.min(maxGoodsLevel, Math.max(6, rank + 4));
-        const shots = 2 ** (level - rank);
-        return '从零做 1 份 ' + level + ' 级，合成 ' + (shots - 1) + ' → ' + (shots / 2 - 1) + ' 次';
     }
 
     get regularDone(): number {
@@ -238,13 +359,12 @@ export class Game {
         if (target < 0 || !this.factory.take(product)) return -1;
         const { rank: level } = this.factory.info(product);
         this.board[target] = { kind: 'goods', product, level };
-        this.coins += fireGold[level];
         // Goods always take the first tile. A bonus needs a separate tile,
-        // but no extra stock, coins or pickup credit.
+        // but no extra stock or pickup credit.
         if (level >= 3) {
             const extra = emptyNear(this.board, i);
             if (extra >= 0) {
-                const bonus = this.collection.roll(this.factory, this.board, product);
+                const bonus = this.collection.roll(this.factory, this.collectionPieces, product);
                 if (bonus) {
                     const item: Item = { kind: 'souvenir', product, level: bonus };
                     this.board[extra] = item;
@@ -256,14 +376,17 @@ export class Game {
     }
 
     previewDrag(from: number, to: number): DragAction {
-        return previewDrag(this.board, from, to);
+        return previewDrag(this.board, from, to, this.warehouse.length);
     }
 
     drag(from: number, to: number): DragAction {
         const action = this.previewDrag(from, to);
         if (!action) return '';
         const a = this.board[from]!;
-        if (action === 'merge' || action === 'unseal') {
+        if (action === 'store') {
+            this.warehouse.push(a);
+            this.board[from] = null;
+        } else if (action === 'merge' || action === 'unseal') {
             this.board[from] = null;
             const level = a.level + 1;
             if(a.kind==='building')this.board[to]={...a,level};
@@ -273,7 +396,6 @@ export class Game {
                 if (level >= 5) this.factory.collect(product, level - 4);
             } else {
                 this.board[to] = { kind: 'goods', product: a.product, level };
-                this.coins += mergeGold[level];
             }
         } else {
             this.board[from] = this.board[to];
@@ -289,11 +411,11 @@ export class Game {
     }
 
     wave(stage: number) {
-        return orderProgress.wave(this.progress, this.done, stage);
+        return orderProgress.wave(this.done, stage);
     }
 
     get activeWave() {
-        return orderProgress.activeWave(this.progress, this.done, this.nextProduct);
+        return orderProgress.activeWave(this.done, this.nextProduct);
     }
 
     waveLocked(order: Order) {
@@ -358,26 +480,15 @@ export class Game {
         return this.match(o.id) !== null;
     }
 
-    productionBonusSeconds(o: Order): number {
-        if (!this.current().some(order => order.id === o.id)) return 0;
-        return orderProgress.firstDeliveryBonus(this.done, o);
-    }
-
     deliver(o: Order): boolean {
         const match = this.match(o.id);
         if (!match) return false;
         const { order, cells } = match;
-        const customer = order.id[0];
-        const before = this.stars(customer);
-        const seconds = this.productionBonusSeconds(order);
         for (const i of cells) this.board[i] = null;
         this.done.push(order.id);
-        this.openFarmFields();
-        const after = this.stars(customer);
-        this.coins += order.gold + (after > before ? starReward(customer, after) : 0);
+        this.coins += order.gold;
         this.depot[order.material][0]+=order.amount;
         this.issueOrders();
-        if (seconds) this.factory.advance(seconds);
         return true;
     }
 
@@ -394,7 +505,7 @@ export class Game {
     }
 
     // The first failed requirement determines the action a player can take.
-    // Keep this order consistent for the panel, shortcuts and final purchase.
+    // The panel and the final purchase must agree.
     upgradeBlock(p: Product, k: Upgrade): UpgradeBlock | undefined {
         if (!this.unlocked(p, k)) return { code: 'locked', message: '尚未解锁' };
         const info = this.factory.info(p);
@@ -402,18 +513,11 @@ export class Game {
             if (info.open) return { code: 'alreadyOpen', message: '已投产' };
             if (p !== this.nextProduct)
                 return { code: 'previousLine', message: '请先修复' + productNames[this.nextProduct!] + '机' };
-            const todo = this.repairRequirements(p).filter(r => !r.met);
-            if (todo.length) return {
-                code: 'orders',
-                message: p === 1 ? '先完成一张订单' : '先完成 ' + todo.map(r => r.name).join(' 和 '),
-            };
             if (!this.board.includes(null)) return { code: 'boardFull', message: '请为发射器留出一格' };
         } else if (!info.open && k !== 'feed' && k !== 'pack') return { code: 'repair', message: '请先修复设备' };
         const quote = this.quote(p, k);
         if (quote.max) return { code: 'max', message: '已满级' };
         if (k === 'rank') {
-            if (info.rank === regularRank && this.regularDone < regularCount)
-                return { code: 'celebration', message: '庆典开席后可升阶' };
             const seal = this.rankSeal(p);
             if (seal >= 0) return {
                 code: 'seal',
@@ -421,7 +525,7 @@ export class Game {
                     : '请先探索并解封棋盘',
             };
         }
-        if (this.coins < quote.cost) return { code: 'coins', message: '金币不足' };
+        if (this.cash < quote.cost) return { code: 'cash', message: '还差 ' + numberText(quote.cost - this.cash) + ' 钞票' };
     }
 
     blocked(p: Product, k: Upgrade): string {
@@ -433,11 +537,10 @@ export class Game {
         const quote = this.quote(p, k);
         const slot = k === 'repair' ? emptyNear(this.board, center) : -1;
         if (!this.factory.apply(p, k)) return false;
-        this.coins -= quote.cost;
+        this.cash -= quote.cost;
 
         if (k === 'repair') {
             this.board[slot] = { kind: 'source', product: p, level: 1 };
-            this.openFarmFields();
             this.issueOrders();
         } else if (k === 'rank') {
             const source = this.board.find(c => c?.kind === 'source' && c.product === p);

@@ -11,7 +11,6 @@ export function drawSupplies(dialog: Dialog, g: Game) {
     const { p } = dialog;
     const plan = celebrationPlan(g);
     const y = frame(dialog, '庆典备货清单', 856);
-    p.text('按剩余订单合计，每份现货只算一次', 375, y + 130, 24, green);
     plan.rows.forEach((r, i) => {
         const top = y + 176 + i * 107;
         p.box(88, top, 574, 95, 23, '#fffdf3');
@@ -35,9 +34,8 @@ export function drawCelebration(dialog: Dialog, g: Game, workshop: () => void) {
     }
     portrait(p, people.length - 1, 375, y + 413, 172);
     for (const k of PRODUCTS) goodsArt(p, k, maxGoodsLevel, 142 + k * 93, y + 553, 89);
-    p.text('六种点心，' + people.length + ' 位老朋友', 375, y + 642, 31, ink);
-    p.text(g.orderList.length + ' 张订单全部送达！', 375, y + 694, 26, green);
+    p.text(g.orderList.length + ' 张订单全部送达！', 375, y + 655, 26, green);
     const max = g.factory.state.products.filter(w => w.rank === maxRank).length;
-    p.text('出厂满阶  ' + max + ' / ' + PRODUCTS.length + (max === PRODUCTS.length ? '  ·  全部培养完成' : '  ·  还可以继续经营'), 375, y + 739, 24, ink);
-    button(p, hit, '回到工厂', 180, y + 782, 390, 70, workshop);
+    p.text('出厂满阶  ' + max + ' / ' + PRODUCTS.length, 375, y + 710, 24, ink);
+    button(p, hit, '回到工坊', 180, y + 782, 390, 70, workshop);
 }

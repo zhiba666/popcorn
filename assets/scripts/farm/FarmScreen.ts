@@ -4,7 +4,9 @@ import { clamp, hirePrice } from './Farm';
 import type { FarmStation, HarvestKind } from './Farm';
 import { FarmView, usesExtraArt } from './FarmView';
 import { numberText, type Paint } from '../Paint';
-import { drawGold, drawTabs, farmTabAt, goldBounds, tabTop, type MainPage } from '../ui/Navigation';
+import { drawGold, drawTabs, farmTabAt, goldBounds, goldRight, tabTop, type MainPage } from '../ui/Navigation';
+import { FarmUpgrades } from './FarmUpgrades';
+import { FarmTraining } from './FarmTraining';
 import type { Stick } from './FarmView';
 import type { Drawing } from '../Decor';
 import { H, W } from '../Viewport';
@@ -28,10 +30,13 @@ export class FarmScreen {
     private readonly extra?: ArtTask;
     progress?: number;
     readonly view=new FarmView();
+    private upgrades?:FarmUpgrades|FarmTraining;
     private stick?:Stick;
     private keys=new Set<string>();
     private press?:Button;
     private savedAt=0;
+    private deliveredCash=0;
+    private lastPayment=-Infinity;
     private lastPulse=-Infinity;
     private nextSound=0;
     active=false;
@@ -41,6 +46,7 @@ export class FarmScreen {
         if (prepareExtra) this.extra = new ArtTask(prepareExtra);
     }
 
+    get upgradeOpen(){return !!this.upgrades}
     private get state() {
         if (this.base.state !== 'ready') return this.base.state;
         if (this.extra && this.extra.state !== 'ready' && this.extra.state !== 'idle' &&
@@ -61,12 +67,13 @@ export class FarmScreen {
         this.active=true;
         this.cancel();
         const g=this.game;
-        g.openFarmFields();
+        this.upgrades=undefined;
+        this.lastPayment=-Infinity;
         g.farm.interruptDwell();
         g.farm.rewards.length=0;
         this.lastPulse=-Infinity;
         this.nextSound=0;
-        this.savedAt=g.farm.clock;
+        this.savedAt=g.farm.visualClock;
         this.view.follow(g.farm,0);
         this.preloadFields();
         if (this.base.state === 'failed') this.progress = undefined;
@@ -74,62 +81,70 @@ export class FarmScreen {
     }
 
     key(code:string,down:boolean) {
-        if(down && this.active && this.state==='ready')this.keys.add(code);
+        if(down && !this.upgrades && this.active && this.state==='ready')this.keys.add(code);
         else this.keys.delete(code);
     }
     magnify(factor:number) {
-        if(this.active && this.state==='ready' && Number.isFinite(factor) && factor>0)
+        if(!this.upgrades && this.active && this.state==='ready' && Number.isFinite(factor) && factor>0)
             this.view.magnify(factor);
     }
 
     tick(dt:number) {
         if(!this.active)return;
         const g=this.game,f=g.farm;
-        const visible=this.state==='ready'&&this.press===undefined;
+        const visible=!this.upgrades&&this.state==='ready'&&this.press===undefined;
         const held=(key:string,arrow:string)=>Number(this.keys.has(key)||this.keys.has(arrow));
         const dx=this.stick?.dx ?? (held('d','right')-held('a','left'));
         const dy=this.stick?.dy ?? (held('s','down')-held('w','up'));
         const input=visible?f.control(dt,dx,dy,this.checkStation):undefined;
         if(input?.harvested) {
-            if(f.clock>=this.nextSound) {
-                const kind=f.fields[f.packArea].plot.kind;
+            if(f.visualClock>=this.nextSound) {
+                const kind=f.toolKind;
                 this.play.sound(kind);
-                this.nextSound=f.clock+soundInterval[kind];
+                this.nextSound=f.visualClock+soundInterval[kind];
             }
-            if(f.clock-this.lastPulse>.2) {
+            if(f.visualClock-this.lastPulse>.2) {
                 this.vibrate?.();
-                this.lastPulse=f.clock;
+                this.lastPulse=f.visualClock;
             }
         }
         // The player can leave the station while the last batch is still in flight.
-        const arrival=f.lastArrival;
+        const arrival=f.lastArrival, before=g.cash;
         g.advance(dt,undefined,visible);
+        if(g.cash>before) {
+            // Combine closely spaced batches in the HUD only. Each batch is already paid.
+            if(f.visualClock-this.lastPayment>.4)this.deliveredCash=0;
+            this.deliveredCash+=g.cash-before;
+            this.lastPayment=f.visualClock;
+        }
         if(f.lastArrival!==arrival && f.lastArrival?.last)this.vibrate?.();
         this.preloadFields();
         if(input?.completed)this.complete(input.completed);
         this.view.follow(f,dt);
-        if(f.clock-this.savedAt>=5){this.savedAt=f.clock;this.play.persist()}
+        if(f.visualClock-this.savedAt>=5){this.savedAt=f.visualClock;this.play.persist()}
     }
 
-    private readonly checkStation=({area,action}:FarmStation)=>{
-        const g=this.game;
-        if(action==='build')return g.construction(area).reason;
-        if(typeof action==='number') {
-            const missing=hirePrice[action]-g.coins;
-            if(missing>0)return '还差 '+numberText(missing)+' 金币';
-        }
-        return '';
-    };
+    private readonly checkStation=({action}:FarmStation)=>
+        typeof action!=='number'||this.game.coins>=hirePrice[action];
 
     private complete(station:FarmStation) {
         const {area,action}=station;
-        const g=this.game,f=g.farm;
-        if((action==='build'&&!g.buildFarm(area)) || (typeof action==='number'&&!f.hire(area,action))) {
-            f.say(this.checkStation(station));
+        const f=this.game.farm;
+        if(action==='build') {
+            this.cancel();
+            this.upgrades=new FarmUpgrades(area);
             return;
         }
-        if(action==='build'||typeof action==='number')this.vibrate?.();
-        this.savedAt=f.clock;
+        if(action==='player'||(typeof action==='number'&&f.fields[area].workers.some(w=>w.job===action))) {
+            this.cancel();
+            this.upgrades=new FarmTraining(area,action);
+            return;
+        }
+        if(typeof action==='number'){
+            if(!f.hire(area,action))return;
+            this.vibrate?.();
+        }
+        this.savedAt=f.visualClock;
         this.play.persist();
     }
     render(p:Drawing, shared:Paint=p) {
@@ -147,7 +162,15 @@ export class FarmScreen {
             }
         }
         drawGold(shared,this.game,row);
+        if(this.game.farm.visualClock-this.lastPayment<1.2){
+            const text='+'+numberText(this.deliveredCash);
+            // The backpack occupies the left side of this row on narrow displays.
+            const width=Math.min(116, Math.max(64,text.length*14+24)),x=Math.max(208,goldRight(this.game,row)-width);
+            p.box(x,82,width,37,18,'#0a513f');
+            p.text(text,x+width/2,100,23,'#fff6cc',true,'center',width-8);
+        }
         drawTabs(shared,{page:'farm',extra:this.viewport.extra,row,hasFarm:true});
+        this.upgrades?.render(p,this.game,h,bleed);
     }
 
     private button(x:number,y:number):Button|undefined {
@@ -160,6 +183,7 @@ export class FarmScreen {
     }
     down(x:number,v:number) {
         const y=v*this.height/H;
+        if(this.upgrades && y<tabTop(this.viewport.extra,this.viewport.menuRow))return this.upgrades.down(x,y,this.height);
         this.press=this.button(x,y);
         if(this.press==='board'||this.press==='factory')this.game.farm.interruptDwell();
         if(this.state!=='ready'||this.press!==undefined)return;
@@ -172,6 +196,16 @@ export class FarmScreen {
         a.dx=dx*k;a.dy=dy*k;
     }
     up(x:number,v:number) {
+        if(this.upgrades&&this.press===undefined) {
+            const action=this.upgrades.up(x,v*this.height/H,this.height,this.game);
+            if(action==='close')this.upgrades=undefined;
+            if(action==='changed') {
+                this.savedAt=this.game.farm.visualClock;
+                this.play.persist();
+            }
+            return;
+        }
+
         const hit=this.press;
         this.press=undefined;
         this.stick=undefined;
@@ -192,6 +226,6 @@ export class FarmScreen {
             return;
         }
     }
-    cancel(){this.keys.clear();this.press=undefined;this.stick=undefined;this.game.farm.stop()}
-    hide(){this.cancel();this.game.farm.interruptDwell()}
+    cancel(){this.keys.clear();this.press=undefined;this.stick=undefined;this.upgrades?.cancel();this.game.farm.stop()}
+    hide(){this.cancel();this.upgrades=undefined;this.game.farm.interruptDwell()}
 }

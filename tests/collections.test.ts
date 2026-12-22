@@ -1,32 +1,29 @@
 import { test } from 'node:test';
 import { deepStrictEqual, equal, ok } from 'node:assert/strict';
-import { fireGold, mergeGold, starReward } from '../assets/scripts/Config';
 import { Factory, PRODUCTS } from '../assets/scripts/workshop/Factory';
 import type { Product } from '../assets/scripts/workshop/Factory';
 import { Game, orders } from '../assets/scripts/Game';
-import { choiceReward } from '../assets/scripts/orders/OrderChoice';
 import { planOrder } from '../assets/scripts/orders/OrderPlan';
 import { Play } from '../assets/scripts/Play';
 import { cx, cy } from '../assets/scripts/board/BoardMotion';
 import { recorder } from './cocosDrawing';
 import type { Paint } from '../assets/scripts/Paint';
 
-// A pre-collection free-play save, with the low seals already cleared.
-function oldShop(rank = 2, all = false) {
+// A fully stocked shop, with the low seals already cleared.
+function stockedShop(rank = 2, all = false) {
     const save = JSON.parse(new Game().save());
-    delete save.collection;
-    save.coins = 2_000_000;
+    save.cash = 2_000_000;
     const f = new Factory();
     f.deliverSupplies(Array(7).fill(100000));
     if (all) {
         save.done = orders.filter(o => o.stage < 5).map(o => o.id);
-        save.board.fill(null);
+        save.board = save.board.map((item: { kind: string } | null) => item?.kind === 'seal' ? null : item);
     }
     for (const p of PRODUCTS) {
         if (p && !all) break;
         if (p) ok(f.apply(p, 'repair'));
         for (let i = 1; i < rank; ++i) ok(f.apply(p, 'rank'));
-        save.board[31 + p] = { kind: 'source', product: p, level: rank };
+        save.board[p ? 32 + p : 31] = { kind: 'source', product: p, level: rank };
     }
     if (!all) for (const i of [15, 22, 29, 36, 14]) save.board[i] = null;
     f.advance(86400);
@@ -63,7 +60,7 @@ function shoot(g: Game, p: Product) {
     const item = g.board[cell];
     ok(item?.kind === 'goods' && item.product === p);
     equal(g.factory.totalStock, before - 1);
-    equal(g.coins - gold, fireGold[item.level]);
+    equal(g.coins, gold);
     ok(g.discard(cell));
 }
 
@@ -73,7 +70,7 @@ function pieces(g: Game, p: Product = 0) {
 
 test('Pickup unlocks bonuses at grade three, spends one good per shot and preserves the next random roll on reload', t => {
     t.mock.method(Date, 'now', () => 100000);
-    const g = replay(oldShop(), 42);
+    const g = replay(stockedShop(), 42);
     equal(g.nextDropLevel(0), 0);
     shoot(g, 0);
     equal(g.souvenirUnits(0), 0);
@@ -86,7 +83,7 @@ test('Pickup unlocks bonuses at grade three, spends one good per shot and preser
     deepStrictEqual(pieces(g), [1]);
     equal(g.board.filter(c => !c).length, empty - 2);
     equal(g.factory.info(0).stock, stock - 1);
-    equal(g.coins, fireGold[3]);
+    equal(g.coins, 0);
     equal(JSON.parse(g.save()).collection.seed, 1083814273);
     const next = replay(g);
     shoot(next, 0);
@@ -96,16 +93,18 @@ test('Pickup unlocks bonuses at grade three, spends one good per shot and preser
     equal(next.pendingCount(0), 0);
 });
 
-test('Packing, delivery time skips, forecasts and offline production never roll or place pieces', t => {
+test('Delivery never accelerates packing, and forecasts and offline production never roll or place pieces', t => {
     let now = 100000;
     t.mock.method(Date, 'now', () => now);
-    const g = replay(oldShop(), 42);
+    const g = replay(stockedShop(), 42);
     ok(g.buy(0, 'rank'));
-    g.advance(g.factory.nextArrival(0)! - 1); // Ensure the reward actually finishes a pack.
+    g.advance(g.factory.nextArrival(0)! - 1); // One second remains on the next package.
     const before = g.save(), reward = new Game(before);
     reward.board[15] = { kind: 'goods', product: 0, level: 6 };
-    equal(reward.productionBonusSeconds(orders[0]), 60);
+    const stockBefore = reward.factory.totalStock;
     ok(reward.deliver(orders[0]));
+    equal(reward.factory.totalStock, stockBefore);
+    reward.advance(60);
     ok(g.factory.nextArrival(0));
     for (let i = 0; i < 60; ++i) g.advance(1);
     now += 60000;
@@ -123,14 +122,14 @@ test('Packing, delivery time skips, forecasts and offline production never roll 
 
 test('One slot gives goods only, full board and empty stock do not consume rolls', t => {
     t.mock.method(Date, 'now', () => 100000);
-    const g = replay(oldShop(3), 42);
+    const g = replay(stockedShop(3), 42);
     const slots = g.board.flatMap((c, i) => c ? [] : [i]);
     for (const i of slots.slice(1)) g.board[i] = { kind: 'goods', product: 0, level: 3 };
     const stock = g.factory.totalStock, gold = g.coins;
     equal(g.fire(31), slots[0]);
     equal(g.board[slots[0]]?.kind, 'goods');
     equal(g.fire(31), -1);
-    equal(g.coins, gold + fireGold[3]);
+    equal(g.coins, gold);
     equal(g.factory.totalStock, stock - 1);
     equal(JSON.parse(g.save()).collection.seed, 42);
     equal(g.souvenirUnits(0), 0);
@@ -159,7 +158,7 @@ test('One slot gives goods only, full board and empty stock do not consume rolls
 
 test('Souvenir rolls use 30% per eligible shot even after loading an upgraded dispenser', t => {
     t.mock.method(Date, 'now', () => 100000);
-    const g = oldShop(3, true);
+    const g = stockedShop(3, true);
     // Seed 400 misses twice, including after reload, for every dispenser.
     for (const p of PRODUCTS) {
         const first = replay(g, 400);
@@ -189,7 +188,7 @@ test('Souvenir rolls use 30% per eligible shot even after loading an upgraded di
 
 test('Promotion never gives a free piece and future shots complete unmatched lower tiers', t => {
     t.mock.method(Date, 'now', () => 100000);
-    let g = replay(oldShop(3), 42);
+    let g = replay(stockedShop(3), 42);
     shoot(g, 0);
     ok(g.buy(0, 'rank') && g.buy(0, 'rank'));
     g.advance(86400);
@@ -207,7 +206,7 @@ test('Promotion never gives a free piece and future shots complete unmatched low
 
 test('The previous warehouse returns to normal and earned materials follow the next eligible pickups', t => {
     t.mock.method(Date, 'now', () => 100000);
-    const data = JSON.parse(replay(oldShop(4), 42).save());
+    const data = JSON.parse(replay(stockedShop(4), 42).save());
     const w = data.factory.products[0];
     w.stock = 61;
     w.materials = [1, 2, 1];
@@ -237,7 +236,7 @@ test('The previous warehouse returns to normal and earned materials follow the n
 test('Both old queues and overfull warehouses preserve earned drops when only one cell is free', t => {
     t.mock.method(Date, 'now', () => 100000);
     for (const shared of [true, false]) {
-        const save = JSON.parse(oldShop(3).save());
+        const save = JSON.parse(stockedShop(3).save());
         if (shared) {
             save.factory.products[0].materials = [1];
             save.factory.products[0].legacyOverflow = true;
@@ -259,7 +258,7 @@ test('Both old queues and overfull warehouses preserve earned drops when only on
 });
 
 test('Reject incompatible, fabricated or overflowing collection saves', () => {
-    const save = JSON.parse(oldShop(3).save());
+    const save = JSON.parse(stockedShop(3).save());
     const loadFailed = () => new Game(JSON.stringify(save)).loadFailed;
     save.factory.products[0].materials = [1];
     ok(loadFailed());
@@ -279,7 +278,7 @@ test('Reject incompatible, fabricated or overflowing collection saves', () => {
 
 test('Hold rolls once per shot and plays both flights without double counting goods', t => {
     t.mock.method(Date, 'now', () => 100000);
-    const g = replay(oldShop(3), 42);
+    const g = replay(stockedShop(3), 42);
     const reference = new Game(g.save());
     let saved = g.save();
     const sounds: string[] = [];
@@ -312,14 +311,14 @@ test('Hold rolls once per shot and plays both flights without double counting go
     play.tick(.5);
     const loaded = new Game(saved);
     equal(loaded.factory.info(0).stock, 60);
-    equal(loaded.coins - g.coins, fireGold[3] * 4);
+    equal(loaded.coins, g.coins);
     equal(sounds.filter(s => s === 'pop').length, 4);
     equal(loaded.souvenirUnits(0), 3);
 });
 
 test('Manual merges record stars without bonuses and the set stops rolling when complete', t => {
     t.mock.method(Date, 'now', () => 100000);
-    let g = replay(oldShop(3), 0);
+    let g = replay(stockedShop(3), 0);
     ok(g.buy(0, 'capacity') && g.buy(0, 'capacity'));
     g.advance(86400);
     equal(g.souvenirUnits(0), 0);
@@ -362,14 +361,13 @@ test('Manual merges record stars without bonuses and the set stops rolling when 
     equal(g.pendingCount(0), 0);
     ok(!g.board.some(c => c?.kind === 'souvenir'));
     g.board[g.board.indexOf(null)] = { kind: 'goods', product: 0, level: 6 };
-    const before = g.coins, payout = orders[0].gold + starReward('R', 1);
-    equal(choiceReward(g, orders[0]).gold, payout);
+    const before = g.coins, payout = orders[0].gold;
     ok(g.deliver(orders[0]));
     equal(g.coins - before, payout);
 });
 
 test('souvenir taps stay silent and a double tap merges only the closest matching piece', () => {
-    const fixture = oldShop(6, true);
+    const fixture = stockedShop(6, true);
     const pieces = fixture.board;
     for (const cell of [16, 18, 26]) pieces[cell] = { kind: 'souvenir', product: 0, level: 1 };
     pieces[17] = { kind: 'souvenir', product: 1, level: 1 };
@@ -410,7 +408,7 @@ test('souvenir taps stay silent and a double tap merges only the closest matchin
 });
 
 test('double tapping through grades five to seven saves the collection without a bonus', () => {
-    const fixture = oldShop(6, true);
+    const fixture = stockedShop(6, true);
     for (let i = 16; i < 24; ++i) fixture.board[i] = { kind: 'souvenir', product: 0, level: 4 };
     let saved = '';
     const play = new Play({ save(s) { saved = s; }, sound() {}, music() {} }, fixture.save());
@@ -428,9 +426,9 @@ test('double tapping through grades five to seven saves the collection without a
     ok(!restored.board.some(c => c?.kind === 'souvenir'));
 });
 
-test('All 18 entries can be made from rank-six drops; all goods merges still pay the base amount', t => {
+test('All 18 entries can be made from rank-six drops; goods merges grant no coins', t => {
     t.mock.method(Date, 'now', () => 100000);
-    const g = replay(oldShop(6, true), 42);
+    const g = replay(stockedShop(6, true), 42);
     for (const p of PRODUCTS) {
         for (let i = 0; i < 3; ++i) ok(g.buy(p, 'capacity'));
     }
@@ -446,13 +444,13 @@ test('All 18 entries can be made from rank-six drops; all goods merges still pay
         const before = saved.coins;
         saved.board[0] = saved.board[1] = { kind: 'goods', product: 0, level };
         equal(saved.drag(0, 1), 'merge');
-        equal(saved.coins - before, mergeGold[level + 1]);
+        equal(saved.coins, before);
     }
 });
 
 test('celebration machines never skip a manual discovery or corrupt an unfinished album', t => {
     t.mock.method(Date, 'now', () => 100000);
-    const g = oldShop(6, true);
+    const g = stockedShop(6, true);
     g.done = orders.filter(o => o.stage < 6).map(o => o.id);
     ok(g.buy(0, 'rank'));
     equal(g.factory.info(0).rank, 7);

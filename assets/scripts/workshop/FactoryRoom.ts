@@ -76,7 +76,7 @@ function stockBar(p: Paint, g: Game, y: number, packing: PackingFeedback, time: 
         const bounce = inc ? time - inc.start : age;
         const raised = bounce < .36 ? Math.sin(bounce * Math.PI / .36) * 5 : 0;
         const top = y + 10 - raised;
-        const seconds = arrivals.seconds(g.factory, id, time);
+        const seconds = arrivals.seconds(g.factory, id, g.elapsed);
         if (focus || expanding) {
             p.box(x - 59, top - 4, 118, 118, 22, focus ? '#95ffec' : '#ffdc54');
         }
@@ -127,13 +127,24 @@ export class FactoryRoom {
     private readonly arrivals = new Arrivals();
     private first?: Upgrade;
     private bottom = 1081;
+    private mergerEntry?: { panel: Panel; x: number; y: number; until: number };
     panel?: Panel;
     changed?: Moment;
-    private confirmAt = 0;
 
     leave() {
         this.panel = this.changed = undefined;
+        this.mergerEntry = undefined;
         this.arrivals.clear();
+    }
+
+    // A shortcut can land directly over the paid upgrade on the new panel.
+    // Suppress only a repeat at that point, leaving the rest immediately live.
+    tap(x: number, y: number, time: number, run: () => void) {
+        const before = this.panel, entry = this.mergerEntry;
+        if (entry && before === entry.panel && time < entry.until && Math.hypot(x - entry.x, y - entry.y) < 24) return;
+        run();
+        if (this.panel !== before && this.panel?.device === 'merger')
+            this.mergerEntry = { panel: this.panel, x, y, until: time + .28 };
     }
 
     enter(g: Game, bottom: number) {
@@ -154,24 +165,20 @@ export class FactoryRoom {
         this.focus(g, forUpgrade(id, upgrade), upgrade);
     }
 
-    confirm(panel: Panel, now: number) {
-        this.panel = { ...panel, confirm: true };
-        this.confirmAt = now + .28;
-    }
-
     purchased(change: Moment) {
         this.changed = change;
         this.arrivals.clear();
         this.panel = undefined;
     }
 
-    // Keep a new button from inheriting a second tap at an old price.
-    private panelHit(g: Game, controls: Controls, panel: Panel, now: number) {
+    private panelHit(g: Game, controls: Controls, panel: Panel) {
+        const rank = g.factory.state.products[panel.product].rank;
         return (x: number, y: number, w: number, h: number, what: PanelCommand) =>
             controls.hit(x, y, w, h, () => {
-                if (this.panel !== panel || what === 'stay' || (what === 'confirm' && now < this.confirmAt)) return;
+                // A purchase closes its panel. A stale tap cannot buy the next grade.
+                if (this.panel !== panel || what === 'stay') return;
+                if (what === 'rank' && g.factory.state.products[panel.product].rank !== rank) return;
                 if (what === 'dismiss') this.panel = undefined;
-                else if (what === 'back') this.panel = { ...panel, confirm: false };
                 else if (what === 'locateMachine') this.request(g, panel.product, 'speed');
                 else if (what === 'locateMerger') this.request(g, panel.product, 'rank');
                 else if (what === 'locate') {
@@ -227,7 +234,7 @@ export class FactoryRoom {
         });
         stockBar(p, g, bottom, packing, time, this.arrivals, t => select(t, true), hit, changed, panel);
         if (panel) {
-            drawPanel(p, g, panel, view, slots, this.first, this.panelHit(g, controls, panel, time));
+            drawPanel(p, g, panel, view, slots, this.first, this.panelHit(g, controls, panel));
         }
         if (changed && !panel) this.stockFlight(p, room, changed);
     }

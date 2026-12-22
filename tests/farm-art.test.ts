@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import { deepEqual, equal, ok } from 'node:assert/strict';
 import sharp from 'sharp';
-import { harvestKinds } from '../assets/scripts/farm/Farm';
+import { playerCapacity, harvestKinds } from '../assets/scripts/farm/Farm';
 import type { FarmStation } from '../assets/scripts/farm/Farm';
 import { cropSizes, farmArt, pivots, terrain } from '../assets/scripts/farm/FarmData';
 import { crops, harvestEffects } from '../assets/scripts/farm/FarmHarvest';
@@ -10,12 +10,12 @@ import type { Brush } from '../assets/scripts/farm/FarmSprites';
 import { extraFarmPages, fieldArt, fieldFrame, stationArt } from '../assets/scripts/farm/FarmFieldArt';
 import { FarmScreen } from '../assets/scripts/farm/FarmScreen';
 import { farmArt as atlas } from '../assets/scripts/farm/FarmView';
-import { tabTop } from '../assets/scripts/ui/Navigation';
+import { tabTop, goldRight } from '../assets/scripts/ui/Navigation';
 import type { Drawing } from '../assets/scripts/Decor';
 import { Game } from '../assets/scripts/Game';
-import { W, H, Viewport } from '../assets/scripts/Viewport';
+import { W, H, Viewport, type SafeBounds } from '../assets/scripts/Viewport';
 
-test('crop geometry and legacy save coordinates need no old texture frames', () => {
+test('crop geometry and saved coordinates need no old texture frames', () => {
   for (const id of [...Object.keys(cropSizes), 'rgBrush', 'rgSoil', 'rgTurf']) ok(!(id in farmArt), id);
   equal(Object.keys(cropSizes).filter(k => k.startsWith('row')).length, 8);
   for (const { crop, brush } of terrain.fields) {
@@ -39,10 +39,11 @@ test('the farm atlas keeps one copy of each station, tool and effect', async () 
     ['farmToast', 'farmVignette', 'farmWood']);
 });
 
-async function start(height = H) {
+async function start(height = H, menu?: SafeBounds | null) {
   const host = { game: new Game(), sound() {}, persist() {}, selectPage() {} };
   const v = new Viewport();
-  v.fitDouyin(W, height);
+  if (menu === null) v.fit(W, height);
+  else v.fitDouyin(W, height,undefined,menu);
   const screen = new FarmScreen(v, host, async () => {});
   await screen.enter();
   const stand = (action: FarmStation['action']) => {
@@ -56,8 +57,9 @@ async function start(height = H) {
   const draw = () => {
     const images = new Map<string, { x: number; y: number; w: number; h: number }>();
     const labels: string[] = [];
+    const colors = new Map<string,string>();
     const p: Brush = {
-      text(label) { labels.push(label); }, box() {}, path() {},
+      text(label,x,y,size,color) { labels.push(label); colors.set(label,color); }, box() {}, path() {},
       art(sheet, i) {
         ok(sheet === 'icons' && [0, 12, 13].includes(i) || sheet === 'harvest' && i === 79,
           'Missing farm art ' + sheet + i);
@@ -72,34 +74,112 @@ async function start(height = H) {
       },
     };
     screen.render(p as Drawing);
-    return { images, labels };
+    return { images, labels, colors };
   };
   return { host, screen, draw, stand, tap, row: v.menuRow };
 }
 
-test('station icons match the construction stages and clear the occupied pad', async () => {
-  const { host, screen, draw, stand } = await start(), field = host.game.farm.fields[0];
-  for (const [level, material] of ['harvest61', 'harvest66', 'harvest71'].entries()) {
+test('the backpack shows its fill, all carried crops and a distinct full state', async () => {
+  for (const menu of [null, undefined, { left: 340, right: 730, top: 20, bottom: 70 }]) {
+    const { host, draw, row } = await start(H, menu);
+    const farm = host.game.farm;
+    const empty = draw();
+    ok(empty.labels.includes('0/' + playerCapacity));
+    farm.bags.fill(1);
+    farm.bags[0] += playerCapacity - farm.pack;
+    const full = draw(), label = playerCapacity + '/' + playerCapacity;
+    ok(full.labels.includes(label));
+    ok(full.colors.get(label) !== empty.colors.get('0/' + playerCapacity));
+    const hud = full.images.get('farmWood')!, tray = full.images.get('farmToast')!;
+    ok(tray.y - tray.h / 2 >= hud.y + hud.h / 2 - 2);
+    ok(tray.x - tray.w / 2 > 0 && tray.x + tray.w / 2 < W);
+    ok(tray.y - tray.h / 2 > 119 || tray.x - tray.w / 2 > goldRight(host.game, row) - 8);
+    for (const area of farm.bags.keys()) {
+      const icon = full.images.get('harvest' + (72 + area))!;
+      ok(Math.abs(icon.x - tray.x) + icon.w / 2 <= tray.w / 2);
+      ok(Math.abs(icon.y - tray.y) + icon.h / 2 <= tray.h / 2);
+    }
+    farm.bags[1] = 0;
+    const after = draw();
+    ok(!after.images.has('harvest73'));
+    ok(after.labels.includes((playerCapacity - 1) + '/' + playerCapacity));
+  }
+});
+
+test('small payments remain visible on a compact balance, but never before delivery', async () => {
+  const { host, screen, draw, stand } = await start(H, {left:340,right:730,top:20,bottom:70});
+  const game = host.game;
+  game.cash = 1234567;
+  game.farm.bags[0] = 10;
+  stand('unload');
+  screen.tick(.15);
+  ok(!draw().labels.some(s => s.startsWith('+')));
+  screen.tick(.26);
+  ok(draw().labels.includes('+3'));
+  screen.tick(.19);
+  const { labels } = draw();
+  ok(labels.includes('123.4万') && labels.includes('+10'));
+  equal(game.cash, 1234577);
+  screen.tick(1.3);
+  ok(!draw().labels.includes('+10'));
+});
+
+test('the upgrade pad replaces material icons and remains available at every house level', async () => {
+  for (let level = 0; level <= 4; level++) {
+    const { host, screen, draw, stand } = await start(), field = host.game.farm.fields[0];
     field.level = level;
+    host.game.coins = 2000;
     if (level === 2) {
-      host.game.farm.coins = 100;
       stand(0);
       ok(host.game.farm.hire(0, 0));
     }
     Object.assign(host.game.farm.player, terrain.spawn);
     await screen.enter();
     const idle = draw().images;
-    ok(idle.has(material) && idle.has(stationArt.basket));
+    ok(idle.has(stationArt.basket));
+    for (const material of ['harvest61', 'harvest66', 'harvest71']) ok(!idle.has(material));
     ok(!idle.has('stationLabel'));
     ok(!idle.has('stationTeam'));
     equal(idle.has(stationArt.active), false);
+    stand('unload');
+    ok(!draw().images.has(stationArt.basket));
     stand('build');
-    const entered = draw().images;
-    ok(entered.has(stationArt.active) && !entered.has(material));
-    equal(fieldArt[material].page, 'stations');
+    ok(draw().images.has(stationArt.active));
+    const balance = host.game.coins;
+    screen.tick(1 / 60);
+    ok(!screen.upgradeOpen);
+    screen.tick(1.5 - 1 / 60);
+    ok(screen.upgradeOpen);
+    const panel = draw();
+    for (const name of ['土壤改良', '优良品种', '农田扩建', '农舍建设', '品质培育'])
+      ok(panel.labels.includes(name), name);
+    screen.tick(2);
+    equal(field.level, level);
+    equal(host.game.coins, balance);
   }
-  stand('unload');
-  ok(!draw().images.has(stationArt.basket));
+});
+
+test('each field grows a wider visible bed on each expansion and ends at its original extent', async () => {
+  const { host, screen, draw } = await start(H + 466);
+  const game = host.game;
+  game.coins = 100000;
+  for (const [area, field] of game.farm.fields.entries()) {
+    const { frame, world } = terrain.fields[area].ground[2];
+    const id = frame === 'rgTurf' ? frame : harvestKinds[area] + 'Soil';
+    const { x, y } = field.stations.find(s => s.action === 'build')!;
+    Object.assign(game.farm.player, { x, y });
+    await screen.enter();
+    let width = 0;
+    for (let level = 0; level <= 3; level++) {
+      if (level) ok(game.upgrade(area, 'expansion'));
+      const { images } = draw();
+      const bed = images.get(id);
+      ok(bed && bed.w > width, field.plot.name + ' ' + level);
+      width = bed.w;
+      if (area === 0 && !level) ok(images.has('rgBush'));
+    }
+    equal(width, world[2]);
+  }
 });
 
 test('all seven ingredient icons are present in the base farm texture', async () => {
@@ -118,23 +198,20 @@ test('all seven ingredient icons are present in the base farm texture', async ()
   equal(fieldFrame('rgCane', 50, 2500, 9, 24, .2, false, [66, 101, 16, 43])?.id, 'caneChip');
 });
 
-test('locked fields use only the base bundle and show their crops as soon as they open', async () => {
+test('all farms reveal their crops without an order or tutorial', async () => {
   const { host, screen, draw } = await start(H + 466);
-  screen.magnify(.5);
   const farm = host.game.farm;
   for (const field of farm.fields) {
     Object.assign(farm.player, field.gate);
     await screen.enter();
     const { images, labels } = draw();
     ok(!labels.some(s => /后开放|时开放/.test(s)));
-    for (const id of images.keys()) ok(!extraFarmPages.has(atlas[id].page), field.plot.name + ' ' + id);
-    if (field.open) continue;
-    field.open = true;
-    const open = draw();
-    ok(!open.images.has('farmToast') && !open.images.has('farm38'));
-    const extra = [...open.images.keys()].some(id => extraFarmPages.has(atlas[id].page));
-    equal(screen.view.needsExtraArt(farm), extra, field.plot.name);
-    field.open = false;
+    ok(!images.has('farmToast') && !images.has('farm38'));
+    const bed = terrain.fields[field.plot.area].ground[2].frame === 'rgTurf' ? 'rgTurf' : field.plot.kind + 'Soil';
+    ok(images.has(bed),field.plot.name);
+    const requiresExtra = ['milk','nut','berry','cocoa'].includes(field.plot.kind);
+    equal(screen.view.needsExtraArt(farm), requiresExtra, field.plot.name);
+    if (requiresExtra) ok([...images.keys()].some(id=>extraFarmPages.has(atlas[id].page)));
   }
 });
 
@@ -192,6 +269,46 @@ test('the cow head rotates on its shoulder and orchard crowns use the same trees
   }
 });
 
+test('ground stock lands once per plant, remains above regrowth and flies from the ground on pickup', () => {
+  const farm = new Game().farm;
+  for (const [area, field] of farm.fields.entries()) {
+    const plant = field.plants[0], ox = 60 - plant.x, oy = 180 - plant.y;
+    const points: number[][] = [];
+    let sprites = 0;
+    const brush: Brush = {
+      text() {}, box() {}, image() { sprites++; },
+      art(sheet, index, x, y, w) {
+        if (index === 72 + area && x <= 125 && y <= 185) points.push([x, y, w, sprites]);
+      },
+    };
+    const at = (seconds: number) => {
+      farm.clock = seconds;
+      points.length = sprites = 0;
+      crops(brush, farm, field, area, ox, oy, 0, 250, 200);
+      equal(points.length, 1);
+      equal(points[0][3], sprites);
+      return points[0];
+    };
+    plant.readyAt = field.plot.grow;
+    plant.ground = 1;
+    const falling = at(.1), landed = at(.5);
+    ok(falling[1] < landed[1]);
+    deepEqual(at(field.plot.grow).slice(0, 3), landed.slice(0, 3));
+    plant.ground = 1000;
+    ok(at(field.plot.grow)[2] > landed[2]);
+    const pickup = { x: plant.x, y: plant.y, age: 0, area, angle: 0, pickupOnly: true };
+    farm.rewards.splice(0, farm.rewards.length, pickup);
+    points.length = sprites = 0;
+    harvestEffects(brush, farm, ox, oy, { x: 120, y: 80 }, 250);
+    equal(sprites, 0);
+    equal(points.length, 1);
+    deepEqual(points[0].slice(0, 3), landed.slice(0, 3));
+    pickup.age = .2;
+    harvestEffects(brush, farm, ox, oy, { x: 120, y: 80 }, 250);
+    ok(points[1][0] > landed[0] && points[1][1] < landed[1]);
+  }
+});
+
 test('milk starts at the bottle beside the cow and joins the basket arc', async () => {
   const { host } = await start(), farm = host.game.farm;
   const area = harvestKinds.indexOf('milk'), field = farm.fields[area];
@@ -231,7 +348,7 @@ test('the former field bar accepts movement without showing routes or changing t
       tap(x, y);
       check();
     }
-    ok(!f.fields[1].open);
+    ok(f.fields.every(field=>field.open));
     f.bags[0] = 7;
     screen.down(375, y * H / h);
     equal(Math.round(draw().images.get('farm34')!.y), y);
@@ -247,6 +364,33 @@ test('the former field bar accepts movement without showing routes or changing t
     screen.tick(1);
     equal(f.pack, 0);
   }
+});
+
+test('carrying a load shows no directions and deliveries update cash without a toast', async () => {
+  const { host, screen, draw, stand } = await start();
+  const f = host.game.farm;
+  const [x, y] = terrain.navigation.nodes.n;
+  Object.assign(f.player, { x, y });
+  f.bags[0] = 7;
+  await screen.enter();
+  const travel = draw();
+  ok(!travel.images.has('rgSign') && !travel.images.has('farm38') && !travel.images.has('farmToast'));
+  ok(!travel.labels.some(s => /过桥|沿路|停留|指路/.test(s)));
+  equal(f.pack, 7);
+  stand('unload');
+  await screen.enter();
+  screen.tick(1);
+  equal(f.pack, 0);
+  equal(host.game.supplies[0], 7);
+  Object.assign(f.player, terrain.spawn);
+  screen.tick(.1);
+  const result = draw();
+  equal(host.game.cash, 7);
+  ok(result.labels.includes('+7'));
+  ok(!result.images.has('farmToast'));
+  ok(!result.labels.some(s => /卸货|入库/.test(s)));
+  screen.tick(2);
+  ok(!draw().labels.includes('+7'));
 });
 
 test('field and station labels stay hidden on and off the pads', async () => {
@@ -268,7 +412,7 @@ test('old zoom button positions accept drags while gesture zoom and movement sti
   for (const h of [H, H + 466]) {
     const { host, screen, draw, stand, row } = await start(h);
     const f = host.game.farm, controls = draw().images;
-    const x = W - 57, middle = tabTop(h - H, row) * .42;
+    const x = W - 57, middle = tabTop(h - H,row) * .42;
     for (const id of ['farmPlus', 'farmFit', 'farmMinus', 'farmRound']) ok(!controls.has(id), id);
     for (const offset of [-91, 0, 91]) {
       const y = (middle + offset) * H / h;
@@ -294,7 +438,7 @@ test('old zoom button positions accept drags while gesture zoom and movement sti
       }
     }
     f.coins = 100;
-    f.fields[0].level = 1;
+    f.fields[0].level = 2;
     stand(0);
     ok(f.hire(0, 0));
     Object.assign(f.player, { x: 2622, y: 1983 });
@@ -303,6 +447,8 @@ test('old zoom button positions accept drags while gesture zoom and movement sti
     const { images, labels } = draw();
     ok(!images.has('stationTeam'));
     ok(!labels.some(s => /岗位状态|岗位 \d|在岗|休息|召回/.test(s)));
+    ok(screen.upgradeOpen);
+    screen.down(375,30);screen.up(375,30);ok(!screen.upgradeOpen);
     screen.magnify(.1);
     equal(draw().images.get('farm16')!.w, 71 * .65);
     screen.key('d', true);
@@ -325,11 +471,12 @@ test('cancel releases movement and a new game resets zoom and footsteps', async 
   deepEqual(f.player, point);
   f.fields[6].open = true;
   screen.magnify(1.25);
+  equal(draw().images.get('rgLand')!.w, terrain.land.backgroundRect[2] * 1.25);
   host.game = new Game();
   await screen.enter();
   const { images } = draw();
   equal(images.get('farm16')!.w, 71);
   ok(!images.has('farm44'));
-  ok(!host.game.farm.fields[6].open);
+  ok(host.game.farm.fields.every(field=>field.open));
   deepEqual(host.game.farm.player, terrain.spawn);
 });

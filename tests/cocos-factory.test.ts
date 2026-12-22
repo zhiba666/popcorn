@@ -73,7 +73,7 @@ function screen(game = freeGame(), pad = 0) {
         return atStation(view(), st);
     };
     draw();
-    tap('工 厂');
+    tap('工 坊');
     return {
         view, socket, pinch,
         play,
@@ -96,7 +96,7 @@ function rankReady() {
     const g = freeGame();
     equal(g.drag(g.fire(31), 15), 'unseal');
     g.done.push('R2', 'R3');
-    g.coins = 8000;
+    g.cash = 8000;
     return g;
 }
 
@@ -159,13 +159,13 @@ test('relocating and tapping a dispenser follows the painted cells at every port
 test('switching tabs never adds a second payout to an eighth delivery on short or tall screens', () => {
     for (const pad of [0, 466]) {
         const g = freeGame();
-        g.coins = 1000;
+        g.cash = 1000;
         ok(g.buy(1, 'repair'));
         g.done.push('B1', 'R2', 'F1', 'B2', 'R3', 'F2');
         g.board[16] = { kind: 'goods', product: 0, level: 7 };
         const s = screen(g, pad);
         equal(s.labels.has('领取'), false);
-        s.tap([375, 1270 + pad]);
+        s.tap([592, 1270 + pad]);
         equal(s.play['page'], 'factory');
         equal(s.saved.coins, g.coins);
 
@@ -175,8 +175,8 @@ test('switching tabs never adds a second payout to an eighth delivery on short o
         equal(s.labels.has('继续'), false);
         const delivered = s.saved;
         deepStrictEqual(delivered.done, [...g.done, 'D1']);
-        equal(delivered.coins, g.coins + 1950);
-        s.tap('工 厂');
+        equal(delivered.coins, g.coins + 1800);
+        s.tap('工 坊');
         equal(s.labels.has('领取'), false);
         equal(s.play['page'], 'factory');
         equal(s.saved.coins, delivered.coins);
@@ -191,10 +191,10 @@ test('switching tabs never adds a second payout to an eighth delivery on short o
 
 test('a depleted caramel source resumes normal pickups when stock arrives', () => {
     const g = freeGame();
-    g.coins = 1000;
+    g.cash = 1000;
     ok(g.buy(1, 'repair'));
     for (let i = 0; i < 8; i++) ok(g.factory.take(1));
-    g.factory.deliverSupplies([0,0,8,0,0,0,0]);
+    g.factory.deliverSupplies([8,0,8,0,0,0,0]);
     const s = screen(g);
     s.tap('合 成');
     const source = g.board.findIndex((c) => c?.kind === 'source' && c.product === 1);
@@ -211,7 +211,7 @@ test('a depleted caramel source resumes normal pickups when stock arrives', () =
 
 test('the full-width strip reaches new arrivals and keeps old orders available after a second wave', () => {
     const g = freeGame();
-    g.coins = 4000;
+    g.cash = 13000;
     ok(g.buy(1, 'repair'));
     g.done.push('R2', 'R3', 'R4', 'F1', 'F2', 'F3');
     const repair = screen(g, 466);
@@ -260,7 +260,7 @@ test('the full-width strip reaches new arrivals and keeps old orders available a
 
 function active(count: number) {
     const g = freeGame();
-    g.coins = 1_200_000;
+    g.cash = 1_200_000;
     g.factory.deliverSupplies(Array(7).fill(4096));
     for (const id of PRODUCTS.slice(1, count)) {
         if (id > 1) g.done = orders.filter(o => o.stage < id).map(o => o.id);
@@ -276,7 +276,7 @@ test('each repair opens the next construction site and fits all developed rows i
             if (id > 1) game.done = orders.filter(o => o.stage < id).map(o => o.id);
             s.draw();
             s.tap(s.socket('repair', id));
-            s.tap(id === 1 ? '修复' : '免费修复');
+            s.tap('修复');
             equal(s.saved.factory.info(id).stock, 8);
             s.draw(2);
             equal(workshopLayout(game.factory).count, id + 1);
@@ -312,7 +312,7 @@ test('all six machine shells per flavour align their active chutes to the belts 
 });
 
 test('a bin can locate its machine and merger without paying or starting an upgrade', () => {
-    const s = screen(active(6)), before = s.saved.coins;
+    const s = screen(active(6)), before = s.saved.cash;
     for (const id of PRODUCTS) {
         s.tap([75 + id * 120, s.view().bottom + 51]);
         s.tap('定位产线  ›');
@@ -320,7 +320,7 @@ test('a bin can locate its machine and merger without paying or starting an upgr
         s.tap('出厂 1 级  ›');
         deepStrictEqual(s.play.floor.panel, { product: id, device: 'merger' });
         s.tap('×');
-        equal(s.saved.coins, before);
+        equal(s.saved.cash, before);
         equal(s.saved.factory.info(id).rank, 1);
     }
 });
@@ -351,12 +351,12 @@ test('pan from a machine cancels selection and preserves the entire view on tab 
         s.play.up(x + 78, py + 50);
         s.draw();
         equal(s.play.floor.panel, undefined);
-        equal(s.saved.coins, 1199000);
+        equal(s.saved.cash, 820000);
         const moved = s.view();
         ok(Math.abs(moved.dx - before.dx - 78) < .001);
         ok(Math.abs(moved.dy - before.dy - 50 * (1334 + pad) / 1334) < .001);
         s.tap('合 成');
-        s.tap('工 厂');
+        s.tap('工 坊');
         deepStrictEqual(s.view(), moved);
         s.swipe(x + 78, py + 50, -78, -50);
         ok(Math.abs(s.view().dx - before.dx) < .001 && Math.abs(s.view().dy - before.dy) < .001);
@@ -409,7 +409,7 @@ test('no scroll input behind a modal, and a confirmed restart resets a zoomed fa
     s.tap('确认重开');
     equal(s.play.floor.panel, undefined);
     deepStrictEqual(s.saved.done, []);
-    s.tap('工 厂');
+    s.tap('工 坊');
     ok(s.play.inWorkshop);
     deepStrictEqual(s.view(), original);
 });
@@ -432,23 +432,27 @@ test('every shared or local device can be selected in the overview on short and 
     }
 });
 
-test('rank confirmation rejects a double tap and leaves the chosen view open', () => {
+test('one tap promotes immediately and a double tap cannot buy a second grade', () => {
     for (const pad of [0, 466]) {
-        const g = rankReady(), s = screen(g, pad);
+        const g = rankReady();
+        g.board = g.board.map(c => c?.kind === 'seal' ? null : c);
+        const s = screen(g, pad);
         s.tap(s.socket('machine'));
         s.label('黄油爆米花');
         s.tap('×');
         s.tap(s.socket('merger'));
         s.label('黄油合成机');
         s.label('提速');
-        s.tap('升阶', .01);
-        const confirm = '1,000  确认升阶';
-        s.tap(confirm, .04);
-        equal(s.saved.factory.info(0).rank,1);
-        s.tap('返回');
-        s.tap('升阶');
-        s.tap(confirm);
-        equal(s.saved.coins, g.coins-1000);
+        s.label('1,000');
+        s.label('1 → 2 级');
+        const button = s.label('升阶');
+        s.tap(button, .01);
+        equal(s.saved.factory.info(0).rank, 2);
+        equal(s.play.floor.panel, undefined);
+        equal(s.play.game.upgradeBlock(0, 'rank'), undefined);
+        ok(![...s.labels.keys()].some(text => text.includes('确认升阶')));
+        s.tap(button, .04);
+        equal(s.saved.cash, g.cash-1000);
         equal(s.saved.factory.info(0).rank, 2);
         equal(s.saved.board[31]?.level, 2);
         s.draw(2);
@@ -456,42 +460,75 @@ test('rank confirmation rejects a double tap and leaves the chosen view open', (
     }
 });
 
-test('grade can be paid with exact gold and keeps existing board pieces', () => {
+test('a repeated dispenser shortcut tap cannot pay for the overlapping workshop button', () => {
+    for (const wait of [false, true]) {
+        const g = rankReady(), s = screen(g);
+        s.tap('合 成');
+        s.tap('射');
+        const shortcut = s.label('工坊升阶');
+        s.tap(shortcut, .04);
+        s.tap(shortcut, .04);
+        equal(s.play.game.factory.info(0).rank, 1);
+        equal(s.play.game.cash, g.cash);
+        if (wait) s.draw(.3);
+        // The same spot is live after a pause. A distinct point is live immediately.
+        s.tap(wait ? shortcut : '升阶');
+        equal(s.saved.factory.info(0).rank, 2);
+        equal(s.saved.cash, g.cash - 1000);
+    }
+});
+
+test('moving off the rank button or losing the required cash before release cancels the purchase', () => {
+    const s = screen(rankReady());
+    s.tap(s.socket('merger'));
+    const [x, y] = s.label('升阶');
+    s.swipe(x, y, 0, 35);
+    equal(s.play.game.factory.info(0).rank, 1);
+    s.tap(s.socket('merger'));
+    const button = s.label('升阶');
+    s.play.down(...button);
+    s.play.game.cash = 950;
+    s.play.up(...button);
+    s.draw();
+    s.label('还差 50 钞票');
+    equal(s.play.game.factory.info(0).rank, 1);
+    equal(s.play.game.cash, 950);
+});
+
+test('grade can be paid with exact cash and keeps existing board pieces', () => {
     const g = rankReady();
     const old = g.fire(31);
-    g.coins = 1000;
+    g.cash = 1000;
     const s = screen(g);
     s.tap(s.socket('merger'));
     s.tap('升阶');
-    s.label('每件用料 1 → 2 份');
-    equal(s.saved.factory.info(0).rank, 1);
-    s.tap('1,000  确认升阶');
-    equal(s.saved.coins, 0);
+    equal(s.saved.cash, 0);
     ok(!('parts' in JSON.parse(s.saved.save())));
     equal(s.saved.factory.info(0).rank, 2);
     equal(s.saved.board[old]?.level, 1);
     equal(s.play['page'], 'factory');
 });
 
-test('seal and gold shortages point to real board controls with no accidental charge', () => {
+test('seal and cash shortages keep the player in the workshop without charging', () => {
     const g = freeGame();
     const s = screen(g);
     s.tap(s.socket('merger'));
-    s.tap('去解封  ›');
-    equal(s.play['page'], 'board');
-    equal(s.saved.coins,g.coins);
+    ok(!s.labels.has('去解封  ›'));
+    s.tap(g.upgradeBlock(0, 'rank')!.message);
+    equal(s.play['page'], 'factory');
+    equal(s.saved.cash,g.cash);
     const ready = rankReady();
-    ready.coins=735;
+    ready.cash=735;
     const shortage = screen(ready);
     shortage.tap(shortage.socket('merger'));
-    shortage.tap('还差 265 金币');
+    shortage.tap('还差 265 钞票');
     equal(shortage.saved.factory.info(0).rank,1);
-    equal(shortage.saved.coins, ready.coins);
+    equal(shortage.saved.cash, ready.cash);
 });
 
-test('the first delivery permits a repair without a rank upgrade or an automatic page change', () => {
-    const g = freeGame();
-    g.coins = 2000;
+test('a repair before the first delivery needs neither a rank upgrade nor an automatic page change', () => {
+    const g = new Game();
+    g.cash = 2000;
     const s = screen(g, 466);
     s.tap(s.socket('repair', 1));
     s.tap('修复');
@@ -504,7 +541,7 @@ test('the first delivery permits a repair without a rank upgrade or an automatic
     equal(s.saved.factory.info(1).speed, 1);
     ok(![...s.labels.keys()].some(text => text.startsWith('加工提速')));
     equal(s.saved.factory.info(0).speed, 0);
-    equal(s.saved.coins, 0);
+    equal(s.saved.cash, 0);
 });
 
 test('all six warehouse buttons expand only their own storage and keep the dock tappable after a zoom', () => {
@@ -519,7 +556,7 @@ test('all six warehouse buttons expand only their own storage and keep the dock 
             s.tap(pt, .025);
             s.tap(pt, .01);
             equal(s.saved.factory.info(p).capacity, 128);
-            equal(s.saved.coins, g.coins - (p + 1) * 3500);
+            equal(s.saved.cash, g.cash - (p + 1) * 3500);
             deepStrictEqual(s.view(), before);
         }
         s.tap('合 成');
@@ -527,52 +564,58 @@ test('all six warehouse buttons expand only their own storage and keep the dock 
     }
 });
 
-test('stock navigation opens the board without an instruction or automatic pickup', () => {
+test('stock and raw storage have no cross-module links or automatic pickup', () => {
     const g = active(3);
     ok(g.drag(31, g.board.findIndex(i => !i)));
     const s = screen(g, 466);
     const before = s.saved;
     s.tap([75, s.view().bottom + 72]);
-    s.tap('去棋盘取货  ›');
-    equal(s.play['page'], 'board');
+    ok(!s.labels.has('去棋盘取货  ›'));
+    s.tap('×');
+    s.tap(s.socket('feed'));
+    ok(!s.labels.has('农庄  ›'));
+    equal(s.play['page'], 'factory');
     equal(s.saved.factory.info(0).stock, before.factory.info(0).stock);
     deepStrictEqual(s.saved.board, before.board);
     ok(![...s.labels.keys()].some(t => t.includes('高亮的黄油发射器')));
 });
 
-test('repair rechecks order gates, available money and board space immediately before buying', () => {
+test('repair requires cash and board space even when a button was already painted', () => {
     const g = new Game();
-    g.coins = 1000;
+    g.cash = 1000;
     const early = screen(g);
     early.tap(early.socket('repair', 1));
-    early.label('先完成一张订单  ›');
-    g.done = ['R1'];
-    g.coins = 999;
+    early.tap('修复');
+    equal(early.saved.factory.info(1).open, true);
+    equal(early.saved.cash, 0);
+    deepStrictEqual(early.saved.done, []);
+    g.cash = 999;
     const short = screen(g);
     short.tap(short.socket('repair', 1));
-    short.label('还差 1 金币');
+    short.label('还差 1 钞票');
     short.tap('修复');
-    short.label('还差 1 金币');
-    equal(short.saved.coins, 999);
-    g.coins = 1000;
+    short.label('还差 1 钞票');
+    equal(short.saved.cash, 999);
+    g.cash = 1000;
     const s = screen(g);
     s.tap(s.socket('repair', 1));
     s.play['g'].board = s.play['g'].board.map(item => item ?? { kind: 'goods', product: 0, level: 1 });
     s.tap('修复');
-    s.label('去腾一格  ›');
-    equal(s.play['g'].coins, 1000);
+    s.label(s.play.game.upgradeBlock(1, 'repair')!.message);
+    ok(!s.labels.has('去腾一格  ›'));
+    equal(s.play['g'].cash, 1000);
     equal(s.play['g'].factory.info(1).open, false);
 });
 
-test('a free repair opens the new flavour and its customer orders without charging', () => {
+test('finishing older orders does not discount a new line or remove its eight goods', () => {
     const g = active(2);
     g.done = orders.filter(o => o.stage < 2).map(o => o.id);
-    g.coins = 0;
+    g.cash = 12000;
     const s = screen(g);
     s.tap(s.socket('repair', 2));
-    s.tap('免费修复');
+    s.tap('修复');
     equal(s.saved.factory.info(2).stock, 8);
-    equal(s.saved.coins, 0);
+    equal(s.saved.cash, 0);
     ok(s.saved.current().some(o => o.id === 'N1'));
 });
 
@@ -583,7 +626,7 @@ test('workshop requests open the actual station without spending or changing ord
         s.play.floor.request(s.play.game, 0, kind);
         s.draw();
         deepStrictEqual(s.play.floor.panel, forUpgrade(0, kind));
-        equal(s.saved.coins, g.coins);
+        equal(s.saved.cash, g.cash);
         deepStrictEqual(s.saved.current(), g.current());
         s.tap('×');
         s.tap('合 成');
@@ -604,7 +647,7 @@ test('the board has no factory cue and the ordinary tab keeps its view', () => {
         const overview = s.view();
         s.tap('合 成');
         ok(!s.labels.has('包装积压'));
-        s.tap('工 厂');
+        s.tap('工 坊');
         deepStrictEqual(s.view(), overview);
         equal(s.play.floor.panel, undefined);
     }
@@ -612,14 +655,14 @@ test('the board has no factory cue and the ordinary tab keeps its view', () => {
 
 test('an affordable promotion is available on the merger without rank or upgrade labels', () => {
     const ready = rankReady();
-    ready.coins = 1000;
+    ready.cash = 1000;
     ready.board = ready.board.map(c => c ?? { kind:'goods', product:0, level:1 }); // No free cell for a competing repair.
     const s = screen(ready);
     equal(s.play.game.upgradeBlock(0, 'rank'), undefined);
     ok(!s.labels.has('1级') && !s.labels.has('↑') && !s.labels.has('黄油合成机可升阶'));
     s.tap('合 成');
     ok(!s.labels.has('黄油可升阶'));
-    s.tap('工 厂');
+    s.tap('工 坊');
     s.tap(s.socket('merger'));
     s.label('升阶');
     s.label('黄油合成机');
@@ -710,8 +753,7 @@ test('backgrounding cancels a held purchase and keeps the exact map view without
     const g = rankReady(), s = screen(g);
     s.pinch(1.25);
     s.tap(s.socket('merger'));
-    s.tap('升阶');
-    const camera = s.view(), xy = s.label('1,000  确认升阶');
+    const camera = s.view(), xy = s.label('升阶');
     s.play.down(...xy);
     s.play.hide();
     s.play.show();
@@ -719,7 +761,7 @@ test('backgrounding cancels a held purchase and keeps the exact map view without
     s.draw();
     deepStrictEqual(s.view(), camera);
     equal(s.saved.factory.info(0).rank, 1);
-    equal(s.saved.factory.info(0).rank,1);
+    equal(s.saved.cash, g.cash);
     ok(!s.play.packing.progress);
 });
 
@@ -755,12 +797,12 @@ test('repairing a row keeps the manual view until a fresh session fits the new r
     s.pinch(1.25);
     const before = s.view();
     s.tap(s.socket('repair', 2));
-    s.tap('免费修复', .3);
+    s.tap('修复', .3);
     equal(s.saved.factory.info(2).stock, 8);
     ok(!s.labels.has('草莓球开工 · 现货 +8'));
     deepStrictEqual(s.view(), before);
     s.tap('合 成');
-    s.tap('工 厂');
+    s.tap('工 坊');
     deepStrictEqual(s.view(), before);
     deepStrictEqual(screen(s.saved).view(), screen(active(3)).view());
 });
@@ -791,8 +833,7 @@ test('the upgrade only flies converted goods to storage when there was stock to 
         if (empty) while (g.factory.take(0)) {}
         const s = screen(g);
         s.tap(s.socket('merger'));
-        s.tap('升阶');
-        s.tap('1,000  确认升阶', .9);
+        s.tap('升阶', .9);
         const goods = s.sprites.filter(item => item.sprite === 'harvest1');
         equal(goods.some(item => item.width > 75 && item.y < s.view().bottom), !empty);
         equal(s.saved.factory.info(0).rank, 2);
@@ -801,7 +842,7 @@ test('the upgrade only flies converted goods to storage when there was stock to 
 
 test('each locked bin redirects to the next construction site without charging', () => {
     for (const id of PRODUCTS.slice(2)) {
-        const s = screen(active(1)), before = s.view(), balance = s.saved.coins;
+        const s = screen(active(1)), before = s.view(), balance = s.saved.cash;
         s.tap([75 + id * 120, before.bottom + 54]);
         s.label('需先修复焦糖机');
         equal(s.labels.has('修复'), false);
@@ -809,7 +850,7 @@ test('each locked bin redirects to the next construction site without charging',
         s.tap('前往焦糖机  ›');
         s.label('修复焦糖机');
         ok(s.view().scale > before.scale);
-        equal(s.saved.coins, balance);
+        equal(s.saved.cash, balance);
         equal(s.saved.nextProduct, 1);
     }
 });
@@ -863,7 +904,7 @@ test('the repair site opens directly without a floating label on both screen siz
     }
 });
 
-test('the requested offer stays first through live changes and confirmation uses the actual rank benefit', () => {
+test('the requested offer stays first through live changes and one tap converts existing stock', () => {
     const s = screen(rankReady());
     s.play.floor.request(s.play.game, 0, 'merge');
     s.draw();
@@ -874,10 +915,10 @@ test('the requested offer stays first through live changes and confirmation uses
     s.play.floor.request(s.play.game, 0, 'rank');
     s.draw();
     ok(s.label('出厂等级')[1] < s.label('合成速度')[1]);
-    s.tap('升阶');
-    s.label('从零做 1 份 6 级，合成 31 → 15 次');
-    s.label('每件用料 1 → 2 份');
-    s.tap('1,000  确认升阶', .7);
+    equal(s.saved.factory.info(0).stock, 7);
+    s.tap('升阶', .7);
+    equal(s.saved.factory.info(0).stock, 4);
+    equal(s.saved.factory.info(0).required, 2);
     equal(s.saved.factory.info(0).rank, 2);
     ok(!s.labels.has('黄油现在出货 2 级'));
     ok(!s.sprites.some(it => it.sprite === 'fit6'));
@@ -886,6 +927,7 @@ test('the requested offer stays first through live changes and confirmation uses
 
 test('empty bins forecast actual arrival once and show the item without an order star', () => {
     const g = freeGame();
+    g.factory.deliverSupplies([2, 2, 0, 0, 0, 0, 0]);
     while (g.factory.take(0)) {}
     const s = screen(g);
     const f = s.play['g'].factory;
@@ -969,11 +1011,11 @@ test('factory bins, card and actions use the fitted artwork only while visiting 
     ok(!used(6), 'The merger must not leave an empty rank plate');
     s.tap(s.socket('merger'));
     for (const i of [2, 3, 4, 5]) ok(used(i));
-    s.tap('升阶');
-    ok(s.sprites.some(it => it.sprite === 'works/pot2' && it.width === 82));
     ok(s.sprites.some(it => it.sprite === 'works/pot1'));
-    equal(s.saved.factory.info(0).rank, 1);
-    s.tap('×');
+    s.tap('升阶');
+    ok(s.sprites.some(it => it.sprite === 'works/pot2'));
+    equal(s.saved.factory.info(0).rank, 2);
+    equal(s.play.floor.panel, undefined);
     s.tap('合 成');
     equal(s.sprites.some(it => /^fit\d+$/.test(it.sprite)), false);
 });

@@ -1,8 +1,12 @@
-import { columns, materials, maxGoodsLevel } from '../Config';
+import { columns, materials, maxGoodsLevel, warehouseCapacity } from '../Config';
 import type { Item } from '../Config';
 
 type Board = readonly (Item | null)[];
-export type DragAction = 'move' | 'swap' | 'merge' | 'unseal' | '';
+export type DragAction = 'move' | 'swap' | 'merge' | 'unseal' | 'store' | '';
+
+export function canStore(item: Item): boolean {
+    return item.kind === 'goods' || item.kind === 'souvenir' || item.kind === 'building';
+}
 
 export function visible(board: Board, i: number): boolean {
     if (board[i] === undefined) return false;
@@ -30,10 +34,14 @@ export function emptyNear(board: Board, origin: number): number {
     return nearest;
 }
 
-export function previewDrag(board: Board, from: number, to: number): DragAction {
+export function previewDrag(board: Board, from: number, to: number, stored = 0): DragAction {
     const a = board[from];
     const b = board[to];
     if (!a || a.kind === 'seal' || from === to || b === undefined) return '';
+    if (b?.kind === 'warehouse') {
+        if (a.kind === 'source' || a.kind === 'processor') return 'swap';
+        return canStore(a) && stored < warehouseCapacity ? 'store' : '';
+    }
     if (b?.kind === 'seal' && !visible(board, to)) return '';
     if (a.kind === 'building' && b?.kind === 'building' && a.product === b.product &&
         a.level === b.level && a.level < materials[a.product].length) return 'merge';

@@ -5,7 +5,7 @@ import type { Product } from '../workshop/Factory';
 
 export type OrderPlan = {
     order: Order;
-    state: '已齐货' | '可合成' | '缺少原料';
+    state: '已齐货' | '可合成' | '库存不足';
     rows: ReturnType<typeof planProduct>[];
 };
 
@@ -25,13 +25,13 @@ function materials(g: Game, product: Product) {
 
 type Pool = ReturnType<typeof materials>;
 
-function planProduct(pool: Pool, need: Need, cells: number[]) {
+function planProduct(pool: Pool, need: Need, cells: number[], planned: number) {
     const { product, level, count } = need;
     const { goods, seals, rank } = pool;
     const have = cells.length;
     // Each visible seal can supply one side of a pair. At dispenser rank
     // the remaining demand comes directly from the shared stock.
-    let required = count - have;
+    let required = count - have - planned;
     for (let l = level; l >= rank && required > 0; --l) {
         const take = Math.min(required, goods[l]);
         goods[l] -= take;
@@ -61,24 +61,33 @@ function planNeeds(g: Game, needs: Need[]) {
         }
         const cells = allocations[index];
         for (const i of cells) pool.goods[g.board[i]!.level]--;
-        return { pool, need, cells, index };
+        return { pool, need, cells, index, planned: 0 };
     });
     // Only complete pairs below the current rank can contribute. Count them
     // once per product, after matching finished goods for all requested grades.
-    for (const { goods, seals, rank } of pools.values()) {
-        for (let l = 1; l < rank; ++l)
+    for (const pool of pools.values()) {
+        const { goods, seals, rank } = pool;
+        for (let l = 1; l < rank; ++l) {
+            // Already issued orders keep their grade after promotion. Reserve
+            // pairs that can fulfill one before merging the surplus upwards.
+            for (const entry of queue) {
+                if (entry.pool !== pool || entry.need.level !== l) continue;
+                entry.planned = Math.min(goods[l], entry.need.count - entry.cells.length);
+                goods[l] -= entry.planned;
+            }
             goods[l + 1] += Math.floor((goods[l] + Math.min(goods[l], seals[l])) / 2);
+        }
     }
     const rows: OrderPlan['rows'] = [];
     for (const entry of queue.sort((a, b) => b.need.level - a.need.level))
-        rows[entry.index] = planProduct(entry.pool, entry.need, entry.cells);
+        rows[entry.index] = planProduct(entry.pool, entry.need, entry.cells, entry.planned);
     return rows;
 }
 
 export function planOrder(g: Game, order: Order): OrderPlan {
     const rows = planNeeds(g, order.needs);
     const state = rows.every(r => r.have === r.count) ? '已齐货'
-        : rows.some(r => r.missing) ? '缺少原料' : '可合成';
+        : rows.some(r => r.missing) ? '库存不足' : '可合成';
     return { order, state, rows };
 }
 

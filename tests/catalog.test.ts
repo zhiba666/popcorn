@@ -1,10 +1,9 @@
 import { test } from 'node:test';
 import { deepStrictEqual, equal, ok } from 'node:assert/strict';
 import {
-    customerCodes, customerNames, fireGold, maxGoodsLevel, mergeGold, orders, priorOrders, secondOrders, productNames, regularCount,
-    starReward, thresholdsFor,
+    customerCodes, customerNames, maxGoodsLevel, orders, productNames, regularCount,
+    thresholdsFor,
 } from '../assets/scripts/Config';
-import { maxRank } from '../assets/scripts/workshop/Factory';
 import { atlas, goodsArt, machineArt, portrait, productInk, productTint, stationArt, type Paint } from '../assets/scripts/Paint';
 import { souvenirArt } from '../assets/scripts/collections/SouvenirArt';
 
@@ -41,22 +40,12 @@ test('goods, dispensers, station icons, materials, keepsakes and customers use d
     equal(new Set(productTint).size, 6);
 });
 
-test('every promotion preserves the income of the skipped pickups and merge', () => {
-    equal(fireGold.length, maxRank + 1);
-    for (let level = 2; level <= maxRank; level++) {
-        const skipped = fireGold[level - 1] * 2 + mergeGold[level];
-        ok(fireGold[level] >= skipped, 'rank ' + level);
-    }
-});
-
-test('all three editions award construction materials and price all dishes by their actual recipe', () => {
-    for (const book of [priorOrders, secondOrders, orders]) {
-        deepStrictEqual(book.map(o => o.id).sort(), orders.map(o => o.id).sort());
-        ok(book.every(o=>o.amount>=4 && o.material>=0 && o.material<3));
-        for (const o of book) {
-            const portions = o.needs.reduce((n, r) => n + r.count * 2 ** (r.level - 6), 0);
-            equal(o.gold, portions * [900, 900, 1100, 1250, 1500, 1700, 2000][o.stage], o.id);
-        }
+test('the current catalog awards construction materials and prices all dishes by recipe', () => {
+    equal(new Set(orders.map(o => o.id)).size, orders.length);
+    for (const o of orders) {
+        ok(o.amount >= 4 && o.material >= 0 && o.material < 3);
+        const portions = o.needs.reduce((n, r) => n + r.count * 2 ** (r.level - 6), 0);
+        equal(o.gold, portions * [900, 900, 1100, 1250, 1500, 1700, 2000][o.stage], o.id);
     }
 });
 
@@ -65,7 +54,7 @@ test('all customer chains reach five stars and only request products available a
     equal(customerNames.length, customerCodes.length);
     equal(regularCount, 90);
     equal(orders.length, 96);
-    for (const book of [orders, secondOrders, priorOrders]) ok(book.every(o => !('request' in o)));
+    ok(orders.every(o => !('request' in o)));
     for (const code of customerCodes) {
         const chain = orders.filter(o => o.id[0] === code);
         const thresholds = thresholdsFor(code);
@@ -112,10 +101,8 @@ test('all six stages distribute construction supplies and pay for grade-six equi
     equal(opening.reduce((sum, o) => sum + o.gold, 0), 25200);
     for (const o of opening) {
         equal(o.amount,4);
-        equal(starReward(o.id[0], 1), 150);
     }
     equal(regularGold, 1045150);
     equal(celebrationGold, 672000);
-    const gifts = [...customerCodes].flatMap(c => thresholdsFor(c).map((_, i) => starReward(c, i + 1)));
-    equal(regularGold + celebrationGold + gifts.reduce((a, b) => a + b), 1878600);
+    equal(regularGold + celebrationGold, 1717150);
 });

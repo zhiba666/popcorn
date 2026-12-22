@@ -15,7 +15,7 @@ test('debug coins use the shared wallet and supplies stay separate from construc
     const restored = new Game(g.save());
     ok(!restored.loadFailed);
     equal(restored.coins, 1007);
-    deepStrictEqual(restored.factory.state.supplies, before.map((n, i) => i === 2 ? 0 : n + 64));
+    deepStrictEqual(restored.factory.state.supplies, before.map((n, i) => i === 2 ? 0 : n + (i < 2 ? 63 : 64)));
     equal(restored.storedMaterials, 0);
     applyDebugAction(restored, { kind: 'coins', amount: 0 });
     equal(restored.farm.coins, 0);
@@ -23,6 +23,7 @@ test('debug coins use the shared wallet and supplies stay separate from construc
 
 test('clearing inputs preserves prepaid work and adding missing ingredients restarts feeding', () => {
     const g = new Game();
+    g.factory.deliverSupplies([1, 1, 0, 0, 0, 0, 0]);
     applyDebugAction(g, { kind: 'supplies', crop: 'all', amount: 0 });
     ok(g.factory.state.supplies.every(n => !n));
     match(applyDebugAction(g, { kind: 'time', seconds: 60 }), /入库 1 件/);
@@ -40,8 +41,8 @@ test('debug time advances farm deliveries and production together without replay
     const g = new Game(), field = g.farm.fields[0];
     const stock = g.factory.totalStock;
     field.level = 2;
-    for (const job of [0, 1] as const) field.workers.push({ ...field.gate, job, bag: 0, cursor: 0, right: true });
-    g.factory.state.supplies[0] = 0;
+    for (const job of [0, 1] as const) field.workers.push({ ...field.gate, job, bag: 0, cursor: 0, right: true, actionTime: 0, speedLevel: 0, skillLevel: 0 });
+    g.factory.state.supplies[1] = 100;
     for (const { seconds, label } of debugTimes) {
         const start = g.farm.clock;
         ok(applyDebugAction(g, { kind: 'time', seconds }).includes(label));

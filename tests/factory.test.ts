@@ -98,7 +98,7 @@ test('collected souvenirs leave all motor rates unchanged after reloading', () =
     equal(restored.rate(0, 'pack'), 6);
 });
 
-test('every line uses the six gold promotion prices, then stops', () => {
+test('every line uses the six cash promotion prices, then stops', () => {
     const f=all();
     for(const p of PRODUCTS) {
         for(const cost of [1000,3000,8000,16000,32000,64000]) {
@@ -336,6 +336,42 @@ test('material already on the belt survives promotion and the running cycle keep
     ok(f.hasOldOutput(0));
 });
 
+test('the initial eight goods never replenish without both ingredients', () => {
+    const f = new Factory();
+    equal(f.totalStock, 8);
+    deepStrictEqual(f.state.supplies, Array(7).fill(0));
+    equal(f.state.feeding, undefined);
+    while (f.take(0)) {}
+    f.deliverSupplies([2, 0, 0, 0, 0, 0, 0]);
+    f.advance(28800);
+    equal(f.totalStock, 0);
+    f.deliverSupplies([0, 1, 0, 0, 0, 0, 0]);
+    f.advance(28800);
+    equal(f.totalStock, 1);
+    deepStrictEqual(f.state.supplies, [1, 0, 0, 0, 0, 0, 0]);
+});
+
+test('odd stock and an in-flight item round once, before or after arrival, even through a reload', () => {
+    for (const seconds of [31, 41, 45, 50, 57]) {
+        const f = new Factory();
+        while (f.totalStock > 1) ok(f.take(0));
+        f.deliverSupplies([1, 1, 0, 0, 0, 0, 0]);
+        f.advance(seconds);
+        const next = f.promotion(0);
+        equal(next.stock + next.pending, 1);
+        ok(f.apply(0, 'rank'));
+        equal(f.info(0).stock, next.stock);
+        equal(f.info(0).reserved, next.pending);
+        const restored = new Factory(f.state);
+        restored.advance(100);
+        equal(restored.totalStock, 1);
+        equal(restored.info(0).reserved, 0);
+        equal(restored.state.products[0].settled, 0);
+        ok(restored.take(0));
+        ok(!restored.take(0));
+    }
+});
+
 test('consecutive promotions pool earlier output only once across all segments and partial saves', () => {
     const f = busy(), p = 1;
     const w = f.state.products[p];
@@ -344,7 +380,7 @@ test('consecutive promotions pool earlier output only once across all segments a
         .filter((j): j is Piece => j?.product === p);
     ok(pieces.length >= 5);
     ok(f.apply(p, 'rank') && f.apply(p, 'rank'));
-    const stock = Math.ceil(existing / 4);
+    const stock = Math.floor(existing / 4);
     equal(w.stock, stock);
     const early: PackedItem[] = [];
     f.advance(21, early);
@@ -352,7 +388,7 @@ test('consecutive promotions pool earlier output only once across all segments a
     equal(w.stock, stock);
     const saved = new Factory(f.state);
     saved.advance(head(saved, p));
-    equal(saved.info(p).stock, stock + Math.ceil(pieces.length / 4));
+    equal(saved.info(p).stock, Math.ceil((existing + pieces.length) / 4));
     ok(!saved.hasOldOutput(p));
     equal(saved.state.products[p].settled, 0);
     saved.advance(86400);
@@ -466,7 +502,7 @@ test('unversioned, trial, six-product and tiered tray saves migrate paid motors 
         ok(!('held' in next.state.products[0]));
         ok(!('jobs' in next.state));
         w.speed = 12;
-        throws(() => new Factory(legacy), /工厂存档无效/);
+        throws(() => new Factory(legacy), /工坊存档无效/);
     }
 });
 
@@ -487,53 +523,31 @@ test('legacy machines retain their rank on the new price curve across reloading'
     }
 });
 
-test('game migration credits retired lanes and grouped old reservations once, without pickup income', t => {
-    t.mock.method(Date, 'now', () => 200);
-    const saved = JSON.parse(new Game().save()), legacy = old(4);
-    const w = legacy.products[0];
-    w.rank = saved.board[31].level = 4;
-    Object.assign(w, { chanceLevel: 3 });
-    w.held = [4, 0];
-    legacy.jobs.push({ ...legacy.jobs[0], phase: 'pack', duration: 6, left: 3 },
-        { ...legacy.jobs[0], phase: 'queue', line: 1, left: 0, duration: 0 });
+test('the new game never imports legacy production balances into its separate cash wallet', () => {
+    const saved = JSON.parse(new Game().save());
     saved.v = 5;
-    saved.parts = [0,0,0,0,0];
-    saved.factory = legacy;
-    saved.progress.feed = false;
-    saved.progress.storage = saved.progress.shortages = PRODUCTS.map(() => 0);
+    saved.factory = old(4);
     saved.coins = 23;
-    saved.board[16] = { kind: 'souvenir', product: 0, level: 1 };
     const g = new Game(JSON.stringify(saved));
-    ok(!g.loadFailed);
-    equal(g.coins, 16023);
-    ok(!('chanceLevel' in g.factory.state.products[0]));
-    equal(g.factory.totalStock, 11);
-    // Settling a legacy batch must not create collectibles on its own.
-    equal(g.souvenirUnits(0), 1);
-    const reopened = new Game(g.save());
-    equal(reopened.souvenirUnits(0), 1);
-    equal(reopened.nextDropLevel(0), 1);
-    deepStrictEqual(reopened.factory.state, g.factory.state);
-    equal(reopened.coins, 16023);
-    equal(reopened.factory.totalStock, 11);
-    equal(reopened.factory.lineRefund, 0);
-    legacy.jobs.pop();
-    ok(new Game(JSON.stringify(saved)).loadFailed);
+    ok(g.loadFailed);
+    equal(g.coins, 0);
+    equal(g.cash, 0);
+    equal(g.factory.totalStock, 8);
 });
 
 test('restored clocks respect purchased motor levels and a ready junction cannot be left unscheduled', () => {
     const f = supplied(), s = copy(f.state);
     s.feeding!.left = s.feeding!.duration = 60 / 30;
-    throws(() => new Factory(s), /工厂存档无效/);
+    throws(() => new Factory(s), /工坊存档无效/);
     ok(f.apply(0, 'feed'));
     equal(new Factory(f.state).state.feeding!.duration, 2.5);
     f.advance(3);
     const pending = copy(f.state);
     pending.products[0].cooking!.left = pending.products[0].cooking!.duration = 60 / (5 * 1.05);
-    throws(() => new Factory(pending), /工厂存档无效/);
+    throws(() => new Factory(pending), /工坊存档无效/);
     const six = all().state;
     six.spine[1].push({ product: 2, rank: 1, left: 0, duration: SPINE_SLOTS[1] });
-    throws(() => new Factory(six), /工厂存档无效/);
+    throws(() => new Factory(six), /工坊存档无效/);
 });
 
 test('invalid clocks, tracks, duplicates, ranks and reservations are rejected without editing the supplied state', () => {
@@ -555,7 +569,7 @@ test('invalid clocks, tracks, duplicates, ranks and reservations are rejected wi
     ]) {
         const bad = copy(snapshot);
         corrupt(bad);
-        throws(() => new Factory(bad), /工厂存档无效/);
+        throws(() => new Factory(bad), /工坊存档无效/);
     }
     deepStrictEqual(copy(f.state), snapshot);
 });

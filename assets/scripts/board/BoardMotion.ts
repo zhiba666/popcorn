@@ -23,6 +23,8 @@ export function held(x: number, y: number, seconds: number): Pose {
 export class BoardMotion {
     private active = new Map<Item, { start: number; duration: number; at: (age: number) => Pose }>();
 
+    constructor(private readonly cellX = cx, private readonly cellY = cy) {}
+
     get playing() { return this.active.size > 0; }
 
     advance(now: number) {
@@ -40,7 +42,7 @@ export class BoardMotion {
     }
 
     fire(machine: Item, from: number, goods: Item, to: number, now: number, beat = 0) {
-        const x = cx(from), y = cy(from), tx = cx(to), ty = cy(to);
+        const x = this.cellX(from), y = this.cellY(from), tx = this.cellX(to), ty = this.cellY(to);
         this.active.set(machine, {
             start: now, duration: 0.16,
             at(age) {
@@ -69,20 +71,21 @@ export class BoardMotion {
 
     merge(result: Item, to: number, now: number, streak = 0) {
         const bounce = 0.23 + 0.035 * streak;
+        const x = this.cellX(to), y = this.cellY(to);
         this.active.set(result, {
             start: now, duration: 0.26,
             at(age) {
                 const scale = age < 0.11
                     ? mix(0.8, 1 + bounce, Math.sin(age / 0.11 * Math.PI / 2))
                     : 1 + bounce * Math.cos((age - 0.11) / 0.15 * Math.PI) * (0.26 - age) / 0.15;
-                return pose(cx(to), cy(to), scale);
+                return pose(x, y, scale);
             },
         });
     }
 
     land(item: Item, start: Pose, to: number, now: number, kind: 'drop' | 'swap' | 'return') {
         const duration = kind === 'return' ? 0.17 : kind === 'swap' ? 0.15 : 0.13;
-        const x = cx(to), y = cy(to);
+        const x = this.cellX(to), y = this.cellY(to);
         const dx = x - start.x, dy = y - start.y;
         const bend = kind === 'swap' ? 22 / Math.max(1, Math.hypot(dx, dy)) : 0;
         this.active.set(item, {

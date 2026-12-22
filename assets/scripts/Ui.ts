@@ -3,6 +3,26 @@ import type { Paint, Surface } from './Paint';
 export const cocoa = '#59301d', leaf = '#10634f', caramel = '#89471e', ivory = '#fff8df';
 export const ink = '#64361e', honey = '#ffcb56', cream = '#fff6d7', green = '#187765';
 export type Hit = (x: number, y: number, w: number, h: number, run: () => void) => void;
+// Two mint notes with a gold seal. These primitives share one Cocos graphics batch.
+export function cashIcon(p: Paint, x: number, y: number, size: number) {
+    const u = size / 60;
+    const rect = (dx: number, dy: number, w: number, h: number, r: number, colour: string) =>
+        p.box(x + dx * u, y + dy * u, w * u, h * u, r * u, colour);
+    rect(-26, -14, 56, 37, 7, '#63351d');
+    rect(-24, -12, 52, 32, 5, '#56b890');
+    rect(-30, -21, 56, 37, 7, '#64371e');
+    rect(-27, -18, 50, 31, 5, '#adeaa1');
+    rect(-26, -18, 48, 5, 3, '#f5ffda');
+    rect(-25, -15, 46, 26, 4, '#168060');
+    rect(-21, -11, 38, 18, 5, '#56c78c');
+    rect(-17, -11, 30, 3, 1, '#86e7a0');
+    for (const dx of [-23, 13]) rect(dx, -5, 6, 6, 3, '#dcffb4');
+    rect(-14, -14, 24, 24, 12, '#0b654a');
+    rect(-11, -11, 18, 18, 9, '#fff1a2');
+    rect(-8, -8, 12, 12, 6, '#ffb223');
+    rect(-6, -8, 5, 4, 2, '#fffbd0');
+}
+
 const base: Record<Surface, string> = {
     paper: '#fff7df', gold: '#ffca50', mint: '#178267', berry: '#bc4431',
     disabled: '#dec8a2', ledger: '#fff3ce', frame: '#e39a4b', counter: '#a65d31', rail: '#803d21',

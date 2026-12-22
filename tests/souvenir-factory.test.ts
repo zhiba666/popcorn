@@ -27,6 +27,7 @@ test('Dispenser upgrades change the souvenir grade independently per product', (
 
 test('Packing notifies only the live game, once per piece even while stock is held across rank changes', () => {
     const f = new Factory(), receipts: PackedItem[] = [], events: number[][] = [];
+    f.deliverSupplies([64, 64, 0, 0, 0, 0, 0]);
     f.onPacked = (p, rank) => events.push([p, rank]);
     f.apply(0, 'speed');
     f.advance(f.nextArrival(0)! - .01);
@@ -110,8 +111,8 @@ test('Old boosted jobs resume at base speed with the same progress, invalid jobs
     equal(restored.state.packing!.left, 5);
     deepStrictEqual(new Factory(restored.state).state, restored.state);
     saved.state.products[1].cooking!.duration = .123;
-    throws(() => new Factory(saved.state), /工厂存档无效/);
+    throws(() => new Factory(saved.state), /工坊存档无效/);
     for (const souvenirs of [[1], [0, 1, 2, 3, 4, 0], [0, 0, 0.5, 0, 0, 0]]) {
-        throws(() => new Factory({ ...f.state, souvenirs }), /工厂存档无效/);
+        throws(() => new Factory({ ...f.state, souvenirs }), /工坊存档无效/);
     }
 });

@@ -1,4 +1,4 @@
-import { clamp, Farm, plans, plots, ringDepth, stationVisible, tossSeconds } from './Farm';
+import { clamp, Farm, playerStation, plots, ringDepth, stationVisible, tossSeconds } from './Farm';
 import { farmArt as terrainArt, terrain } from './FarmData';
 import { farmBrush, fieldArt, stationArt } from './FarmFieldArt';
 import type { Game } from '../Game';
@@ -6,7 +6,6 @@ import type { FarmStation, Field, Spot, Worker } from './Farm';
 import { anchored, produce, shadow, spark, sprite } from './FarmSprites';
 import type { Brush } from './FarmSprites';
 import { crops, drawTool, harvestEffects } from './FarmHarvest';
-import { numberText } from '../Paint';
 import { goldRight, tabTop } from '../ui/Navigation';
 import { H, headerY, W, type Viewport } from '../Viewport';
 
@@ -22,23 +21,58 @@ type Decoration=Spot & {frame:string;width:number};
 type Prop=Spot & {id:number|string;size:number;flip?:boolean;job?:Worker;area?:number};
 
 function backpack(p: Brush, game: Game, row?: Viewport['menuRow']) {
-    const farm = game.farm, left = goldRight(game, row) + 16;
+    const farm = game.farm, left = goldRight(game,row) + 16;
     const space = (row ? row.settingsX + 32 : W) - left;
-    const below = space < 130;
-    const w = below ? 156 : Math.min(156, space);
+    const { pack: total, capacity } = farm, full = total >= capacity;
+    // Move a four-digit capacity to the second row if the host capsule leaves too little room.
+    const long = capacity >= 1000;
+    const below = space < (long ? 172 : 130);
+    const w = long ? 172 : below ? 156 : Math.min(172, space);
     const h = row && !below ? 2 * row.radius : 64;
-    const x = below ? 37 : left, y = below ? 122 : headerY;
+    const x = below ? 24 : left, y = below ? 122 : headerY;
     sprite(p, 'farmWood', x + w / 2, y, w, h);
-    const size = Math.min(49, h - 6);
-    if (farm.pack) produce(p, farm.packArea, x + 36, y, size);
-    else sprite(p, basket, x + 36, y, size);
-    p.text(numberText(farm.pack), x + w / 2 + 23, y, 26, paper, true, 'center', w - 76);
+    const contents: number[] = [];
+    for (let i = 0; i < farm.bags.length; i++) if (farm.bags[i]) contents.push(i);
+    const size = Math.min(long ? 35 : 45, h - 10, w * .28);
+    const start = x + size + 13, bar = x + w - 15 - start;
+    if (contents.length === 1) produce(p, contents[0], x + size / 2 + 10, y - 2, size);
+    else sprite(p, basket, x + size / 2 + 10, y - 2, size);
+    p.text(total + '/' + capacity, start + bar / 2, y - 6, long ? 24 : 25,
+        full ? '#ffdf69' : paper, true, 'center', bar + 4);
+    p.box(start, y + 9, bar, 6, 3, '#512812');
+    const fill = bar * Math.min(1, total / capacity);
+    if (fill) p.box(start, y + 9, fill, 6, Math.min(3, fill / 2), full ? '#ffb12d' : '#72e8b1');
+
+    if (contents.length < 2) return;
+    // The receipt appears under the cash balance, and debug can move down
+    // on narrow displays. A short second row keeps both controls clear.
+    const cols = Math.min(4, contents.length), rows = Math.ceil(contents.length / cols);
+    const step = 38, cx = x + w / 2, top = y + h / 2;
+    sprite(p, 'farmToast', cx, top + rows * step / 2 + 5, cols * step + 20, rows * step + 14);
+    contents.forEach((area, i) => {
+        const line = Math.floor(i / cols), count = Math.min(cols, contents.length - line * cols);
+        produce(p, area, cx + (i % cols - (count - 1) / 2) * step, top + (line + .5) * step + 3, 34);
+    });
+}
+
+function upgradeArrow(p:Brush,x:number,y:number,k=1) {
+    // A beveled arrow in the same green as the progress ring.
+    const layer=(tip:number,base:number,half:number,stem:number,end:number,color:string)=>{
+        p.path?.([[x-half*k,y+base*k],[x,y+tip*k],[x+half*k,y+base*k]],color,0);
+        p.box(x-stem*k,y+(base-4)*k,stem*2*k,(end-base+4)*k,4*k,color);
+    };
+    layer(-36,5,37,17,27,'#24523a');
+    layer(-31,1,30,13,22,'#0e9360');
+    layer(-29,-5,25,12,16,'#48dd83');
+    p.path?.([[x-22*k,y-7*k],[x,y-29*k],[x+22*k,y-7*k]],'#90f77d',0);
+    p.path?.([[x-19*k,y-8*k],[x,y-27*k],[x+4*k,y-23*k]],'#e5ffb1',0);
+    p.box(x-9*k,y-4*k,4*k,16*k,2*k,'#abffab');
 }
 
 function stationRing(p:Brush,farm:Farm,s:FarmStation,x:number,y:number,inside:boolean,positions:WeakMap<Worker,Spot>) {
     const field=farm.fields[s.area],a=s.action;
     const width=s.radius*2.23;
-    const pulse=.87+.12*Math.sin(farm.clock*4);
+    const pulse=.87+.12*Math.sin(farm.visualClock*4);
     sprite(p,inside ? stationArt.active : ring,x,y,width,width*ringDepth,inside?1:pulse);
     if (inside) return;
     if(a==='unload') {
@@ -52,18 +86,19 @@ function stationRing(p:Brush,farm:Farm,s:FarmStation,x:number,y:number,inside:bo
         sprite(p,stationArt.basket,x,y+25*clearance,86-19*clearance);
         return;
     }
-    if (a === 'build') {
-        const plan=plans[field.level];
-        if(plan.length===1) {
-            const {material,level}=plan[0];
-            p.art('harvest',60+material*4+level-1,x,y,72);
-        } else {
-            // The final upgrade uses all three material families.
-            p.art('harvest',61,x-23,y-8,47);
-            p.art('harvest',66,x+23,y-8,47);
-            p.art('harvest',71,x,y+10,49);
-        }
-    } else sprite(p,'farmWorker'+(a*2),x,y-4,74);
+    if(a==='build')upgradeArrow(p,x,y);
+    else if(a==='player') {
+        // A framed portrait distinguishes the fixed station from the moving player.
+        p.box(x-46,y-39,77,77,38,'#71411d');
+        p.box(x-44,y-40,73,73,36,'#ffca65');
+        p.box(x-40,y-36,65,65,32,'#226751');
+        p.image('farm16',x-9,y-5,76,60,1,0,false,undefined,[2,0,156,123]);
+        upgradeArrow(p,x+26,y+9,.62);
+    }else {
+        const hired=field.workers.some(w=>w.job===a);
+        sprite(p,'farmWorker'+(a*2),hired?x-9:x,y-4,74);
+        if(hired)upgradeArrow(p,x+27,y+8,.55);
+    }
 }
 
 // Start at twelve o'clock and follow the same projected ellipse as the hit area.
@@ -81,13 +116,9 @@ function progressRing(p:Brush,s:FarmStation,x:number,y:number,ratio:number) {
 }
 
 function farmFeedback(farm: Farm) {
-    const {dwell, lastArrival}=farm;
+    const {dwell}=farm;
     if(dwell?.cargo && dwell.elapsed<=dwell.seconds)return '';
-    if(dwell?.reason)return dwell.reason;
-    if(farm.messageUntil>farm.clock)return farm.message;
-    if(!dwell && !farm.pack && lastArrival?.last && farm.clock-lastArrival.at<1.6)
-        return '卸货完成 · 原料已入库';
-    return '';
+    return farm.messageUntil>farm.visualClock?farm.message:'';
 }
 
 // Released crops follow a world-space arc, so walking away never pulls them back.
@@ -101,7 +132,7 @@ function deliveries(p:Brush,farm:Farm,ox:number,oy:number) {
     }
 }
 function farmer(p: Brush, farm: Farm, x: number, y: number, height: number, width: number) {
-    const {moving,steps,facing,clock} = farm;
+    const {moving,steps,facing,visualClock:clock} = farm;
     const dx = Math.cos(farm.heading), dy = Math.sin(farm.heading);
     const diagonal = Math.abs(dx) > .38 && Math.abs(dy) > .22;
     const side = facing==='left' || facing==='right';
@@ -160,8 +191,14 @@ export class FarmView {
         this.zoom = clamp(this.zoom * factor, .65, 1.9);
     }
 
+    relocate(farm: Farm) {
+        this.dust.length = 0;
+        this.step = farm.steps;
+        this.follow(farm, 0);
+    }
+
     follow(farm: Farm, dt: number) {
-        const { player, clock } = farm;
+        const { player, visualClock:clock } = farm;
         if (this.owner !== farm) {
             this.owner = farm;
             this.zoom = 1;
@@ -215,7 +252,7 @@ export class FarmView {
     }
 
     private drawWorld(p:Brush,farm:Farm,viewWidth:number,height:number,ox:number,oy:number,bleed:number,extraReady:boolean) {
-        const {player, clock:t, fields, station} = farm;
+        const {player, visualClock:t, fields, station} = farm;
         function ground({frame,world:[x,y,w,h]}:{frame:string;world:number[]}) {
             if(x+ox<viewWidth && x+ox+w>0 && y+oy<height && y+oy+h>-bleed)
                 p.image(frame,x+ox+w/2,y+oy+h/2,w,h);
@@ -233,6 +270,25 @@ export class FarmView {
             if(visible(x,y,size))objects.push({id,x,y,size,flip,area});
         }
         function prop({frame,x,y,width}:Decoration) {place(frame,x,y,width)}
+        // Seed from the outer edges, so expanding a field clears its inner
+        // brush without rearranging the shrubs further out.
+        function thicket(edge:number,top:number,width:number,length:number,side:number) {
+            if(width<=0 || edge+ox+width<0 || edge+ox-width>viewWidth)return;
+            let seed=Math.round(edge+top*31);
+            const random=()=>(seed=seed*16807%2147483647)/2147483647;
+            // Leave room for the shifted roots of the odd rows.
+            const limit=width-(side<0?24:7);
+            for(let offset=0;offset<width-48;offset+=110) {
+                for(let y=top+48+random()*34;y<top+length+8;y+=38+random()*57) {
+                    const t=random();
+                    const tree=t>.72 && y>top+124 && width>104;
+                    const frame=tree?'rgTree':t<.2?'rgStone':t<.38?'rgFlowers':'rgBush';
+                    const size=Math.min(limit+14,tree?166:frame==='rgBush'?125:96)*(.66+.34*random());
+                    const x=clamp(offset+random()*Math.min(width,105),size/2-14,limit-size/2);
+                    place(frame,edge+side*x,y,size);
+                }
+            }
+        }
         terrain.borderDecor.forEach(prop);
         if(visible(4550,1920,615)) {
             for(let i=0;i<11;i++)sprite(p,spark,4550+ox+Math.sin(i*31)*150,
@@ -249,7 +305,14 @@ export class FarmView {
             ground(scene.ground[0]);
             ground(scene.ground[1]);
             const showCrops=open && (extraReady || !usesExtraArt(field));
-            if(showCrops)ground(scene.ground[2]);
+            if(showCrops) {
+                const inset=plot.left-scene.plot.left;
+                const trimmed=(scene.plot.cols-plot.cols)*plot.dx;
+                const {frame,world:[x,y,w,h]}=scene.ground[2];
+                ground({frame,world:[x+inset,y,w-trimmed,h]});
+                thicket(left,top,inset,length,1);
+                thicket(left+width,top,trimmed-inset,length,-1);
+            }
             scene.decor.forEach(prop);
             place(house.frame,house.x,house.y,house.width*bump,false,i);
             for(const d of scene.backFence)if(visible(d.x,d.y,d.width))anchored(p,d.frame,d.x+ox,d.y+oy,d.width);
@@ -270,6 +333,8 @@ export class FarmView {
                 if(visible(s.x,s.y,220)&&stationVisible(field,s.action))
                     stationRing(p,farm,s,s.x+ox,s.y+oy,station===s,this.positions);
             }
+            if(i===playerStation.area && visible(playerStation.x,playerStation.y,160))
+                stationRing(p,farm,playerStation,playerStation.x+ox,playerStation.y+oy,station===playerStation,this.positions);
             for(const w of workers) {
                 const spot=this.positions.get(w)??w;
                 if(visible(spot.x,spot.y,94))objects.push({...spot,id:-2,area:i,job:w,size:82});
@@ -301,13 +366,15 @@ export class FarmView {
                 continue;
             }
             if(job && area!==undefined) {
-                const bounce=2.5*Math.sin(t*10+area);
+                const bend=job.actionTime>0 ? (job.job===0 ? .18 : .1) : 0;
+                const tilt=job.right?bend:-bend;
+                const bounce=bend ? 25*bend : 2.5*Math.sin(t*10+area);
                 sprite(p,shadow,X,Y,86,26);
-                sprite(p,'farmWorker'+(job.job*2+Number(bounce>0)),X,Y-37+bounce,size,size,1,0,!job.right);
+                sprite(p,'farmWorker'+(job.job*2+Number(!bend&&bounce>0)),X+tilt*35,Y-37+bounce,size,size,1,tilt,!job.right);
                 if(job.bag) {
-                    const dx=job.right?-30:30;
-                    sprite(p,basket,X+dx,Y-25,38);
-                    produce(p,area,X+dx,Y-43,33);
+                    const dx=(job.right?-30:30)+tilt*35;
+                    sprite(p,basket,X+dx,Y-25+bounce,38);
+                    produce(p,area,X+dx,Y-43+bounce,33);
                 }
                 continue;
             }

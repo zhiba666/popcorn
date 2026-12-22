@@ -22,10 +22,6 @@ export const fieldArt: Record<string, SkinAtlas[string] & { corner?: number }> =
   farmVignette: { page: 'farm-hud', rect: [4, 4, 512, 512] },
   farm36: { page: 'stations', rect: [0, 0, 256, 256] },
   [stationArt.active]: { page: 'stations', rect: [256, 0, 256, 256] },
-  // The construction plans use wooden planks, stone columns and an iron frame.
-  harvest61: { page: 'stations', rect: [0, 256, 128, 128] },
-  harvest66: { page: 'stations', rect: [128, 256, 128, 128] },
-  harvest71: { page: 'stations', rect: [256, 256, 128, 128] },
   [stationArt.basket]: { page: 'stations', rect: [384, 256, 128, 128] },
   rgTurf: { page: 'pasture', rect: [0, 0, 1232, 668], corner: 200 },
   rgCow: { page: 'orchard', rect: [6, 346, 160, 123] },
@@ -110,7 +106,7 @@ export function fieldFrame(id: string, x: number, y: number, w: number, h: numbe
   if (id === 'rgSoil') {
     const bed = beds.find(f => {
       const [left, top, width, height] = f.ground[2].world;
-      return Math.abs(x - left - width / 2) < 1 && Math.abs(y - top - height / 2) < 1;
+      return x >= left && x <= left + width && Math.abs(y - top - height / 2) < 1;
     });
     if (!bed) return;
     const { plot, area } = bed, kind = harvestKinds[area];

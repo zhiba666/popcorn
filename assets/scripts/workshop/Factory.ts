@@ -75,7 +75,7 @@ export interface ProductionLine {
     stored: number;
     merging?: Piece;
     output: Piece[];
-    // Previously packed old grades waiting for the last old item to arrive.
+    // First-grade units held for the last old item, including any unpaired stock.
     settled: number;
 }
 export interface FactoryState {
@@ -153,7 +153,7 @@ export class Factory {
             }
             const savedRates = saved.version === 5 && freePlay === undefined ? V5_RATES : RATES;
             if ((freePlay !== undefined && freePlay !== true) || !this.isValid(savedRates))
-                throw new Error('工厂存档无效');
+                throw new Error('工坊存档无效');
             if (savedRates !== RATES || this.state.souvenirs) this.restoreTimers(savedRates);
             // Restore a stable shape for hot scheduler fields that JSON omits.
             this.state.feeding ??= undefined;
@@ -190,7 +190,7 @@ export class Factory {
         this.schedule();
     }
 
-    private openingSupplies() { return [64, 64, 0, 0, 0, 0, 0]; }
+    private openingSupplies() { return crops.map(() => 0); }
 
     deliverSupplies(load: readonly number[]) {
         const stock = this.state.supplies;
@@ -221,7 +221,7 @@ export class Factory {
         const retime = (job: Timer | undefined, device: Motor, level: number, stars = 0) => {
             if (!job) return;
             const setting = cycleSetting(job, savedRates[device], level, stars, device === 'merge');
-            if (!setting) throw new Error('工厂存档无效');
+            if (!setting) throw new Error('工坊存档无效');
             if (savedRates === RATES && !setting.bonus) return;
             const duration = 60 / RATES[device][setting.tier];
             job.left = Math.min(1, job.left / job.duration) * duration;
@@ -264,21 +264,40 @@ export class Factory {
             w.merging && w.merging.rank < w.rank || w.output.length && w.output[0].rank < w.rank);
     }
 
-    // Reserve one finished slot as soon as the first ingredient is fed.
-    // A partial recipe can ALWAYS request its remaining ingredients, even
-    // when that slot is the last one. Old output rounds together only once.
-    private reserved(p: Product, extra = 0) {
-        const { products, feeding, packing } = this.state, w = products[p];
-        const recipe = ingredients(w.rank);
-        const raw = w.raw.length + w.stored + Number(w.fed) + Number(!!w.cooking)
-            + Number(feeding?.product === p) + extra;
+    // An item has a fixed grade from the start of its chamber cycle.
+    private outputUnits(p: Product) {
+        const { products, packing } = this.state, w = products[p];
         let made = w.settled;
         if (packing?.product === p) made += ingredients(packing.rank);
         for (const belt of this.state.spine)
             for (const item of belt) if (item.product === p) made += ingredients(item.rank);
         if (w.merging) made += ingredients(w.merging.rank);
         for (const item of w.output) made += ingredients(item.rank);
-        return Math.ceil(made / recipe) + Math.ceil(raw / recipe);
+        return made;
+    }
+
+    // Whole pairs are available immediately. Until the last old item arrives,
+    // keep the odd unit at its original value even across further promotions.
+    promotion(p: Product) {
+        const w = this.state.products[p], made = this.outputUnits(p);
+        if (!made) return { stock: Math.ceil(w.stock / 2), settled: 0, pending: 0 };
+        const remainder = (w.stock % 2) * ingredients(w.rank);
+        return {
+            stock: Math.floor(w.stock / 2),
+            settled: w.settled + remainder,
+            pending: Math.ceil((made + remainder) / ingredients(w.rank + 1)),
+        };
+    }
+
+    // Reserve one finished slot as soon as the first ingredient is fed.
+    // A partial recipe can ALWAYS request its remaining ingredients, even
+    // when that slot is the last one. Old output rounds together only once.
+    private reserved(p: Product, extra = 0) {
+        const { products, feeding } = this.state, w = products[p];
+        const recipe = ingredients(w.rank);
+        const raw = w.raw.length + w.stored + Number(w.fed) + Number(!!w.cooking)
+            + Number(feeding?.product === p) + extra;
+        return Math.ceil(this.outputUnits(p) / recipe) + Math.ceil(raw / recipe);
     }
 
     private wantsFeed(p: Product, legacySlots = 0) {
@@ -662,7 +681,7 @@ export class Factory {
         return { cost, max, detail };
     }
 
-    /** The game checks the wallet, orders, seals and board before committing. */
+    /** The game checks the wallet, seals and board before committing. */
     apply(p: Product, k: Upgrade): boolean {
         const w = this.state.products[p];
         if (!w || this.quote(p, k).max) return false;
@@ -677,12 +696,13 @@ export class Factory {
             case 'merge': ++w.mergeSpeed; break;
             case 'feed': ++this.state.feed; break;
             case 'pack': ++this.state.pack; break;
-            case 'rank':
-                // Only stock changes immediately. Loose pieces and a partial
-                // chamber remain base pieces. Running cycles keep their grade.
+            case 'rank': {
+                const projected = this.promotion(p);
+                w.stock = projected.stock;
+                w.settled = projected.settled;
                 ++w.rank;
-                w.stock = Math.ceil(w.stock / 2);
                 break;
+            }
             case 'capacity': ++w.capacityLevel; break;
             default: return false;
         }

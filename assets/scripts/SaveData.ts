@@ -1,13 +1,15 @@
-import { initialBoard, materials, maxGoodsLevel, orders, regularCount } from './Config';
-import type { Item } from './Config';
+import type { Farm } from './farm/Farm';
+import {
+    initialBoard, materials, maxGoodsLevel, orders, processingLevel, processingSize, regularCount, warehouseCapacity,
+} from './Config';
+import type { Item, Processing } from './Config';
+import { canStore } from './board/BoardRules';
 import { Collections } from './collections/Collections';
 import type { CollectionSave } from './collections/Collections';
-import { Farm } from './farm/Farm';
-import type { LegacyFarmSave, Wallet } from './farm/Farm';
-import { followsChain, requirements } from './orders/OrderProgress';
+import { followsChain } from './orders/OrderProgress';
 import type { Progress } from './orders/OrderProgress';
-import { Factory, PRODUCTS, regularRank } from './workshop/Factory';
-import type { FactorySave, Product } from './workshop/Factory';
+import { Factory, PRODUCTS } from './workshop/Factory';
+import type { FactorySave } from './workshop/Factory';
 
 export type Save = {
     collection?: CollectionSave;
@@ -15,28 +17,24 @@ export type Save = {
     factory: FactorySave;
     board: (Item | null)[];
     coins: number;
-    parts?: number[]; // Only pre-v6 saves have this field.
+    cash: number;
     done: string[];
     sound: boolean;
     music: boolean;
-} & (
-    | { v: 7; progress: Progress; farm: ReturnType<Farm['snapshot']>; depot: number[][] }
-    | { v: 6; progress: Progress; farm: LegacyFarmSave; depot: number[][] }
-    | { v: 1 }
-    | { v: 2 | 5; progress: Progress & { lateParts?: boolean; feastGranted?: boolean } }
-    | { v: 3; progress: { trialParts?: boolean } }
-    | { v: 4; progress: Progress & { graduated?: boolean; lateParts?: boolean; feastGranted?: boolean } }
-);
+    v: 8;
+    farm: ReturnType<Farm['snapshot']>;
+    warehouse: Item[];
+    processing: Processing;
+    depot: number[][];
+    progress: Progress;
+};
 
 function unsigned(value: number): boolean {
     return Number.isSafeInteger(value) && value >= 0;
 }
 
 function validProgress(data: Save, factory: Factory): boolean {
-    if (data.v === 1) return true;
     if (!data.progress || typeof data.progress !== 'object' || Array.isArray(data.progress)) return false;
-    const optionalFlag = (v?: boolean) => v === undefined || typeof v === 'boolean';
-    if (data.v === 3) return optionalFlag(data.progress.trialParts);
     const p = data.progress;
     if (p.issued !== undefined && (!p.issued || typeof p.issued !== 'object' || Array.isArray(p.issued) ||
         !Object.entries(p.issued).every(([id, levels]) => {
@@ -45,50 +43,50 @@ function validProgress(data: Save, factory: Factory): boolean {
                 levels.every((l, i) => unsigned(l) && l >= order.needs[i].level &&
                     l <= Math.max(order.needs[i].level, factory.state.products[order.needs[i].product].rank));
         }))) return false;
-    return (p.orderBook === undefined || p.orderBook === 2 || p.orderBook === 3)
-        && (p.openThrough === undefined || (unsigned(p.openThrough) && p.openThrough < PRODUCTS.length));
+    return true;
 }
 
-function migrateOrderBook(data: Save): Progress {
-    if (data.v === 1) return {};
-    if (data.v === 3) {
-        const { feed, pack, products } = data.factory;
-        const invested = feed || pack || products.some((w, p) =>
-            w.speed || w.capacityLevel || w.rank > 1 || ('held' in w ? w.held.length > (p === 0 ? 1 : 0) : w.mergeSpeed || (w.open && p !== 0)));
-        if (!data.done.length && !invested) return { orderBook: 3 };
-        return {};
+// A customer supplies the entire batch, even for products whose dispenser is still locked.
+function validProcessing(batch: Processing): boolean {
+    if (!batch || !unsigned(batch.product) || batch.product >= PRODUCTS.length || !Array.isArray(batch.cells))
+        return false;
+    if (batch.cells.length === 0) return true;
+    if (batch.cells.length !== processingSize ** 2) return false;
+    let units = 0;
+    for (const item of batch.cells) {
+        if (item === null) continue;
+        if (item.kind !== 'goods' || item.product !== batch.product ||
+            !unsigned(item.level) || item.level < 1 || item.level > processingLevel) return false;
+        units += 2 ** (item.level - 1);
     }
-    // Copy only order state. Old saves may contain unrelated, retired flags.
-    const { issued, openThrough, orderBook } = data.progress;
-    const progress: Progress = { issued, openThrough, orderBook };
-    if (data.v === 4 && !data.progress.lateParts && (data.progress.graduated === false || orderBook === 2)
-        && data.done.every(id => orders.some(o => o.id === id && o.stage < 2)))
-        progress.orderBook = 3;
-    return progress;
+    return units === processingSize ** 2;
 }
 
 function validSave(data: Save, factory: Factory): boolean {
-    const hasFarm = data.v === 6 || data.v === 7;
-    if (![1, 2, 3, 4, 5, 6, 7].includes(data.v) || !validProgress(data, factory)
-        || !data.factory || !unsigned(data.at) || !unsigned(data.coins) || !unsigned(data.coins + factory.lineRefund)
+    if (data.v !== 8 || data.factory?.version !== 6 || !data.factory.supplies || !validProgress(data, factory) || !validProcessing(data.processing)
+        || !unsigned(data.at) || !unsigned(data.coins) || !unsigned(data.cash)
         || typeof data.music !== 'boolean' || typeof data.sound !== 'boolean'
-        || (!hasFarm && (!Array.isArray(data.parts) || data.parts.length!==5 || !data.parts.every(unsigned)))
-        || (hasFarm && (!('supplies' in data.factory) || !Array.isArray(data.depot) ||
-            !data.farm || (data.v === 7) !== (data.farm.v === 6) ||
-            data.depot.length!==materials.length || !data.depot.every((r,i)=>Array.isArray(r) &&
-                r.length===materials[i].length && r.every(unsigned))))
+        || !Array.isArray(data.depot) || data.depot.length !== materials.length
+        || !data.depot.every((row, i) => Array.isArray(row) && row.length === materials[i].length && row.every(unsigned))
         || !Array.isArray(data.done) || data.done.length > orders.length) return false;
 
     const original = initialBoard();
     if (!Array.isArray(data.board) || data.board.length !== original.length) return false;
+    if (!Array.isArray(data.warehouse) || data.warehouse.length > warehouseCapacity ||
+        !data.warehouse.every(item => item && canStore(item))) return false;
     const products = PRODUCTS.map(p => factory.info(p));
-    if (data.done.length < regularCount && products.some(w => w.rank > regularRank)) return false;
     const sources = PRODUCTS.map(() => 0);
-    for (let i = 0; i < data.board.length; i++) {
-        const item = data.board[i];
+    const pieces = data.board.concat(data.warehouse);
+    let warehouses = 0, processors = 0;
+    for (let i = 0; i < pieces.length; i++) {
+        const item = pieces[i];
         if (item === null) continue;
-        if (item.kind === 'building') {
-            if (!hasFarm || !unsigned(item.product) || !unsigned(item.level) || !materials[item.product]?.[item.level-1]) return false;
+        if (item.kind === 'warehouse' || item.kind === 'processor') {
+            if (item.product !== 0 || item.level !== 1) return false;
+            if (item.kind === 'warehouse') warehouses++;
+            else processors++;
+        } else if (item.kind === 'building') {
+            if (!unsigned(item.product) || !unsigned(item.level) || !materials[item.product]?.[item.level-1]) return false;
         } else if (item.kind === 'seal') {
             const seal = original[i];
             if (seal?.kind !== 'seal' || item.product !== seal.product || item.level !== seal.level) return false;
@@ -103,8 +101,9 @@ function validSave(data: Save, factory: Factory): boolean {
             } else if (item.kind !== 'goods') return false;
         }
     }
+    if (warehouses !== 1 || processors !== 1) return false;
     if (PRODUCTS.some(p => sources[p] !== Number(products[p].open)
-        || (products[p].open && requirements(p, data.done).some(r => !r.met)))) return false;
+        || (products[p].open && p > 0 && !products[p - 1].open))) return false;
     return data.done.every((id, i) => {
         const order = orders.find(o => o.id === id);
         return order && (order.stage === PRODUCTS.length ? i >= regularCount : products[order.stage].open)
@@ -115,37 +114,12 @@ function validSave(data: Save, factory: Factory): boolean {
 
 export function readSave(raw: string) {
     const data: Save = JSON.parse(raw);
+    if (data?.v !== 8) throw new Error('游戏存档版本不匹配');
     const factory = new Factory(data.factory);
     const collection = new Collections(data.collection);
-    if (!validSave(data, factory) || data.collection === null || !collection.restore(factory, data.board)) {
+    if (!validSave(data, factory) || data.collection === null ||
+        !collection.restore(factory, data.board.concat(data.warehouse))) {
         throw new Error('游戏存档无效');
     }
     return { data, factory, collection };
-}
-
-export function restoredProgress(data: Save, nextProduct?: Product): Progress {
-    const progress = migrateOrderBook(data);
-    // Check the saved book before migration so previously visible customers stay available.
-    const beforeWaves = data.v === 1 || data.v === 2 || data.v === 3 || data.progress.orderBook !== 3;
-    if (beforeWaves && progress.openThrough === undefined)
-        progress.openThrough = Math.max(0, (nextProduct ?? PRODUCTS.length) - 1);
-    return progress;
-}
-
-export function restoreFarm(data: Save | undefined, demo: string | null | undefined, wallet: Wallet, depot: number[][]) {
-    if (data?.v === 6 || data?.v === 7)
-        return { farm: Farm.load(data.farm, wallet), depot: data.depot, importedFarm: false };
-    let farm = new Farm(wallet);
-    let importedFarm = false;
-    if (demo) {
-        try {
-            farm = Farm.fromDemo(demo, wallet);
-            importedFarm = true;
-        } catch {
-            farm.say('旧农庄未能读取，原存档仍保留');
-        }
-    }
-    // Pre-v6 saves have deliveries but no depot. Backfill once, without paying for orders again.
-    if (data) for (const o of orders) if (data.done.includes(o.id)) depot[o.material][0] += o.amount;
-    return { farm, depot, importedFarm };
 }

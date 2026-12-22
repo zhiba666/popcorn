@@ -53,15 +53,10 @@ export function drawCustomerBook(dialog: Dialog, g: Game, actions: BookActions) 
     p.box(84, footer, 581, 163, 24, '#fbe3ac');
     const goal = machineGoal(g);
     if (goal && next !== undefined) {
-        const route = goal.routes.find(r => r.left);
         machineArt(p, next, 151, footer + 54, 98);
         p.text('下一台  ·  ' + names[next] + '机', 216, footer + 54, 28, ink, true, 'left', 263);
         p.text(machineProgress(goal), 375, footer + 122, 24, green, true, 'center', 539);
-        button(p, hit, route ? '看订单' : '去工厂', 494, footer + 21, 152, 62, () => {
-            if (!route) actions.workshop();
-            else if (route.code) chain(codes.indexOf(route.code));
-            else actions.orders();
-        }, true, 24);
+        button(p, hit, '工坊', 494, footer + 21, 152, 62, actions.workshop, true, 24);
     } else {
         const n = g.done.length - regular;
         portrait(p, party, 131, footer + 42, 86);

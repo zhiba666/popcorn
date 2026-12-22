@@ -1,7 +1,12 @@
 export type Item = {
-    kind: 'source' | 'goods' | 'seal' | 'souvenir' | 'building';
+    kind: 'source' | 'goods' | 'seal' | 'souvenir' | 'building' | 'warehouse' | 'processor';
     product: number;
     level: number;
+};
+
+export type Processing = {
+    product: number;
+    cells: (Item | null)[]; // Empty until accepted, then a dedicated board for this batch.
 };
 
 export type Order = {
@@ -25,16 +30,20 @@ export const materials = [
 ];
 export const columns = 7;
 export const center = 31;
+export const warehouseCapacity = 5;
+export const processingSize = 4;
+export const processingLevel = 5;
+export const processingReward = 200;
 export const holdDelay = 0.25;
 export const holdInterval = 0.08;
 
-// Product indices follow the factory unlock order. A dot is an open cell.
+// Product indices follow the dispenser unlock order. A dot is an open cell.
 const layout = [
     '原6 原6 原7 焦3 球3 焦6 焦6',
     '焦5 焦3 焦1 焦2 球3 球2 球5',
     '原5 原1 .  .  .  球1 焦7',
     '夹6 原2 .  .  .  棒1 棒5',
-    '夹6 原3 .  发 .  棒2 球6',
+    '夹6 原3 台 发 仓 棒2 球6',
     '夹7 原3 .  .  .  棒3 球6',
     '薄6 夹1 .  .  .  棒3 球7',
     '夹5 夹2 夹3 薄2 薄1 薄3 薄5',
@@ -45,21 +54,13 @@ export function initialBoard(): (Item | null)[] {
     return layout.join(' ').split(/\s+/).map((cell): Item | null => {
         if (cell === '.') return null;
         if (cell === '发') return { kind: 'source', product: 0, level: 1 };
+        if (cell === '仓') return { kind: 'warehouse', product: 0, level: 1 };
+        if (cell === '台') return { kind: 'processor', product: 0, level: 1 };
         return { kind: 'seal', product: '原焦球棒薄夹'.indexOf(cell[0]), level: Number(cell[1]) };
     });
 }
 
-// Rewards are indexed by the actual level of the newly created item or star.
-// Rank-ups preserve the income of the merges they skip.
-export const fireGold = [0, 1, 10, 28, 80, 225, 650, 1800];
-export const mergeGold = [0, 0, 2, 6, 18, 54, 162, 400, 1000, 2400, 6000, 15000, 37500];
-export const maxGoodsLevel = mergeGold.length - 1;
-export const starGold = [0, 100, 300, 1000, 3000, 8000];
-// Preserve the opening five customers' rewards when extending their chains.
-export function starReward(code: string, stars: number): number {
-    return stars === 1 && ['R', 'B', 'D', 'F', 'L'].includes(code) ? 150 : starGold[stars];
-}
-export const productionReward = { customers: 2, seconds: 60 };
+export const maxGoodsLevel = 12;
 const deliveryRates = [900, 900, 1100, 1250, 1500, 1700, 2000];
 
 export const starThresholds = [1, 3, 5, 6, 7];
@@ -97,7 +98,7 @@ function order(id: string, title: string, stage: number, needs: Order['needs']):
     return { id, title, stage, needs, material, amount, gold: deliveryRates[stage] * equivalent };
 }
 
-export const secondOrders: Order[] = [
+const initialOrders: Order[] = [
     order('R1', '东街第一站', 0, [original(6)]),
     order('R2', '晚班搭档', 0, [original(6, 2)]),
     order('R3', '河边慢慢吃', 0, [original(7)]),
@@ -201,22 +202,6 @@ export const secondOrders: Order[] = [
     order('J6', '全街同桌的压轴宴', 6, [original(10), caramel(10), ball(10), stick(10), crisp(10), square(10)]),
 ];
 
-// Retain earlier recipes for players who started with the old order book.
-const priorNeeds: Partial<Record<string, Order['needs']>> = {
-    R6: [original(8), ball(8)], B5: [original(8), caramel(8)],
-    N5: [ball(6), original(6)], H5: [ball(6), caramel(6)],
-    G4: [stick(7), caramel(8)], G5: [stick(6)],
-    G6: [stick(8), caramel(8)], L6: [caramel(10), ball(9)],
-    T7: [stick(7), original(6)], G7: [stick(7), caramel(6)],
-    B6: [original(9), caramel(9)], D7: [stick(9), original(10)],
-    L7: [caramel(10), crisp(10)], H7: [ball(10), caramel(10)],
-    U8: [crisp(9, 2), original(9)], V7: [crisp(9), caramel(10)],
-    V8: [crisp(10, 2), caramel(8)], Q6: [square(8), original(9)],
-    Q8: [square(9), original(10)], Q9: [square(10, 2), original(9)],
-};
-export const priorOrders = secondOrders.map(o =>
-    order(o.id, o.title, o.stage, priorNeeds[o.id] ?? o.needs));
-
 // Each wave only adds orders. The normal customer chain is still checked
 // separately. A player can follow either host without clearing the other one.
 export const arrivals: { stage: number; after: string[]; ids: string[] }[] = [
@@ -238,6 +223,6 @@ for (const wave of arrivals) {
 }
 export function orderWave(id: string) { return waveById.get(id) ?? 0; }
 
-export const orders = secondOrders.slice().sort((a, b) => Math.max(1, a.stage) - Math.max(1, b.stage) || orderWave(a.id) - orderWave(b.id));
+export const orders = initialOrders.slice().sort((a, b) => Math.max(1, a.stage) - Math.max(1, b.stage) || orderWave(a.id) - orderWave(b.id));
 
 export const regularCount = orders.filter(o => o.stage < productNames.length).length;

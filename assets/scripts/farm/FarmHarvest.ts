@@ -62,6 +62,7 @@ function treeReaction(p:Brush,id:string,x:number,y:number,size:number,alpha:numb
 export function crops(p:Brush,farm:Farm,field:Field,area:number,ox:number,oy:number,top:number,bottom:number,width=W) {
     const {plot,plants}=field, {player,clock}=farm, crop=terrain.fields[area].crop;
     const sparse=plot.dx>100;
+    const firstCol=Math.round((plot.left-terrain.fields[area].plot.left)/plot.dx);
     const start=Math.max(0,Math.ceil((top-oy-plot.top-16)/plot.dy));
     const end=Math.min(plot.rows,Math.floor((bottom-oy-plot.top+crop.width+18)/plot.dy)+1);
     for(let row=start;row<end;row++)for(let col=0;col<plot.cols;col++) {
@@ -69,7 +70,7 @@ export function crops(p:Brush,farm:Farm,field:Field,area:number,ox:number,oy:num
         if(x>width+crop.width)break;
         const left=Math.max(0,a.readyAt-clock);
         const distant=Math.abs(a.y-player.y)>150 || Math.abs(a.x+plot.dx*1.5-player.x)>270;
-        if(!sparse && col%4===0 && col+3<plot.cols && distant && (!left || left>8)) {
+        if(!sparse && (firstCol+col)%4===0 && col+3<plot.cols && distant && (!left || left>8)) {
             const cut=left>0;
             let same=true;
             for(let n=1;n<4;n++)if(cut?plants[j+n].readyAt<=clock+8:plants[j+n].readyAt>clock)same=false;
@@ -83,13 +84,13 @@ export function crops(p:Brush,farm:Farm,field:Field,area:number,ox:number,oy:num
             }
         }
         if(x < -crop.width)continue;
-        const mix=variation(row,col);
+        const mix=variation(row,firstCol+col);
         const near=Math.abs(a.y-player.y)<147 && Math.abs(a.x-player.x)<159;
-        const elapsed=plot.grow-left;
+        const elapsed=a.cycle-left;
         if(sparse) {
             const cow=plot.kind==='milk';
-            const px=x+(cow?Math.sin(row*43+col*7)*11:0);
-            const py=y+(cow?Math.sin(col*71+row*4)*7+Math.sin(clock*2+j)*2:0);
+            const px=x+(cow?Math.sin(row*43+(firstCol+col)*7)*11:0);
+            const py=y+(cow?Math.sin((firstCol+col)*71+row*4)*7+Math.sin(farm.visualClock*2+j)*2:0);
             const size=crop.width*(1+mix*(cow ? .1 : .052));
             const covers=player.y<a.y && a.y-player.y<size && Math.abs(player.x-a.x)<size*.52;
             const alpha=covers ? .44 : left ? crop.cutOpacity : 1;
@@ -99,7 +100,7 @@ export function crops(p:Brush,farm:Farm,field:Field,area:number,ox:number,oy:num
                 cowReaction(p,px,py,size,covers?alpha:1-(1-alpha)*fade,mix<0,elapsed);
             } else if(!cow && elapsed<flightSeconds) treeReaction(p,crop.cut,px,py,size,alpha,mix<0,elapsed);
             else anchored(p,left?crop.cut:crop.ripe,px,py,size,alpha,0,mix<0);
-            if(cow&&!left) {
+            if(cow&&!left&&!a.ground) {
                 produce(p,area,x+milkOffset.x,y+milkOffset.y,33);
             }
         } else if(left) {
@@ -110,11 +111,40 @@ export function crops(p:Brush,farm:Farm,field:Field,area:number,ox:number,oy:num
                 anchored(p,crop.cut,x,y,crop.cutWidth*(1-.14*pulse),1,.12*pulse,!!(col%2));
             } else anchored(p,crop.cut,x,y,crop.cutWidth,crop.cutOpacity,0,!!(col%2));
         } else {
-            const sway=plot.kind==='wheat' ? .14*Math.sin(clock*4-col*.7-row*.4) :
-                near ? Math.sin(clock*3+j)*.032 : 0;
+            const sway=plot.kind==='wheat' ? .14*Math.sin(farm.visualClock*4-col*.7-row*.4) :
+                near ? Math.sin(farm.visualClock*3+j)*.032 : 0;
             anchored(p,crop.ripe,x,y,crop.width,1,sway,!!(col%2));
         }
     }
+    // Draw after the whole canopy, including four-plant strips. Group shadows
+    // separately so a full field does not swap sprite sheets at every plant.
+    const last = end * plot.cols;
+    for(const shadows of [true,false])for(let i=start*plot.cols;i<last;i++) {
+        const plant=plants[i];
+        if(!plant.ground)continue;
+        const x=plant.x+ox,y=plant.y+oy;
+        if(x < -90 || x>width+34 || y>bottom+104)continue;
+        const size=dropSize(area,plant.ground);
+        if(shadows) {
+            sprite(p,shadow,x,y+1,size*1.26,size*.41);
+            continue;
+        }
+        const age=clock+plant.cycle-plant.readyAt;
+        const base=y-size*.36;
+        if(age<.38) {
+            const milk=plot.kind==='milk';
+            const from=milk ? milkOffset.y : sparse ? -76 : -34;
+            const u=clamp(age/.23,0,1);
+            const hop=age<.23?4*u*(1-u)*(sparse?12:22):7*Math.sin(Math.PI*(age-.23)/.15);
+            produce(p,area,x+(milk?milkOffset.x:0)*(1-u),base+(y+from-base)*(1-u*u)-hop,size);
+        } else produce(p,area,x,base,size);
+    }
+}
+
+// A pile remains a single ingredient even after several growth cycles.
+function dropSize(area:number,count=1) {
+    const limit=Math.min(54,terrain.fields[area].plot.dy+1);
+    return limit * (count === 1 ? .76 : count === 2 ? .9 : 1);
 }
 
 export function drawTool(p: Brush, farm: Farm, x: number, y: number) {
@@ -134,12 +164,22 @@ export function drawTool(p: Brush, farm: Farm, x: number, y: number) {
     sprite(p,scythe,x+ca*d,y+sa*d,reach,reach,fade,angle+(forward?Math.PI:0),forward);
 }
 
-// A pickup remains in world space until it flies to the moving basket. All
-// extra berries, nuts and chaff below are decorative, never inventory events.
+// Each pickup stays in world space until it flies to the moving basket.
 function fly(p:Brush,area:number,bag:Spot,x:number,y:number,t:number,size:number,lift:number,bend:number) {
     if(t<0 || t>=1)return;
     const u=t*t, arc=4*t*(1-t);
     produce(p,area,x+(bag.x-x)*u+bend*arc,y+(bag.y-y)*u-lift*arc,size*(1-.49*u));
+}
+
+// Newly collected produce touches down at the plant before the basket pulls it in.
+function collect(p:Brush,r:Reward,bag:Spot,x:number,y:number,delay:number,size:number,
+                 height:number,rise:number,lift:number,bend:number) {
+    const age=r.age-delay, fall=.17, base=y-size*.36;
+    if(age<0)return;
+    if(age<fall) {
+        const u=age/fall;
+        produce(p,r.area,x,base-(height-size*.36)*(1-u*u)-4*rise*u*(1-u),size);
+    }else fly(p,r.area,bag,x,base,(age-fall)/(flightSeconds-delay-fall),size,lift,bend);
 }
 
 function stalks(p:Brush,r:Reward,x:number,y:number,bag:Spot,seed:number) {
@@ -171,7 +211,7 @@ function stalks(p:Brush,r:Reward,x:number,y:number,bag:Spot,seed:number) {
             if(u<.45)sprite(p,spark,x-dx,y-19,26,26,1-u/.45,seed);
         }
     }
-    fly(p,r.area,bag,x,y-(cane?43:30),age/.43,wheat?32:30,wheat?62:45,seed*23);
+    collect(p,r,bag,x,y,delay,dropSize(r.area),cane?43:30,wheat?28:16,wheat?62:45,seed*23);
 }
 
 function milk(p:Brush,r:Reward,x:number,y:number,bag:Spot) {
@@ -184,7 +224,7 @@ function milk(p:Brush,r:Reward,x:number,y:number,bag:Spot) {
     if(u<1) {
         produce(p,r.area,px,py,size);
         sprite(p,spark,px+19+u*12,py-13,18,18,Math.sin(Math.PI*u),u*2);
-    }else fly(p,r.area,bag,px,py,(r.age-.18)/(flightSeconds-.18),size,16,-23);
+    }else collect(p,r,bag,px,y,.18,size,145,0,32,-23);
 }
 
 function orchard(p:Brush,r:Reward,x:number,y:number,bag:Spot,seed:number) {
@@ -195,27 +235,24 @@ function orchard(p:Brush,r:Reward,x:number,y:number,bag:Spot,seed:number) {
     const [width,height]=cropSizes[crop.ripe];
     const scale=crop.width*(1+mix*.052)/width;
     const fruit=nut?nutClusters:cocoaPods, jointY=nut?123:118;
-    // Nuts fall from both sides of the crown and skip off the ground.
-    // Cocoa hangs from the branch a little longer and drops in a heavier arc.
-    for(let i=0;i<fruit.length;i++) {
-        const [cx,cy]=fruit[i];
-        const dir=i===2?seed*.5:side*Math.sign(cx-80);
-        const delay=nut ? i*.035 : .085+i*.033;
-        // Follow the branch only up to release, then keep its last position.
-        const angle=crownAngle(nut,Math.min(r.age,delay));
-        const dx=(cx-80)*Math.cos(angle)-(cy-jointY)*Math.sin(angle);
-        const dy=(cx-80)*Math.sin(angle)+(cy-jointY)*Math.cos(angle);
-        const fromY=(height*pivots[crop.ripe][1]-jointY-dy)*scale;
-        const age=Math.max(0,r.age-delay);
-        const fall=nut ? .19 : .21;
-        const u=Math.min(age/fall,1), v=(age-fall)/(flightSeconds-fall-delay);
-        const px=x+side*scale*dx+dir*(nut?13:8)*u;
-        const py=y-fromY+(fromY-12)*u*u;
-        const size=nut?(i===2?22:27):35;
-        if(u<1)produce(p,r.area,px,py,size);
-        else fly(p,r.area,bag,px,py,v,size,nut?42:26,dir*17);
-        if(v>=0 && v<.35)sprite(p,spark,px+dir*12,y-10,19,15,1-v/.35,v*5);
-    }
+    // Vary the attachment point across trees, but drop only one fruit.
+    const index=(Math.round((r.y-plot.top)/plot.dy)+Math.round((r.x-plot.left)/plot.dx))%fruit.length;
+    const [cx,cy]=fruit[index];
+    const dir=index===2?seed*.5:side*Math.sign(cx-80);
+    const delay=nut ? 0 : .085;
+    const angle=crownAngle(nut,Math.min(r.age,delay));
+    const dx=(cx-80)*Math.cos(angle)-(cy-jointY)*Math.sin(angle);
+    const dy=(cx-80)*Math.sin(angle)+(cy-jointY)*Math.cos(angle);
+    const fromY=(height*pivots[crop.ripe][1]-jointY-dy)*scale;
+    const age=Math.max(0,r.age-delay);
+    const fall=nut ? .19 : .21;
+    const u=Math.min(age/fall,1), v=(age-fall)/(flightSeconds-fall-delay);
+    const px=x+side*scale*dx+dir*(nut?13:8)*u;
+    const py=y-fromY+(fromY-12)*u*u;
+    const size=dropSize(r.area);
+    if(u<1)produce(p,r.area,px,py,size);
+    else fly(p,r.area,bag,px,py,v,size,nut?42:26,dir*17);
+    if(v>=0 && v<.35)sprite(p,spark,px+dir*12,y-10,19,15,1-v/.35,v*5);
     if(r.age<.39) {
         const t=r.age/.39;
         sprite(p,leaf,x-side*(30+40*t),y-90+62*t*t,26,21,1-t*t,side*t*4);
@@ -226,6 +263,11 @@ export function harvestEffects(p:Brush,farm:Farm,ox:number,oy:number,bag:Spot,he
     for(const r of farm.rewards) {
         const x=r.x+ox,y=r.y+oy;
         if(x < -170 || x>width+170 || y < -180 || y>height+190)continue;
+        if(r.pickupOnly) {
+            const size=dropSize(r.area);
+            fly(p,r.area,bag,x,y-size*.36,r.age/.34,size,42,0);
+            continue;
+        }
         const seed=Math.sin(r.x*3+r.y*5);
         switch(harvestKinds[r.area]) {
             case 'corn': case 'cane': case 'wheat':
@@ -235,9 +277,7 @@ export function harvestEffects(p:Brush,farm:Farm,ox:number,oy:number,bag:Spot,he
                 milk(p,r,x,y,bag);
                 break;
             case 'berry':
-                fly(p,r.area,bag,x-19,y-25,r.age/.44,30,66+seed*14,-17);
-                fly(p,r.area,bag,x+19,y-21,(r.age-.065)/.44,26,51,19);
-                fly(p,r.area,bag,x,y-13,(r.age-.13)/.44,23,61,seed*12);
+                collect(p,r,bag,x,y,0,dropSize(r.area),25,30,66+seed*14,seed*17);
                 break;
             case 'nut': case 'cocoa':
                 orchard(p,r,x,y,bag,seed);

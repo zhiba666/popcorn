@@ -17,7 +17,7 @@ interface Tickets {
     time: number;
     boardInset: number;
     menuRow: boolean;
-    workshop(): void;
+    dispensers(): void;
     ending(): void;
     deliver(order: Order): void;
 }
@@ -34,7 +34,7 @@ export function drawOrderTickets(p: Paint, g: Game, hit: Hit, view: Tickets) {
                 machineArt(p, goal.product, 110, mid, 124 + lift * .16);
                 p.text('下一台 · ' + names[goal.product] + '机', 204, mid - 31, 27, ink, true, 'left', 328);
                 p.text(machineProgress(goal), 204, mid + 28, 23, green, true, 'left', 328);
-                button(p, hit, '去工厂', 550, mid - 35, 154, 70, view.workshop);
+                button(p, hit, '发射器', 550, mid - 35, 154, 70, view.dispensers);
             } else {
                 portrait(p, codes.indexOf('J'), 135, mid, 147 + lift * .26);
                 p.text('全街同庆', 252, mid - 30, 32, ink, true, 'left');

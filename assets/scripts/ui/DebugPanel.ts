@@ -1,18 +1,22 @@
 import { crops } from '../Config';
 import { applyDebugAction, debugTimes, type DebugAction } from '../DebugActions';
 import { numberText, type Paint } from '../Paint';
+import type { Preset } from '../Game';
 import type { Play } from '../Play';
 import { action, button, cream, divider, green, ink, type Hit } from '../Ui';
 import { coinX, H, headerY, W, type Viewport } from '../Viewport';
 import { frame, type Dialog } from './Dialog';
 
-type Resource = 'coins' | 'supplies';
+type Resource = 'coins' | 'cash' | 'supplies';
 type Area = { x: number; y: number; w: number; h: number; run(): void };
 const contains = (a: Area, x: number, y: number) =>
     x >= a.x && x < a.x + a.w && y >= a.y && y < a.y + a.h;
 
-// One overlay for all three screens. Use the plain stage: the farm can open
-// before any of the shop's dialog textures have been downloaded.
+const stages: [Preset, string][] = [['start', '初期'], ['middle', '中期'], ['late', '后期'], ['party', '庆典']];
+const title = { board: '棋盘调试', factory: '工坊调试', farm: '农庄调试' };
+
+// Each page owns an instance. Draw with primitives so the farm can open
+// its controls even before the shop textures have loaded.
 export class DebugPanel {
     opened = false;
     private areas: Area[] = [];
@@ -20,8 +24,11 @@ export class DebugPanel {
     private crop: number | 'all' = 'all';
     private editor?: { resource: Resource; digits?: string };
     private message = '';
+    private ticket = 0;
+    private pending?: Preset;
+    private currency: 'coins' | 'cash' = 'coins';
 
-    constructor(private readonly play: Play, private readonly viewport: Viewport) {}
+    constructor(private readonly play: Play, private readonly viewport: Viewport, private readonly relocate?: () => void) {}
 
     get capturing() { return this.opened || !!this.pressed; }
 
@@ -60,6 +67,7 @@ export class DebugPanel {
         this.cancel();
         this.areas = [];
         this.editor = undefined;
+        this.pending = undefined;
         this.opened = false;
         this.message = '';
         this.play.dirty = true;
@@ -67,7 +75,7 @@ export class DebugPanel {
 
     private apply(change: DebugAction) {
         this.message = applyDebugAction(this.play.game, change);
-        if (change.kind !== 'coins') {
+        if (change.kind !== 'coins' && change.kind !== 'cash') {
             // Cached arrival times and tracked packages refer to the old production queues.
             this.play.floor.leave();
             if (change.kind === 'time') this.play.packing.clear();
@@ -77,7 +85,7 @@ export class DebugPanel {
 
     private adjust(resource: Resource, amount: number) {
         this.editor = undefined;
-        this.apply(resource === 'coins' ? { kind: resource, amount } : { kind: resource, crop: this.crop, amount });
+        this.apply(resource !== 'supplies' ? { kind: resource, amount } : { kind: resource, crop: this.crop, amount });
     }
 
     render(p: Paint, showEntry: boolean) {
@@ -89,14 +97,18 @@ export class DebugPanel {
             p.box(coinX - 32, y - 14, 64, 29, 12, '#124b44');
             p.text('调试', coinX, y, 21, cream);
             const top = menuRow?.hitTop ?? 2;
-            this.hit(coinX - 38, top, 76, 86 - top, () => { this.opened = true; });
+            this.hit(coinX - 38, top, 76, 86 - top, () => {
+                this.currency = this.play.currentPage === 'factory' ? 'cash' : 'coins';
+                this.opened = true;
+            });
             return;
         }
         const bleed = menuRow?.bleed ?? 0;
         p.box(0, -bleed, W, H + extra + bleed, 0, '#281609ad');
         const draw = () => {
             const dialog = { p, hit: this.hit, close: () => this.close() };
-            if (this.editor) this.drawEditor(dialog, this.editor);
+            if (this.pending) this.confirmPreset(dialog, this.pending);
+            else if (this.editor) this.drawEditor(dialog, this.editor);
             else this.drawMain(dialog);
         };
         if (extra && p.translated) p.translated(extra / 2, draw);
@@ -104,15 +116,20 @@ export class DebugPanel {
     }
 
     private resourceName(resource: Resource) {
-        return resource === 'coins' ? '金币' : this.crop === 'all' ? '全部原料' : crops[this.crop];
+        return resource === 'coins' ? '金币' : resource === 'cash' ? '钞票' : this.crop === 'all' ? '全部原料' : crops[this.crop];
     }
 
     private drawMain(dialog: Dialog) {
         const { p, hit } = dialog, g = this.play.game;
-        const y = frame(dialog, '调试工具', 1040);
-        const section = (dy: number, title: string, value: string) => {
-            p.text(title, 93, y + dy, 29, ink, true, 'left');
-            p.text(value, 657, y + dy, 26, green, true, 'right', 370);
+        const page = this.play.currentPage;
+        const y = frame(dialog, title[page], 1200);
+        const row = (labels: string[], dy: number, run: (index: number) => void, active = -1) => {
+            const step = 580 / labels.length;
+            labels.forEach((text, i) => {
+                const x = 91 + i * step;
+                action(p, text, x, y + dy, step - 12, 64, i === active ? 'mint' : 'gold', 23);
+                hit(x, y + dy, step - 12, 64, () => run(i));
+            });
         };
         const amounts = (resource: Resource, dy: number, steps: number[]) => {
             steps.forEach((n, i) => button(p, hit, '+' + (n >= 10000 ? n / 10000 + '万' : n),
@@ -125,31 +142,76 @@ export class DebugPanel {
             }, true, 23, 'danger');
         };
 
-        section(145, '金币', numberText(g.coins));
-        amounts('coins', 185, [1000, 10000, 100000]);
-        divider(p, 93, y + 294, 564);
-        section(340, '工厂原料', '已选 · ' + this.resourceName('supplies'));
+        row(['金币 ' + numberText(g.coins), '钞票 ' + numberText(g.cash)], 124, i => {
+            this.currency = i ? 'cash' : 'coins';
+        }, this.currency === 'coins' ? 0 : 1);
+        amounts(this.currency, 202, this.currency === 'coins' ? [1000, 10000, 100000] : [10000, 100000, 1000000]);
+        divider(p, 93, y + 289, 564);
+        p.text('原料', 93, y + 321, 26, ink, true, 'left');
+        p.text('成品库存 ' + numberText(g.factory.totalStock) + ' 件', 657, y + 321, 24, green, true, 'right', 380);
         ['全部', ...crops].forEach((name, i) => {
             const crop = i === 0 ? 'all' : i - 1;
-            const x = 91 + i % 4 * 145, top = y + 382 + Math.floor(i / 4) * 108;
+            const x = 91 + i % 4 * 145, top = y + 350 + Math.floor(i / 4) * 89;
             const selected = crop === this.crop;
             const amount = crop === 'all' ? crops.length + ' 种' : numberText(g.factory.state.supplies[crop]);
-            p.box(x, top, 133, 96, 18, selected ? green : '#f5e6c7');
-            p.text(name, x + 66, top + 28, 25, selected ? cream : ink);
-            p.text(amount, x + 66, top + 67, 24, selected ? '#ffe38e' : green, true, 'center', 119);
-            hit(x, top, 133, 96, () => { this.crop = crop; this.message = ''; });
+            p.box(x, top, 133, 80, 18, selected ? green : '#f5e6c7');
+            p.text(name, x + 66, top + 23, 25, selected ? cream : ink);
+            p.text(amount, x + 66, top + 56, 24, selected ? '#ffe38e' : green, true, 'center', 119);
+            hit(x, top, 133, 80, () => { this.crop = crop; this.message = ''; });
         });
-        amounts('supplies', 610, [10, 100, 1000]);
-        divider(p, 93, y + 718, 564);
-        section(764, '时间快进', '成品库存 ' + numberText(g.factory.totalStock) + ' 件');
-        debugTimes.forEach(({ seconds, label }, i) => {
-            const x = 91 + i * 145;
-            action(p, label, x, y + 804, 133, 70, 'gold', 24);
-            hit(x, y + 804, 133, 75, () => this.apply({ kind: 'time', seconds }));
-        });
-        p.box(91, y + 918, 568, 69, 23, '#f5e6c7');
-        p.text(this.message || '调整会保存到当前进度 · 面板打开时暂停计时',
-            375, y + 952, 23, this.message ? green : ink, true, 'center', 540);
+        amounts('supplies', 532, [10, 100, 1000]);
+        if (page === 'board') {
+            const list = g.current();
+            this.ticket = list.length ? this.ticket % list.length : 0;
+            const order = list[this.ticket];
+            row(['补满库存', order ? order.id + '  ▸' : '已完成', '备齐订单'], 628, i => {
+                if (!i) this.apply({ kind: 'refill' });
+                else if (order && i === 1) this.ticket = (this.ticket + 1) % list.length;
+                else if (order) this.apply({ kind: 'prepare', id: order.id });
+            });
+        } else if (page === 'farm') {
+            row(crops.slice(), 628, i => {
+                if (!g.farm.jumpTo(i)) return;
+                this.relocate?.();
+                this.play.persist();
+                this.close();
+            });
+        } else {
+            row(['补齐原料', '补满库存', '全部出库'], 628, i => {
+                if (!i) this.apply({ kind: 'supplies', crop: 'all', amount: 1000 });
+                else this.apply({ kind: i === 1 ? 'refill' : 'dispatch' });
+            });
+        }
+        if (page === 'board') {
+            const order = g.current()[this.ticket];
+            if (order) p.text(order.title, 375, y + 734, 27, ink, true, 'center', 560);
+        } else if (page === 'factory') {
+            const stock = g.factory.state.products.filter(w => w.open).map(w => w.stock);
+            p.text('各线库存   ' + stock.join('   /   '), 375, y + 734, 25, ink, true, 'center', 560);
+        } else {
+            row(['建材各 +10', '补至 512', '各消耗 64'], 705, i =>
+                this.apply({ kind: (['materials', 'restock', 'consume'] as const)[i] }));
+        }
+        divider(p, 93, y + 785, 564);
+        const rates = [1, 4, 16] as const;
+        row(rates.map(rate => rate + '×'), 801, i => this.apply({ kind: 'speed', rate: rates[i] }), rates.indexOf(g.speed));
+        row(debugTimes.map(t => t.label), 879, i => this.apply({ kind: 'time', seconds: debugTimes[i].seconds }));
+        p.text('整局预设', 93, y + 978, 26, ink, true, 'left');
+        row(stages.map(s => s[1]), 1007, i => { this.pending = stages[i][0]; });
+        if (this.message) p.text(this.message, 375, y + 1124, 24, green, true, 'center', 555);
+    }
+
+    private confirmPreset(dialog: Dialog, mode: Preset) {
+        const { p, hit } = dialog;
+        const back = () => { this.pending = undefined; };
+        const y = frame({ ...dialog, close: back }, '切换整局预设', 444);
+        const name = stages.find(s => s[0] === mode)![1];
+        p.text('当前进度将被「' + name + '」预设替换', 375, y + 190, 27, ink);
+        button(p, hit, '取消', 113, y + 301, 244, 76, back);
+        button(p, hit, '确认切换', 390, y + 301, 244, 76, () => {
+            this.close();
+            this.play.restart(mode);
+        }, true, 26, 'danger');
     }
 
     private drawEditor(dialog: Dialog, edit: { resource: Resource; digits?: string }) {
@@ -158,7 +220,7 @@ export class DebugPanel {
         const clear = edit.digits === undefined;
         const y = frame({ ...dialog, close: back }, clear ? '清零' + name + '？' : '增加' + name, clear ? 390 : 820);
         if (clear) {
-            p.text(edit.resource === 'coins' ? '金币余额将变为 0' : '仅清空原料库存，在途货物仍会送达',
+            p.text(edit.resource !== 'supplies' ? name + '余额将变为 0' : '仅清空原料库存，在途货物仍会送达',
                 375, y + 164, 26, ink);
         } else {
             p.box(120, y + 133, 510, 90, 20, '#f5e6c7');
