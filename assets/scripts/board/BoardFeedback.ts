@@ -180,14 +180,14 @@ export class BoardFeedback {
     }
 
     // Send one trail even when two customers could claim the same item.
-    react(p: Paint, plan: OrderPlan, now: number, startX: number, pitch: number, y: number, visible?: string[]) {
+    react(p: Paint, plan: OrderPlan, now: number, slots: { x: number; y: number }[], visible: string[]) {
         let cheer = 0;
         for (const event of this.credits) {
             if (!event.orders.includes(plan.order.id)) continue;
             const row = plan.rows.findIndex(r => r.cells.includes(event.cell));
             if (row < 0) continue;
-            const primary = event.orders.find(id => !visible || visible.includes(id));
-            if (primary === plan.order.id) this.trail(p, event, now, startX + pitch * row, y);
+            const primary = visible.find(id => event.orders.includes(id));
+            if (primary === plan.order.id) this.trail(p, event, now, slots[row].x, slots[row].y);
             const pulse = (now - event.start - .34) / .48;
             if (pulse > 0 && pulse < 1) cheer = Math.max(cheer, Math.sin(Math.PI * pulse));
         }

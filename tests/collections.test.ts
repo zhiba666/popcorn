@@ -448,10 +448,10 @@ test('All 18 entries can be made from rank-six drops; goods merges grant no coin
     }
 });
 
-test('celebration machines never skip a manual discovery or corrupt an unfinished album', t => {
+test('promotions after order completion never skip a manual discovery or corrupt an unfinished album', t => {
     t.mock.method(Date, 'now', () => 100000);
     const g = stockedShop(6, true);
-    g.done = orders.filter(o => o.stage < 6).map(o => o.id);
+    g.done = orders.map(o => o.id);
     ok(g.buy(0, 'rank'));
     equal(g.factory.info(0).rank, 7);
     g.advance(86400);

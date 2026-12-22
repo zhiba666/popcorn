@@ -1,9 +1,9 @@
 import { test } from 'node:test';
 import { deepStrictEqual, equal, ok } from 'node:assert/strict';
-import { Game, orders } from '../assets/scripts/Game';
+import { Game } from '../assets/scripts/Game';
 import { center, initialBoard, materials, maxGoodsLevel } from '../assets/scripts/Config';
 import { emptyNear, previewDrag, visible } from '../assets/scripts/board/BoardRules';
-import { activeWave, currentOrders, regularDone, stars, waveLocked } from '../assets/scripts/orders/OrderProgress';
+import { currentOrders, validOrderProgress } from '../assets/scripts/orders/OrderProgress';
 
 test('board queries preserve row boundaries, nearest-tile tie breaking and drag limits', () => {
     const board = initialBoard();
@@ -28,37 +28,28 @@ test('board queries preserve row boundaries, nearest-tile tie breaking and drag 
     equal(previewDrag(board, 6, 7), 'merge');
 });
 
-test('an alternative host or a later repair opens a wave but keeps customer chains', () => {
-    const progress = {};
-    const done = ['R1', 'R2', 'R3', 'R4', 'F1', 'F2', 'F3', 'H1'];
-    const target = orders.find(o => o.id === 'R5')!;
-    const wave = activeWave(done, 3);
-    deepStrictEqual(wave, { stage: 2, index: 0, total: 2, after: ['N2', 'H2'] });
-    equal(waveLocked(target, wave), true);
-    equal(waveLocked(target, activeWave(done, 4)), false);
-    done.push('H2');
-    const ids = currentOrders(progress, done, 3).map(o => o.id);
-    ok(ids.includes('R5') && ids.includes('H3') && ids.includes('N1'));
-    ok(!ids.includes('H4') && !ids.includes('N3'));
-});
-
-test('stars and regular order count count different milestones', () => {
-    const done = ['N1', 'N2', 'N3', 'N4'];
-    equal(stars(done, 'N'), 3);
-    equal(regularDone([...done, 'J1']), 4);
+test('production lines open three independent customers even when none of the previous group have finished', () => {
+    const done = ['R1', 'R2', 'R3'];
+    ok(validOrderProgress(done, 1));
+    deepStrictEqual(currentOrders(done, 1).map(o => o.id), ['R4', 'B1', 'D1']);
+    deepStrictEqual(currentOrders(done, 2).map(o => o.id), ['R4', 'B1', 'D1', 'F1', 'L1', 'A1']);
+    done.push('F1');
+    equal(validOrderProgress(done, 1), false);
+    equal(validOrderProgress(done, 2), true);
 });
 
 test('the fresh save namespace rejects legacy payloads and incorrect balances', () => {
     const data = JSON.parse(new Game().save());
-    equal(data.v, 8);
-    for (const change of [{v: 7}, {coins: -1}, {cash: -1}, {cash: 0.3}, {at: -10}, {cash: 2 ** 54}])
+    equal(data.v, 9);
+    for (const change of [{v: 7}, {v: 8}, {coins: -1}, {cash: -1}, {cash: 0.3}, {at: -10}, {cash: 2 ** 54}])
         ok(new Game(JSON.stringify({ ...data, ...change })).loadFailed);
 });
 
-test('invalid issued recipes, source ranks and missing predecessors still reject the save', () => {
+test('invalid customer progress and inconsistent source ranks still reject the save', () => {
     const data = JSON.parse(new Game().save());
     const invalid = (changes: object) => new Game(JSON.stringify({ ...data, ...changes })).loadFailed;
-    equal(invalid({ progress: { issued: { R1: [99] } } }), true);
+    for (const done of [['R1', 'R1'], ['F1'], ['R11'], ['R1', 'R3'], ['B1', 'R10'], ['X1']])
+        ok(invalid({ done }), JSON.stringify(done));
     equal(invalid({ done: ['R2'] }), true);
     data.board[center].level++;
     equal(invalid({}), true);

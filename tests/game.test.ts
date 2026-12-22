@@ -19,7 +19,9 @@ function make(g: Game, product: Product, level: number): number {
         // Wait for real harvest, transport and manufacturing when a line runs out.
         for (let i = 0; !g.factory.info(product).stock; ++i) {
             ok(i < 40, 'No replenishment on line ' + product);
-            g.advanceTime(120);
+            if (g.factory.info(product).rank >= 6 && g.supplies[0] > 64 && g.supplies[product + 1] > 64)
+                g.factory.advance(1800);
+            else g.advanceTime(120);
         }
         // Make room with a real manual merge when bonus pieces fill the board.
         if (!g.board.includes(null)) {
@@ -94,20 +96,19 @@ test('a fresh shop accepts any available customer and allows immediate board ope
     for (let i = 0; i < 5; ++i) ok(g.fire(23) >= 0);
     equal(g.count(0, 1), 5);
     const saved = JSON.parse(g.save());
-    equal(saved.v, 8);
+    equal(saved.v, 9);
     ok(!('guide' in saved) && !('freePlay' in saved.factory));
     const other = new Game();
     unsealToSix(other, 0);
-    equal(complete(other, 'B1'), 900);
+    equal(complete(other, 'R1'), 500);
     ok(!other.buy(1, 'repair'));
     other.cash = 1000;
     ok(other.buy(1, 'repair'));
-    deepStrictEqual(other.current().map(o => o.id), ['R1', 'B2', 'D1', 'F1', 'L1']);
+    deepStrictEqual(other.current().map(o => o.id), ['R2', 'B1', 'D1', 'F1', 'L1', 'A1']);
     equal(other.factory.info(0).rank, 1);
 });
 
-// Stand at the same stations used in normal play. The first order alone
-// pays for a harvester and carrier on both corn and milk.
+// Stand at the same stations used in normal play, paying from order earnings.
 function staff(g: Game, area: number) {
     const stand = (action: 'build' | 0 | 1) => {
         const {x, y} = g.farm.fields[area].stations.find(s => s.action === action)!;
@@ -123,39 +124,37 @@ function staff(g: Game, area: number) {
 
 function earn(g: Game, cost: number) {
     for (let n = 0; g.cash < cost; n++) {
-        ok(n < 100, 'no farm revenue');
-        g.advanceTime(600);
+        ok(n < 100, 'Insufficient farm revenue ' + g.cash + ' for ' + cost);
+        g.advanceTime(cost > 100_000 ? 3600 : 600);
     }
 }
 
 function opening(onReward = (_amount: number) => {}) {
     const g = new Game();
     unsealToSix(g, 0);
-    onReward(complete(g, 'B1'));
+    onReward(complete(g, 'R1'));
     staff(g, 0);
-    staff(g, 1);
     earn(g, 8000);
     ok(g.buy(1, 'repair'));
     unsealToSix(g, 1);
-    onReward(complete(g, 'R1'));
-    staff(g, 2);
+    onReward(complete(g, 'B1'));
+    staff(g, 1);
     ok(g.buy(0, 'rank'));
-    onReward(complete(g, 'F1'));
-    ok(g.buy(1, 'speed'));
-    onReward(complete(g, 'B2'));
-    ok(g.buy(0, 'speed'));
     onReward(complete(g, 'R2'));
+    staff(g, 2);
+    ok(g.buy(1, 'speed'));
+    ok(g.buy(0, 'speed'));
     ok(g.buy(0, 'pack'));
     return new Game(g.save());
 }
 
-test('the first two lines deliver materials to the depot without touching board slots', () => {
-    const g = opening();
-    deepStrictEqual(g.current().map(o => o.id), ['R3', 'B3', 'D1', 'F2', 'L1']);
-    equal(g.storedMaterials,20);
-    for (const order of orders) if (order.stage < 2 && !g.done.includes(order.id)) complete(g, order.id);
-    equal(g.done.length, 14);
-    equal(g.storedMaterials,56);
+test('three real deliveries across two lines pay only coins and progress the corresponding customers', () => {
+    let gold = 0;
+    const g = opening(amount => gold += amount);
+    deepStrictEqual(g.current().map(o => o.id), ['R3', 'B2', 'D1', 'F1', 'L1', 'A1']);
+    equal(gold, 2000);
+    equal(g.done.length, 3);
+    equal(g.storedMaterials, 0);
 });
 
 test('two upgraded lines settle at five original and six caramel per minute', () => {
@@ -177,18 +176,28 @@ test('two upgraded lines settle at five original and six caramel per minute', ()
     deepStrictEqual([f.info(0).stock, f.info(1).stock], [25, 30]);
 });
 
-test('old requests reserve exact bags first, then use the lowest suitable whole substitute once', () => {
-    const g = opening();
-    const exact = make(g, 0, 4);
-    g.cash=100_000;
-    for (let rank = 3; rank <= 5; ++rank) ok(g.buy(0, 'rank'));
-    const high = make(g, 0, 7), reserved = make(g, 0, 6), low = make(g, 0, 5);
-    const need = (level: number, count = 1) => ({ product: 0, level, count });
-    deepStrictEqual(g.allocations([need(4, 3), need(6)]), [[exact, low, high], [reserved]]);
-    deepStrictEqual(g.allocations([need(5, 2), need(4, 2)]), [[low], [exact, reserved]]);
+test('exact grades are reserved first, and substitutes must match the current dispenser grade', () => {
+    const g = new Game();
+    g.cash = 200_000;
+    g.board = g.board.map(c => c?.kind === 'seal' ? null : c);
+    while (g.factory.info(0).rank < 7) ok(g.buy(0, 'rank'));
+    const pair = [6, 7].map(level => ({ product: 0, level, count: 1 }));
+    g.board[16] = { kind: 'goods', product: 0, level: 7 };
+    g.board[17] = { kind: 'goods', product: 0, level: 8 };
+    deepStrictEqual(g.allocations(pair), [[], [16]]);
+    g.board[18] = { ...g.board[16] };
+    deepStrictEqual(g.allocations(pair), [[18], [16]]);
+    g.board[23] = { kind: 'goods', product: 0, level: 6 };
     const restored = new Game(g.save());
     equal(restored.loadFailed, false);
-    deepStrictEqual(restored.allocations([need(4, 2), need(6)]), [[exact, low], [reserved]]);
+    deepStrictEqual(restored.allocations(pair), [[23], [16]]);
+    const [order] = restored.current();
+    equal(order.needs[0].level, 6);
+    restored.board[23] = null;
+    ok(restored.deliver(order));
+    equal(restored.count(0, 7), 1);
+    equal(restored.count(0, 8), 1);
+    equal(restored.coins, 500);
 });
 
 test('a delivery on a full board frees the item slot and cannot pay again on reload', t => {
@@ -201,7 +210,7 @@ test('a delivery on a full board frees the item slot and cannot pay again on rel
     const [order] = g.current();
     equal(g.board[14]?.level, 6);
     ok(g.deliver(order));
-    equal(g.coins - coins, 900);
+    equal(g.coins - coins, 500);
     equal(g.count(0, 1), n);
     equal(g.board[14], null);
     const restored = new Game(g.save());
@@ -216,8 +225,6 @@ test('a real leftover remains discardable after promotion even if the board neve
     unsealToSix(g, 0);
     complete(g, 'R1');
     staff(g, 0);
-    staff(g, 1);
-    complete(g, 'B1');
     earn(g, 1000);
     const orphan = make(g, 0, 1);
     ok(g.board.includes(null));
@@ -348,7 +355,7 @@ test('stock and board limits never charge for failed shots, full board allows un
     equal(g.factory.info(0).stock, stock);
 });
 
-test('a new game clears every seal, earns six rank-six machines and serves all 96 orders', t => {
+test('a new game clears every seal, earns six rank-six machines and serves all 180 orders', t => {
     t.mock.method(Date, 'now', () => 100000);
     let fixedGold = 0;
     let g = opening(reward => fixedGold += reward);
@@ -376,13 +383,10 @@ test('a new game clears every seal, earns six rank-six machines and serves all 9
         }
         unsealHigh(g, PRODUCTS[p - 1]);
         if (p === 5) unsealHigh(g, p);
-        while (orders.some(o => o.stage <= p && !g.done.includes(o.id))) {
-            const available = g.current();
-            ok(available.length && available.every(o => o.stage <= p));
-            serve(available[0].id);
-            equal(g.regularDone, g.done.length);
-        }
-
+        if (p === 2) serve('D1');
+        const available = g.current();
+        equal(available.length, 3 * (p + 1));
+        ok(available.every(o => o.stage <= p));
         earn(g, 15000);
         ok(g.buy(p, 'rank'));
         if (p >= 2) {
@@ -395,37 +399,37 @@ test('a new game clears every seal, earns six rank-six machines and serves all 9
         resume();
     }
     equal(g.board.filter(c => c?.kind === 'seal').length, 0);
-    equal(g.regularDone, 90);
-    deepStrictEqual(g.current().map(o => o.id), ['J1']);
-    equal(g.stars('J'), 0);
+    equal(g.regularDone, 4);
+    equal(g.current().length, 18);
     earn(g, 800000);
     for(let grade=3;grade<=5;grade++)for(const p of PRODUCTS)ok(g.buy(p,'rank'));
     for (const p of PRODUCTS) {
         equal(g.factory.info(p).rank, 6);
         equal(g.board[source(g, p)]?.level, 6);
     }
+    // All six factories have real raw inventory accumulated while earning the upgrade fees.
+    // Settle just the workshop for the long production waits now that the farm is well stocked.
+    for (const code of customerCodes) {
+        for (const order of orders.filter(o => o.id[0] === code && !g.done.includes(o.id))) {
+            serve(order.id);
+            equal(g.regularDone, g.done.length);
+        }
+        ok(g.current().every(o => o.id[0] !== code));
+        resume();
+    }
+    equal(g.done.length, 180);
+    equal(g.storedMaterials, 0);
+    ok(g.farm.fields.every(field=>field.open && field.gathered>0));
+    equal(fixedGold, orders.reduce((sum, order) => sum + order.gold, 0));
+    deepStrictEqual(g.current(), []);
+    equal(g.factory.state.pack, 1);
     for (const p of PRODUCTS) {
         const cash = g.cash;
         ok(g.buy(p, 'rank'));
-        equal(g.cash, cash-64000);
+        equal(g.cash, cash - 64000);
         equal(g.factory.info(p).rank, 7);
         resume();
     }
-
-    for (let n = 1; n <= 6; n++) {
-        resume();
-        deepStrictEqual(g.current().map(o => o.id), ['J' + n]);
-        serve('J' + n);
-        equal(g.stars('J'), [1, 2, 3, 4, 4, 5][n - 1]);
-    }
-    resume();
-    equal(g.regularDone, 90);
-    equal(g.done.length, 96);
-    ok(g.farm.fields.every(field=>field.open && field.gathered>0));
-    equal(fixedGold, 1717150);
-    deepStrictEqual(g.current(), []);
-    for (const code of customerCodes) equal(g.stars(code), 5);
-    equal(g.factory.state.pack, 1);
     make(g, 5, 7);
 });
 
@@ -524,7 +528,7 @@ test('interrupting multi-frame recovery never saves partial work or pays deliver
 test('offline workshop-only production also yields between batches with no workers or shipments', t => {
     let now = 100000;
     t.mock.method(Date, 'now', () => now);
-    const g = Game.preset('party');
+    const g = Game.preset('complete');
     for (const f of g.farm.fields) {
         f.workers.length = 0;
         f.training = [0, 0];

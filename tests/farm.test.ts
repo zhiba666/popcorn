@@ -1269,6 +1269,8 @@ test('a full board can bank a delivery, reclaim space and stash a material witho
     g.board=g.board.map(c=>c??{kind:'goods',product:0,level:1});
     g.board[23]={kind:'goods',product:0,level:6};
     ok(g.deliver(g.current()[0]));
+    equal(g.storedMaterials,0);
+    g.depot[0][0]=4;
     const cell=g.withdraw(0,1);
     equal(cell,23);equal(g.withdraw(0,1),-1);equal(g.depot[0][0],3);
     ok(!g.discard(cell));ok(g.stow(cell));equal(g.depot[0][0],4);
@@ -1442,7 +1444,7 @@ test('switching away from farm training closes the panel without moving the play
 test('initial and developed presets restore correctly and cap offline play at eight hours',t=>{
     let now=100000;
     t.mock.method(Date,'now',()=>now);
-    for(const [i,preset] of (['start','middle','late','party'] as const).entries()){
+    for(const [i,preset] of (['start','middle','late','complete'] as const).entries()){
         const g=Game.preset(preset), start=g.save();
         const staff=g.farm.fields.reduce((count,f)=>count+f.workers.length,0);
         equal(staff,[0,8,21,28][i]);

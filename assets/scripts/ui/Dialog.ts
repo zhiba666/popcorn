@@ -11,10 +11,9 @@ export interface Dialog {
     close: () => void;
 }
 
-export function frame({ p, hit, close }: Dialog, title: string, height: number, journal = false) {
+export function frame({ p, hit, close }: Dialog, title: string, height: number) {
     const y = Math.round((1334 - height) / 2);
-    if (journal && p.shop) p.shop('journal', 51, y, 648, height);
-    else paper(p, 51, y, 648, height);
+    paper(p, 51, y, 648, height);
     heading(p, title, y + 62, 37);
     closeButton(p, 642, y + 63);
     hit(598, y + 21, 90, 90, close);

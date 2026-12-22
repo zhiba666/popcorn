@@ -1,74 +1,46 @@
-import { arrivals, orders, orderWave, regularCount, thresholdsFor } from '../Config';
+import { customerCodes, customersPerLine, orders, ordersPerCustomer, productNames } from '../Config';
 import type { Order } from '../Config';
-import { maxRank, PRODUCTS } from '../workshop/Factory';
-import type { Product } from '../workshop/Factory';
 
-export interface Progress {
-    // Only grades that could ever need substituting must be pinned.
-    issued?: Record<string, number[]>;
+function supplied(order: Order, openLines: number) {
+    return order.stage < openLines && order.needs.every(item => item.product < openLines);
 }
 
-export function followsChain(id: string, done: readonly string[]): boolean {
-    const step = Number(id.slice(1));
-    return step === 1 || done.includes(id[0] + (step - 1));
-}
-
-export function regularDone(done: readonly string[]): number {
-    return done.filter(id => id[0] !== 'J').length;
-}
-
-export function customerCount(done: readonly string[], customer: string): number {
-    return done.filter(id => id[0] === customer).length;
-}
-
-export function stars(done: readonly string[], customer: string): number {
-    const completed = customerCount(done, customer);
-    return thresholdsFor(customer).filter(threshold => completed >= threshold).length;
-}
-
-export function wave(done: readonly string[], stage: number) {
-    const waves = arrivals.filter(a => a.stage === stage);
-    const pending = waves.findIndex(a => !a.after.some(id => done.includes(id)));
-    return { index: pending < 0 ? waves.length : pending, total: waves.length + 1, after: waves[pending]?.after };
-}
-
-export function activeWave(done: readonly string[], nextProduct?: Product) {
-    const stage = (nextProduct ?? PRODUCTS.length) - 1;
-    return { stage, ...wave(done, stage) };
-}
-
-export function waveLocked(order: Order, active: ReturnType<typeof activeWave>) {
-    return order.stage === active.stage && orderWave(order.id) > active.index;
-}
-
-function availableOrders(done: readonly string[], nextProduct?: Product): Order[] {
-    const active = activeWave(done, nextProduct);
-    const celebration = regularDone(done) === regularCount;
-    // Reaching the next repair gate always opens all preceding waves.
-    return orders.filter(o => (o.stage === PRODUCTS.length ? celebration : o.stage <= active.stage)
-        && !waveLocked(o, active) && !done.includes(o.id) && followsChain(o.id, done));
-}
-
-// Pin the grade only when issuing a ticket. During restoration the saved grade
-// wins, even if the line has been promoted since this order was issued.
-export function issueOrders(progress: Progress, done: readonly string[], nextProduct: Product | undefined,
-    rankFor?: (product: number) => number) {
-    const issued = progress.issued ?? {};
-    for (const id of Object.keys(issued)) if (done.includes(id)) delete issued[id];
-    for (const o of availableOrders(done, nextProduct)) {
-        if (issued[o.id] || o.needs.every(n => n.level >= maxRank)) continue;
-        issued[o.id] = o.needs.map(n => rankFor ? Math.max(n.level, rankFor(n.product)) : n.level);
+// Completed visits must form a prefix for each customer, in any interleaving.
+export function validOrderProgress(done: unknown, nextProduct?: number): done is string[] {
+    if (!Array.isArray(done) || done.length > orders.length) return false;
+    const openLines = nextProduct ?? productNames.length;
+    const visits = new Uint8Array(customerCodes.length);
+    for (const id of done) {
+        if (typeof id !== 'string') return false;
+        const customer = customerCodes.indexOf(id[0]);
+        if (customer < 0 || visits[customer] >= ordersPerCustomer) return false;
+        const order = orders[customer * ordersPerCustomer + visits[customer]++];
+        if (order.id !== id || !supplied(order, openLines)) return false;
     }
-    if (Object.keys(issued).length) progress.issued = issued;
-    else delete progress.issued;
+    return true;
 }
 
-export function currentOrders(progress: Progress, done: readonly string[], nextProduct?: Product): Order[] {
-    const list = availableOrders(done, nextProduct), issued = progress.issued;
-    if (!issued) return list;
-    return list.map(order => {
-        const levels = issued[order.id];
-        if (!levels || order.needs.every((n, i) => n.level === levels[i])) return order;
-        return { ...order, needs: order.needs.map((n, i) => ({ ...n, level: levels[i] })) };
-    });
+// Opening a line releases three chains, even when their next recipe uses a future line.
+export function currentOrders(done: readonly string[], nextProduct?: number): Order[] {
+    const count = (nextProduct ?? productNames.length) * customersPerLine;
+    const visits = new Uint8Array(customerCodes.length);
+    for (const id of done) visits[customerCodes.indexOf(id[0])]++;
+    const current: Order[] = [];
+    for (let i = 0; i < count; i++) {
+        if (visits[i] < ordersPerCustomer) current.push(orders[i * ordersPerCustomer + visits[i]]);
+    }
+    return current;
+}
+
+// A preset cannot skip an unavailable order to finish a later visit.
+export function presetOrders(openLines: number, completedLines: number): string[] {
+    const done: string[] = [];
+    for (let i = 0; i < completedLines * customersPerLine; i++) {
+        for (let j = 0; j < ordersPerCustomer; j++) {
+            const order = orders[i * ordersPerCustomer + j];
+            if (!supplied(order, openLines)) break;
+            done.push(order.id);
+        }
+    }
+    return done;
 }

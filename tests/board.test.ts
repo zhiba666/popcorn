@@ -42,7 +42,7 @@ test('six backgrounds and one shared highlight address the illustrated tile shee
     }
 });
 
-test('goods, dispensers and order tickets render without grade badges, even while dragging', () => {
+test('only order tickets label the requested grade, while the board and dragged items retain their art', () => {
     const { play, art, draw } = board();
     const cells = [16, 17, 18, 23];
     const levels = [1, 9, 10, 12];
@@ -53,7 +53,10 @@ test('goods, dispensers and order tickets render without grade badges, even whil
     const check = () => ok(!art.images.some(name => name.startsWith('badges')));
     check();
     ok(art.images.includes('dispensers0') && art.images.includes('stockPlate0'));
-    ok(art.sprites.some(s => s.sprite === 'harvest5' && s.x === 131 && s.y === 215));
+    const first = art.sprites.find(s => s.sprite === 'harvest5' && s.y > 86 && s.y < 231);
+    ok(first && first.x < 250);
+    const grade = art.labels.get('6');
+    ok(grade && Math.abs(grade[0] - first.x) < 45 && Math.abs(grade[1] - first.y) < 45);
     ok(art.sprites.some(s => s.sprite === 'shadow' && s.width === 68 && s.x === cx(19) && s.y === cy(19) + 25));
     for (const [from, sprite] of [[23, 'harvest90'], [center, 'dispensers0']] as const) {
         play.down(cx(from), cy(from));

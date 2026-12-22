@@ -5,17 +5,16 @@ import type { Pose } from './board/BoardMotion';
 import { BoardFeedback, sparkleDuration } from './board/BoardFeedback';
 import { drawSelection } from './board/BoardHints';
 import { drawBoard } from './board/BoardView';
-import { PRODUCTS } from './workshop/Factory';
 import { FactoryRoom } from './workshop/FactoryRoom';
 import type { Panel, PanelAction } from './workshop/FactoryPanel';
 import { PackingFeedback } from './workshop/PackingFeedback';
 import { goodsArt } from './Paint';
 import type { PackedItem, Product, Upgrade } from './workshop/Factory';
 import type { Paint, Host, Effect, OrderFood } from './Paint';
-import { customerCodes as codes, holdDelay, holdInterval } from './Config';
-import { planOrder, quickPartner } from './orders/OrderPlan';
+import { holdDelay, holdInterval } from './Config';
+import { quickPartner } from './orders/OrderPlan';
 import type { OrderPlan } from './orders/OrderPlan';
-import { drawOrderTickets } from './orders/OrderTickets';
+import { drawOrderTickets, ticketPlans } from './orders/OrderTickets';
 import { OrderStrip } from './orders/OrderStrip';
 import { cream } from './Ui';
 import { dockRoom, drawGold, drawHeader, drawTabs, drawDepotShortcut, drawDispenserShortcut, type MainPage } from './ui/Navigation';
@@ -23,14 +22,13 @@ import { confirmDiscard } from './ui/Dialog';
 import type { Dialog } from './ui/Dialog';
 import { confirmRestart, drawSettings } from './ui/SettingsDialog';
 import { drawMaterials } from './ui/MaterialsDialog';
-import { drawCelebration } from './ui/CelebrationDialog';
 import type { Viewport } from './Viewport';
 
 import { drawDispensers } from './ui/BoardDialogs';
 import { drawWarehouse } from './ui/WarehouseDialog';
 import { ProcessingDialog } from './ui/ProcessingDialog';
 
-type Modal = 'dispensers' | 'warehouse' | 'processing' | 'depot' | 'config' | 'restart' | 'trash' | 'ending' | '';
+type Modal = 'dispensers' | 'warehouse' | 'processing' | 'depot' | 'config' | 'restart' | 'trash' | '';
 type Rect = { x: number; y: number; w: number; h: number };
 type Area = Rect & { run: () => void };
 type Touch = {
@@ -277,8 +275,7 @@ export class Play {
         return c < 0 || c >= 7 || r < 0 || r >= 9 ? -1 : r * 7 + c;
     }
     private get browsingOrders() {
-        return !this.modal && this.page === 'board' &&
-            !!this.plans.length && this.plans[0].order.stage !== PRODUCTS.length;
+        return !this.modal && this.page === 'board' && !!this.plans.length;
     }
     get workshopVisible() { return this.page === 'factory'; }
     get headerVisible() { return !this.loading && !this.modal; }
@@ -566,8 +563,13 @@ export class Play {
             if (this.page === 'factory') this.drawToast(p);
             return;
         }
-        if (this.page === 'board') {
-            this.plans = this.ticketOrders().map(o => planOrder(this.g, o));
+        // Never move a ticket out from under a held finger.
+        if (this.page === 'board' && this.touch?.stripStart === undefined) {
+            const plans = ticketPlans(this.g);
+            const newlyReady = plans.findIndex(p => p.state === '已齐货' &&
+                !this.plans.some(old => old.order.id === p.order.id && old.state === '已齐货'));
+            if (newlyReady >= 0) this.strip.reveal(newlyReady, plans.length);
+            this.plans = plans;
         }
         const bleed = this.menuRow?.bleed ?? 0;
         p.box(0, -bleed, 750, 1334 + this.extraHeight() + bleed, 0, '#794326');
@@ -653,7 +655,7 @@ export class Play {
         if (k === 'repair' || k === 'rank') this.host.vibrate?.(k === 'repair' ? 'long' : 'short');
         if (k === 'pack') this.packing.begin(this.g.factory);
         if (k === 'merge') this.packing.beginMerge(this.g.factory, product);
-        if (k === 'repair' && product >= 2) this.revealNewCustomers(product);
+        if (k === 'repair') this.revealNewCustomers(product);
     }
 
     private board() {
@@ -666,7 +668,7 @@ export class Play {
         }, () => drawOrderTickets(p, g, this.hit, {
             plans: this.plans, strip: this.strip, feedback: this.feedback,
             food: this.orderFood, time: this.time, boardInset: this.boardInset, menuRow: !!this.menuRow,
-            dispensers: () => this.open('dispensers'), ending: () => this.open('ending'),
+            dispensers: () => this.open('dispensers'),
             deliver: order => this.completeDelivery(order),
         }));
 
@@ -674,13 +676,11 @@ export class Play {
     }
 
     private ticketOrders() {
-        // Waves change availability, never the relative order of returning customers.
-        return this.g.current().sort((a, b) => codes.indexOf(a.id[0]) - codes.indexOf(b.id[0]));
+        return ticketPlans(this.g).map(plan => plan.order);
     }
     private revealNewCustomers(product: Product) {
         const list = this.ticketOrders();
-        const newcomer = list.slice().reverse().find(o =>
-            o.stage === product && o.id.endsWith('1') && o.needs.some(n => n.product === product));
+        const newcomer = list.slice().reverse().find(o => o.stage === product);
         if (newcomer) this.strip.reveal(list.indexOf(newcomer), list.length);
     }
     private completeDelivery(order: Order) {
@@ -728,8 +728,6 @@ export class Play {
     private dialog() {
         const g = this.g;
         switch (this.modal) {
-            case 'ending':
-                return drawCelebration(this.dialogControls(), g, () => this.workshop());
             case 'dispensers':
                 return drawDispensers(this.dialogControls(), g, {
                     locate: id => this.toBoard(g.board.findIndex(c => c?.kind === 'source' && c.product === id)),

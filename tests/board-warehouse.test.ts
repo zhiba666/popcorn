@@ -16,7 +16,7 @@ function reload(g: Game) {
 }
 
 test('new games and all presets keep one movable warehouse beside the first dispenser', () => {
-    for (const mode of ['start', 'middle', 'late', 'party'] as const) {
+    for (const mode of ['start', 'middle', 'late', 'complete'] as const) {
         const g = Game.preset(mode);
         equal(g.warehouseIndex, home);
         equal(g.board.filter(c => c?.kind === 'warehouse').length, 1);
@@ -95,14 +95,16 @@ test('stored goods cannot fulfill orders or merge until returned, and building s
     equal(quickPartner(g, 16), -1);
     ok(g.discard(16));
     ok(g.takeWarehouse(0) >= 0 && g.deliver(ticket));
-    const material = g.withdraw(ticket.material, 1);
+    equal(g.storedMaterials, 0);
+    g.depot[0][0] = 4;
+    const material = g.withdraw(0, 1);
     equal(g.drag(material, home), 'store');
     g.board.forEach((_, i) => g.stow(i));
     const restored = reload(g);
-    equal(restored.storedMaterials, ticket.amount - 1);
-    deepStrictEqual(restored.warehouse, [{ kind: 'building', product: ticket.material, level: 1 }]);
+    equal(restored.storedMaterials, 3);
+    deepStrictEqual(restored.warehouse, [{ kind: 'building', product: 0, level: 1 }]);
     ok(restored.stow(restored.takeWarehouse(0)));
-    equal(restored.storedMaterials, ticket.amount);
+    equal(restored.storedMaterials, 4);
     equal(restored.warehouse.length, 0);
 });
 

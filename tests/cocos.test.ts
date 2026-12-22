@@ -54,11 +54,11 @@ test('the board footer only shows selected goods and discard with confirmation',
 });
 
 test('every active customer maps to the matching cell of the 18-portrait sheet', () => {
-    const layout = 'RBDFL-' + 'NH-TG-' + 'UV-Q-J';
+    const layout = 'RBDFLA' + 'NHCTGE' + 'UVIQKJ';
     const file = readFileSync('assets/collection/customers.png');
     deepStrictEqual(atlas.customers, [6, 3]);
     equal(file.readUInt32BE(16) / 6, file.readUInt32BE(20) / 3);
-    equal(layout.replace(/-/g, ''), customerCodes);
+    equal(layout, customerCodes);
     const { p, images } = recorder();
     for (let i = 0; i < customerCodes.length; i++) portrait(p, i, 0, 0, 100);
     deepStrictEqual(images, [...customerCodes].map(code => 'customers' + layout.indexOf(code)));
@@ -74,7 +74,7 @@ test('unfinished tickets keep centered portraits with low stock or a full board'
         play.render(r.p);
         ok(!r.labels.has('待补') && !r.labels.has('腾格'));
         const faces = r.sprites.filter(s => s.sprite.startsWith('customers') && s.y < 200);
-        deepStrictEqual(faces.map(s => s.x), [131, 375, 619]);
+        deepStrictEqual(faces.map(s => Math.round(s.x)), [166, 375, 584]);
     }
 });
 

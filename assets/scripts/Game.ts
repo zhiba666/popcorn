@@ -8,8 +8,7 @@ import {
 } from './Config';
 import type { Item, Order, Processing } from './Config';
 import { Collections } from './collections/Collections';
-import * as orderProgress from './orders/OrderProgress';
-import type { Progress } from './orders/OrderProgress';
+import { currentOrders, presetOrders } from './orders/OrderProgress';
 import { emptyNear, previewDrag, visible } from './board/BoardRules';
 import type { DragAction } from './board/BoardRules';
 import { readSave } from './SaveData';
@@ -19,7 +18,7 @@ export { orders };
 export type { Item, Order, DragAction };
 
 export const offlineLimit = 8 * 3600;
-export type Preset = 'start' | 'middle' | 'late' | 'party';
+export type Preset = 'start' | 'middle' | 'late' | 'complete';
 export type UpgradeBlock = {
     code: 'locked' | 'alreadyOpen' | 'previousLine'
         | 'boardFull' | 'repair' | 'max' | 'seal' | 'cash';
@@ -28,7 +27,6 @@ export type UpgradeBlock = {
 
 export class Game {
     private collection = new Collections();
-    private progress: Progress = {};
     factory = new Factory();
     board = initialBoard();
     warehouse: Item[] = [];
@@ -51,10 +49,7 @@ export class Game {
     loadFailed = false;
 
     constructor(saved?: string, defer?: (task: Generator<void>) => void) {
-        if (!saved) {
-            this.issueOrders();
-            return;
-        }
+        if (!saved) return;
         try {
             const { data, factory, collection } = readSave(saved);
             const farm = Farm.load(data.farm, this.wallet);
@@ -70,8 +65,6 @@ export class Game {
             this.done = data.done;
             this.sound = data.sound;
             this.music = data.music;
-            this.progress = data.progress;
-            this.issueOrders(true);
             this.lastSaved = Math.max(Date.now(), data.at);
             this.flushSupplies();
             const seconds = Math.min(offlineLimit, (this.lastSaved - data.at) / 1000);
@@ -93,7 +86,7 @@ export class Game {
         // Never bank elapsed time beyond the cap or replay a backwards clock change.
         this.lastSaved = Math.max(this.lastSaved, Date.now());
         const data: Save = {
-            v: 8, at: this.lastSaved, progress: this.progress, farm: this.farm.snapshot(),
+            v: 9, at: this.lastSaved, farm: this.farm.snapshot(),
             depot: this.depot, collection: this.collection.state, factory: this.factory.state,
             warehouse: this.warehouse, processing: this.processing, board: this.board,
             coins: this.coins, cash: this.cash, done: this.done, sound: this.sound, music: this.music,
@@ -108,11 +101,9 @@ export class Game {
         const unlocked = mode === 'middle' ? 3 : PRODUCTS.length;
         const rank = mode === 'middle' ? 3 : mode === 'late' ? regularRank : maxRank;
         const stage = mode === 'middle' ? 1 : mode === 'late' ? 2 : 3;
-        const completed = orders.filter(o => o.stage < (mode === 'party' ? unlocked : unlocked - 1));
-        g.done = completed.map(o => o.id);
+        g.done = presetOrders(unlocked, mode === 'complete' ? unlocked : unlocked - 1);
         g.coins = mode === 'middle' ? 50000 : 600000;
         g.cash = mode === 'middle' ? 50000 : 600000;
-        for (const o of completed) g.depot[o.material][0] += o.amount;
         g.board = g.board.map(c => c?.kind === 'warehouse' || c?.kind === 'processor' ||
             (c?.kind === 'seal' && c.product >= unlocked) ? c : null);
         const slots = [center, center + 6, center + 7, center - 7, center - 8, center - 6];
@@ -133,19 +124,19 @@ export class Game {
         }
         g.farm.applyPreset(stage);
         g.factory.deliverSupplies(g.supplies.map(() => 1000));
-        g.progress = {};
-        g.issueOrders();
         return g;
     }
 
     // Prepare only missing pieces. A full board must never lose existing items.
     prepareTicket(order: Order): boolean {
         const current = this.current().find(o => o.id === order.id);
-        if (!current) return false;
+        if (!current || !this.canSupply(current)) return false;
         const rows = this.allocations(current.needs);
         const missing: Item[] = [];
         current.needs.forEach(({product, level, count}, i) => {
-            for (let n = rows[i].length; n < count; n++) missing.push({ kind: 'goods', product, level });
+            for (let n = rows[i].length; n < count; n++) missing.push({
+                kind: 'goods', product, level: Math.max(level, this.factory.state.products[product].rank),
+            });
         });
         if (missing.length > this.board.filter(c => !c).length) return false;
         for (const item of missing) this.board[emptyNear(this.board, center)] = item;
@@ -337,7 +328,7 @@ export class Game {
     }
 
     get regularDone(): number {
-        return orderProgress.regularDone(this.done);
+        return this.done.length;
     }
 
     unlocked(p: Product, k: Upgrade): boolean {
@@ -410,25 +401,12 @@ export class Game {
         return true;
     }
 
-    wave(stage: number) {
-        return orderProgress.wave(this.done, stage);
-    }
-
-    get activeWave() {
-        return orderProgress.activeWave(this.done, this.nextProduct);
-    }
-
-    waveLocked(order: Order) {
-        return orderProgress.waveLocked(order, this.activeWave);
-    }
-
-    private issueOrders(restoring = false) {
-        orderProgress.issueOrders(this.progress, this.done, this.nextProduct,
-            restoring ? undefined : p => this.factory.state.products[p].rank);
-    }
-
     current(): Order[] {
-        return orderProgress.currentOrders(this.progress, this.done, this.nextProduct);
+        return currentOrders(this.done, this.nextProduct);
+    }
+
+    canSupply(order: Order): boolean {
+        return order.needs.every(n => this.factory.state.products[n.product].open);
     }
 
     count(product: number, level: number): number {
@@ -439,21 +417,15 @@ export class Game {
         return total;
     }
 
-    stars(customer: string): number {
-        return orderProgress.stars(this.done, customer);
-    }
-
     // Resolve against live board state every time. A customer never reserves goods.
     private match(id: string): { order: Order; cells: number[] } | null {
         const order = this.current().find(o => o.id === id);
-        if (!order) return null;
+        if (!order || !this.canSupply(order)) return null;
         const rows = this.allocations(order.needs);
         return rows.every((row, i) => row.length === order.needs[i].count) ? { order, cells: rows.flat() } : null;
     }
 
-    // First reserve each exact grade, including the simultaneous 9 + 10
-    // requests at the feast. Only a grade the line has outgrown accepts a
-    // substitute. One whole bag covers one request, never multiple pieces.
+    // Reserve exact grades first. Each direct-output substitute fills one missing slot.
     allocations(needs: Order['needs']) {
         const board = this.board;
         const used = new Set<number>(), rows = needs.map(() => [] as number[]);
@@ -467,12 +439,10 @@ export class Game {
             }
         };
         needs.forEach((n, i) => fill(i, n.level));
-        const old = needs.map((_, i) => i).filter(i => needs[i].level < this.factory.state.products[needs[i].product].rank);
-        // Keep legacy substitutions within the original order book. A low-grade
-        // ticket must never silently consume a player's level 11 or 12 goods.
-        const maxSubstituteLevel = 10;
-        for (const i of old.sort((a, b) => needs[b].level - needs[a].level))
-            for (let l = needs[i].level + 1; l <= maxSubstituteLevel && rows[i].length < needs[i].count; ++l) fill(i, l);
+        needs.forEach((n, i) => {
+            const rank = this.factory.state.products[n.product].rank;
+            if (rank > n.level) fill(i, rank);
+        });
         return rows;
     }
 
@@ -482,13 +452,11 @@ export class Game {
 
     deliver(o: Order): boolean {
         const match = this.match(o.id);
-        if (!match) return false;
+        if (!match || !Number.isSafeInteger(this.coins + match.order.gold)) return false;
         const { order, cells } = match;
         for (const i of cells) this.board[i] = null;
         this.done.push(order.id);
         this.coins += order.gold;
-        this.depot[order.material][0]+=order.amount;
-        this.issueOrders();
         return true;
     }
 
@@ -541,7 +509,6 @@ export class Game {
 
         if (k === 'repair') {
             this.board[slot] = { kind: 'source', product: p, level: 1 };
-            this.issueOrders();
         } else if (k === 'rank') {
             const source = this.board.find(c => c?.kind === 'source' && c.product === p);
             if (source) source.level = this.factory.info(p).rank;

@@ -1,4 +1,4 @@
-import { crops } from '../Config';
+import { crops, productNames } from '../Config';
 import { applyDebugAction, debugTimes, type DebugAction } from '../DebugActions';
 import { numberText, type Paint } from '../Paint';
 import type { Preset } from '../Game';
@@ -12,7 +12,7 @@ type Area = { x: number; y: number; w: number; h: number; run(): void };
 const contains = (a: Area, x: number, y: number) =>
     x >= a.x && x < a.x + a.w && y >= a.y && y < a.y + a.h;
 
-const stages: [Preset, string][] = [['start', '初期'], ['middle', '中期'], ['late', '后期'], ['party', '庆典']];
+const stages: [Preset, string][] = [['start', '初期'], ['middle', '中期'], ['late', '后期'], ['complete', '完单']];
 const title = { board: '棋盘调试', factory: '工坊调试', farm: '农庄调试' };
 
 // Each page owns an instance. Draw with primitives so the farm can open
@@ -184,7 +184,12 @@ export class DebugPanel {
         }
         if (page === 'board') {
             const order = g.current()[this.ticket];
-            if (order) p.text(order.title, 375, y + 734, 27, ink, true, 'center', 560);
+            if (order) {
+                const goods = order.needs.map(n => productNames[n.product] + n.level);
+                const rows = goods.length > 4 ? [goods.slice(0, 4), goods.slice(4)] : [goods];
+                rows.forEach((items, i) => p.text(items.join('  '), 375,
+                    y + 734 + (i - (rows.length - 1) / 2) * 30, 24, ink, true, 'center', 560));
+            }
         } else if (page === 'factory') {
             const stock = g.factory.state.products.filter(w => w.open).map(w => w.stock);
             p.text('各线库存   ' + stock.join('   /   '), 375, y + 734, 25, ink, true, 'center', 560);

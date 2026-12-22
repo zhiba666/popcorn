@@ -1,28 +1,30 @@
 import { test } from 'node:test';
 import { deepStrictEqual, equal, ok } from 'node:assert/strict';
 import { Game } from '../assets/scripts/Game';
-import type { Product } from '../assets/scripts/workshop/Factory';
-import { arrivals, orderWave, orders, thresholdsFor } from '../assets/scripts/Config';
+import { customerCodes, orders } from '../assets/scripts/Config';
 import { machineGoal } from '../assets/scripts/orders/OrderChoice';
 import { planOrder } from '../assets/scripts/orders/OrderPlan';
 
 function twoLines() {
     const g = new Game();
-    g.done = ['R1', 'B1', 'R2', 'F1', 'B2'];
     g.cash = 1498;
     ok(g.buy(1, 'repair'));
     return g;
 }
 
-test('order payment is independent of stars and cannot cover a workshop purchase', () => {
+test('order payment is independent of cash and cannot cover a workshop purchase', () => {
     const g = twoLines();
-    deepStrictEqual(g.current().map(o => [o.id, o.gold, o.amount]), [
-        ['R3', 1800, 4], ['B3', 2700, 4], ['D1', 1800, 4], ['F2', 1800, 4], ['L1', 900, 4],
+    deepStrictEqual(g.current().map(o => [o.id, o.gold]), [
+        ['R1', 500], ['B1', 500], ['D1', 500], ['F1', 1000], ['L1', 1000], ['A1', 1000],
     ]);
-    g.coins = 12500;
+    g.coins = 12000;
+    const first = g.current()[0];
+    ok(g.prepareTicket(first) && g.deliver(first));
+    equal(g.coins, 12500);
+    equal(g.storedMaterials, 0);
     deepStrictEqual(machineGoal(g), { product: 2, cost: 12000, missingCash: 11502, needsSpace: false });
     ok(!g.buy(2, 'repair'));
-    g.done.push('R3', 'R4', 'F2', 'F3');
+    g.done.push('R2', 'R3', 'R4', 'F1');
     equal(machineGoal(g)?.cost, 12000);
     equal(machineGoal(g)?.missingCash, 11502);
     g.cash = 12000;
@@ -71,129 +73,116 @@ function through(stage: number) {
     const g = twoLines();
     while (g.nextProduct !== undefined && g.nextProduct <= stage) {
         const p = g.nextProduct;
-        g.done = orders.filter(o => o.stage < p).map(o => o.id);
         g.cash = g.quote(p, 'repair').cost;
         ok(g.buy(p, 'repair'));
     }
     return g;
 }
 
-test('each customer route can open the next wave without clearing earlier orders', () => {
-    for (const stage of [2, 3, 4, 5]) {
-        const waves = arrivals.filter(a => a.stage === stage);
-        const ids = waves.flatMap(a => a.ids);
-        equal(new Set(ids).size, ids.length);
-        for (const [index, wave] of waves.entries()) {
-            for (const id of wave.ids) {
-                equal(orders.find(o => o.id === id)?.stage, stage);
-                equal(orderWave(id), index + 1);
-            }
-            for (const trigger of wave.after) {
-                const g = through(stage);
-                const code = trigger[0], number = Number(trigger.slice(1));
-                const chain = orders.filter(o => o.stage === stage && o.id[0] === code && Number(o.id.slice(1)) < number);
-                for (const order of chain) {
-                    ok(g.current().includes(order), order.id);
-                    g.done.push(order.id);
-                }
-                equal(g.activeWave.index, index);
-                deepStrictEqual(g.activeWave.after, wave.after);
-                ok(g.current().some(o => o.id === trigger));
-                ok(g.current().every(o => !wave.ids.includes(o.id)));
-                const old = g.current().filter(o => o.id !== trigger);
-                ok(old.length);
-                g.done.push(trigger);
-                const next = new Game(g.save());
-                equal(next.loadFailed, false);
-                equal(next.activeWave.index, index + 1);
-                ok(old.every(o => next.current().includes(o)));
-                ok(next.current().some(o => wave.ids.includes(o.id)));
-                ok(next.current().every(o => orderWave(o.id) <= index + 1));
-            }
-        }
-    }
-});
-
-test('customer ordering and active waves survive new saves before and after a construction', () => {
+test('each construction adds three customers and preserves every existing chain on reload', () => {
     const g = through(2);
-    g.done.push('N1');
-    ok(!g.current().some(o => o.id === 'R5'));
+    g.done.push('R1', 'B1', 'N1', 'R2');
     const restored = new Game(g.save());
     equal(restored.loadFailed, false);
     deepStrictEqual(restored.current(), g.current());
+    deepStrictEqual(restored.current().map(o => o.id), ['R3', 'B2', 'D1', 'F1', 'L1', 'A1', 'N2', 'H1', 'C1']);
     restored.cash = 42000;
     ok(restored.buy(3, 'repair'));
     const next = new Game(restored.save());
     equal(next.loadFailed, false);
-    equal(next.activeWave.index, 0);
-    deepStrictEqual(next.activeWave.after, ['T2', 'G2']);
-    ok(!next.current().some(o => o.id === 'N5'));
-    equal(next.orderList.find(o => o.id === 'H1')!.amount, 6);
     deepStrictEqual(next.current(), restored.current());
+    deepStrictEqual(next.current().slice(0, 9), g.current());
+    deepStrictEqual(next.current().slice(9).map(o => o.id), ['T1', 'G1', 'E1']);
 });
 
-test('feast orders share stock between grades and still allow manual upgrades', () => {
+test('multi-grade orders share stock and allow a manual dispenser upgrade', () => {
     const g = through(5);
-    g.done = orders.filter(o => o.stage < 6 || o.id === 'J1').map(o => o.id);
+    g.done.push('A1');
     g.cash = 180000;
     g.factory.deliverSupplies(Array(7).fill(10000));
-    for (const p of [2, 3] as const) {
-        for (let i = 0; i < 5; ++i) ok(g.factory.apply(p, 'rank'));
-    }
-    g.board = g.board.map(c => c?.kind === 'source'
-        ? { ...c, level: g.factory.info(c.product as Product).rank } : null);
+    g.board = g.board.map(c => c?.kind === 'seal' ? null : c);
+    for (let i = 0; i < 5; ++i) ok(g.buy(0, 'rank'));
     g.advance(86400);
-    equal(g.current()[0].id, 'J2');
-    const status = () => planOrder(g, g.current()[0]).state;
+    const order = g.current().find(o => o.id === 'A2')!;
+    const status = () => planOrder(g, order).state;
     equal(status(), '可合成');
-    // Enough for either the 10 or the 9 separately, but short of the 24 for both.
-    while (g.factory.info(3).stock > 20) ok(g.factory.take(3));
+    // Two sixes could make a seven but both goods are needed.
+    while (g.factory.info(0).stock > 2) ok(g.factory.take(0));
     equal(status(), '库存不足');
-    g.board[0] = { kind: 'goods', product: 3, level: 9 };
+    g.board[0] = { kind: 'goods', product: 0, level: 6 };
     equal(status(), '可合成');
-    equal(g.cash, 180000);
-    ok(g.buy(3, 'rank'));
+    ok(g.buy(0, 'rank'));
+    deepStrictEqual(g.current().find(o => o.id === 'A2'), order);
+    g.board[0] = { kind: 'goods', product: 0, level: 7 };
+    g.board[1] = { kind: 'goods', product: 0, level: 8 };
+    ok(!g.ready(order) && !g.deliver(order));
+    ok(g.prepareTicket(order));
+    equal(g.count(0, 7), 2);
+    const restored = new Game(g.save());
+    ok(!restored.loadFailed && restored.ready(order));
+    deepStrictEqual(restored.current().find(o => o.id === 'A2')!.needs.map(n => n.level), [6, 7]);
+    ok(restored.deliver(order));
+    equal(restored.coins, 1500);
+    equal(restored.count(0, 7), 0);
+    equal(restored.count(0, 8), 1);
 });
 
-test('displayed delivery rewards agree with settlement through the last celebration', () => {
+test('a blocked recipe stays visible, and preparing or paying for it cannot bypass construction', () => {
     const g = new Game();
-    for (const o of g.orderList) {
-        const goal = machineGoal(g);
-        if (goal && goal.product === o.stage) {
-            g.cash = goal.cost;
-            ok(g.buy(goal.product, 'repair'));
-        }
-        for (const n of o.needs) for (let i = 0; i < n.count; i++)
-            g.board[g.board.indexOf(null)] = { kind: 'goods', product: n.product, level: n.level };
-        const before = g.coins, cash = g.cash, stored = g.storedMaterials;
-        const num = Number(o.id.slice(1));
-        ok(g.deliver(o), o.id);
-        equal(g.coins - before, o.gold, o.id);
-        equal(g.cash, cash);
-        equal(g.storedMaterials - stored, o.amount);
-        equal(g.stars(o.id[0]), thresholdsFor(o.id[0]).filter(n => n <= num).length, o.id);
-    }
-    equal(machineGoal(g), undefined);
+    const blocked = g.current().find(o => o.id === 'B1')!;
+    equal(g.canSupply(blocked), false);
+    const before = g.board.slice();
+    ok(!g.prepareTicket(blocked) && !g.deliver(blocked));
+    deepStrictEqual(g.board, before);
+    equal(g.coins, 0);
+    g.cash = 1000;
+    ok(g.buy(1, 'repair'));
+    ok(g.canSupply(blocked) && g.prepareTicket(blocked));
+    g.coins = Number.MAX_SAFE_INTEGER;
+    ok(!g.deliver(blocked));
+    ok(g.ready(blocked));
+    g.coins = 0;
+    ok(g.deliver({...blocked, gold: 1_000_000}));
+    equal(g.coins, 500);
+    deepStrictEqual(g.done, ['B1']);
 });
 
-test('each delivery checks the stock still available after earlier deliveries', () => {
+test('displayed gold agrees with settlement through the final delivery, with no completion bonus', () => {
+    const g = through(5);
+    equal(machineGoal(g), undefined);
+    g.board = g.board.map(c => c?.kind === 'seal' ? null : c);
+    for (const code of customerCodes) {
+        for (const o of orders.filter(order => order.id[0] === code)) {
+            const before = g.coins, cash = g.cash, stored = g.storedMaterials;
+            ok(g.prepareTicket(o), o.id);
+            ok(g.deliver(o), o.id);
+            equal(g.coins - before, o.gold, o.id);
+            equal(g.cash, cash);
+            equal(g.storedMaterials, stored);
+            ok(!g.deliver(o));
+        }
+        ok(!g.current().some(o => o.id[0] === code));
+    }
+    equal(g.done.length, 180);
+    equal(g.storedMaterials, 0);
+});
+
+test('each delivery checks remaining unreserved stock and stale tickets cannot pay twice', () => {
     const g = twoLines();
-    const [rabbit, bear, dog, tailor] = ['R3', 'B3', 'D1', 'L1'].map(id => g.current().find(o => o.id === id)!);
-    g.board[16] = { kind: 'goods', product: 0, level: 7 };
+    const [rabbit, bear, fox] = ['R1', 'B1', 'F1'].map(id => g.current().find(o => o.id === id)!);
+    g.board[16] = { kind: 'goods', product: 0, level: 6 };
     g.board[17] = { ...g.board[16] };
     g.board[18] = { kind: 'goods', product: 1, level: 6 };
-    ok([rabbit, bear, dog, tailor].every(o => g.ready(o)));
-    ok(g.deliver(bear));
-    equal(g.count(0, 7), 1);
+    ok([rabbit, bear, fox].every(o => g.ready(o)));
+    ok(g.deliver(fox));
+    equal(g.count(0, 6), 1);
     equal(g.count(1, 6), 0);
-    ok(!g.ready(tailor));
-    ok(g.ready(rabbit) && g.ready(dog));
-    ok(g.deliver(dog));
-    equal(g.count(0, 7), 0);
-    ok(!g.ready(rabbit));
+    ok(!g.ready(bear) && g.ready(rabbit));
+    ok(g.deliver(rabbit));
+    equal(g.count(0, 6), 0);
     const coins = g.coins, materials = g.storedMaterials;
-    ok(!g.deliver(rabbit) && !g.deliver(tailor) && !g.deliver(dog));
+    ok(!g.deliver(rabbit) && !g.deliver(bear) && !g.deliver(fox));
     equal(g.coins, coins);
     equal(g.storedMaterials, materials);
-    deepStrictEqual(g.done.slice(5), ['B3', 'D1']);
+    deepStrictEqual(g.done, ['F1', 'R1']);
 });

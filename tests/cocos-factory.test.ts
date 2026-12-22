@@ -11,7 +11,7 @@ import { atStation, cargo, FactoryCamera, forUpgrade, screen as project,
 import { project as projected, unproject } from '../assets/scripts/workshop/WorkshopLayout';
 import type { Point, Target } from '../assets/scripts/workshop/FactoryMap';
 import { maxRank, PRODUCTS } from '../assets/scripts/workshop/Factory';
-import { orders, productNames } from '../assets/scripts/Config';
+import { productNames } from '../assets/scripts/Config';
 
 function freeGame() {
     const g = new Game();
@@ -162,7 +162,7 @@ test('switching tabs never adds a second payout to an eighth delivery on short o
         g.cash = 1000;
         ok(g.buy(1, 'repair'));
         g.done.push('B1', 'R2', 'F1', 'B2', 'R3', 'F2');
-        g.board[16] = { kind: 'goods', product: 0, level: 7 };
+        ok(g.prepareTicket(g.current().find(o => o.id === 'B3')!));
         const s = screen(g, pad);
         equal(s.labels.has('领取'), false);
         s.tap([592, 1270 + pad]);
@@ -171,11 +171,11 @@ test('switching tabs never adds a second payout to an eighth delivery on short o
 
         s.tap('合 成');
         s.tap('交付');
-        equal(s.saved.stars('D'), 1);
+        ok(s.saved.current().some(o => o.id === 'B4'));
         equal(s.labels.has('继续'), false);
         const delivered = s.saved;
-        deepStrictEqual(delivered.done, [...g.done, 'D1']);
-        equal(delivered.coins, g.coins + 1800);
+        deepStrictEqual(delivered.done, [...g.done, 'B3']);
+        equal(delivered.coins, g.coins + 2000);
         s.tap('工 坊');
         equal(s.labels.has('领取'), false);
         equal(s.play['page'], 'factory');
@@ -183,7 +183,7 @@ test('switching tabs never adds a second payout to an eighth delivery on short o
         deepStrictEqual(s.saved.done, delivered.done);
         s.tap('合 成');
         equal(s.labels.has('订单总览'), false);
-        equal(s.tickets().length, 3);
+        equal(s.tickets().length, 4);
         equal(s.labels.has('领取'), false);
         equal(s.saved.coins, delivered.coins);
     }
@@ -209,7 +209,7 @@ test('a depleted caramel source resumes normal pickups when stock arrives', () =
     equal(s.saved.count(1, 1), 1);
 });
 
-test('the full-width strip reaches new arrivals and keeps old orders available after a second wave', () => {
+test('the full-width strip reaches new arrivals and keeps old orders available after another delivery', () => {
     const g = freeGame();
     g.cash = 13000;
     ok(g.buy(1, 'repair'));
@@ -224,24 +224,14 @@ test('the full-width strip reaches new arrivals and keeps old orders available a
     equal(repair.labels.has('×'), false);
     const shop = repair.saved;
     ok(shop.current().some(o => o.id === 'D1'));
-    shop.done.push('N1');
+    shop.done.push('N1', 'B1');
     const n2 = shop.current().find(o => o.id === 'N2')!;
     for (const n of n2.needs) for (let i = 0; i < n.count; ++i)
         shop.board[shop.board.indexOf(null)] = { kind: 'goods', product: n.product, level: n.level };
     const s = screen(shop);
     s.tap('合 成');
-    const scrollToEnd = () => {
-        for (let i = 0; i < 2; i++) {
-            const [left, , right] = s.tickets();
-            const x = right.x + right.width / 3;
-            ok(x > 630);
-            s.swipe(x, right.y, left.x - x, 0);
-            equal(s.labels.has('×'), false);
-        }
-        return s.tickets();
-    };
-    equal(s.play.game.current().length, 6);
-    const teacher = scrollToEnd()[1];
+    equal(s.play.game.current().length, 9);
+    const teacher = s.tickets()[0];
     s.tap([teacher.x, teacher.y]);
     equal(s.labels.has('×'), false);
     s.tap('交付');
@@ -251,11 +241,15 @@ test('the full-width strip reaches new arrivals and keeps old orders available a
     ok(s.saved.current().some(o => o.id === 'N3'));
     ok(s.saved.current().some(o => o.id === 'D1'));
     equal(s.labels.has('目标'), false);
-    equal(s.play.game.current().length, 7);
-    const florist = scrollToEnd()[2];
+    equal(s.play.game.current().length, 9);
+    for (let i = 0; i < 2; i++) {
+        s.swipe(680, 200, -640, 0);
+        equal(s.labels.has('×'), false);
+    }
+    const florist = s.tickets()[2];
     s.tap([florist.x, florist.y]);
     equal(s.labels.has('×'), false);
-    ok(s.saved.current().some(o => o.title === '窗边试一口'));
+    ok(s.saved.current().some(o => o.id === 'H1'));
 });
 
 function active(count: number) {
@@ -263,7 +257,6 @@ function active(count: number) {
     g.cash = 1_200_000;
     g.factory.deliverSupplies(Array(7).fill(4096));
     for (const id of PRODUCTS.slice(1, count)) {
-        if (id > 1) g.done = orders.filter(o => o.stage < id).map(o => o.id);
         ok(g.buy(id, 'repair'));
     }
     return g;
@@ -273,7 +266,6 @@ test('each repair opens the next construction site and fits all developed rows i
     for (const pad of [0, 173, 466]) {
         const s = screen(active(1), pad), game = s.play.game;
         for (const id of PRODUCTS.slice(1)) {
-            if (id > 1) game.done = orders.filter(o => o.stage < id).map(o => o.id);
             s.draw();
             s.tap(s.socket('repair', id));
             s.tap('修复');
@@ -609,7 +601,7 @@ test('repair requires cash and board space even when a button was already painte
 
 test('finishing older orders does not discount a new line or remove its eight goods', () => {
     const g = active(2);
-    g.done = orders.filter(o => o.stage < 2).map(o => o.id);
+    g.done.push('R2', 'R3', 'R4', 'B1', 'B2', 'B3', 'F1', 'F2', 'F3');
     g.cash = 12000;
     const s = screen(g);
     s.tap(s.socket('repair', 2));
@@ -633,7 +625,7 @@ test('workshop requests open the actual station without spending or changing ord
         const first = s.tickets()[0];
         s.tap([first.x, first.y]);
         equal(s.labels.has('×'), false);
-        ok(s.saved.current().some(o => o.title === '周末替班包'));
+        ok(s.saved.current().some(o => o.id === 'R4'));
     }
 });
 
@@ -792,7 +784,6 @@ test('panorama frames the active rows and panning stays on the landscape', () =>
 
 test('repairing a row keeps the manual view until a fresh session fits the new row', () => {
     const s = screen(active(2));
-    s.play.game.done = orders.filter(o => o.stage < 2).map(o => o.id);
     s.draw();
     s.pinch(1.25);
     const before = s.view();
@@ -966,9 +957,8 @@ test('focused cards leave the machine visible and the packaging card clears the 
     }
 });
 
-test('each upgrade fits the actual product into a distinct chamber, including the feast rank', () => {
+test('each upgrade fits the actual product into a distinct chamber, through the maximum rank', () => {
     const s = screen(active(1)), game = s.play['g'];
-    game.done = orders.filter(o => o.stage < PRODUCTS.length).map(o => o.id);
     for (let level = 1; level <= maxRank; level++) {
         if (level > 1) {
             ok(game.factory.apply(0, 'rank'));

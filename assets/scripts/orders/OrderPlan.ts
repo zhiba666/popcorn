@@ -1,5 +1,4 @@
 import type { Game, Order } from '../Game';
-import { PRODUCTS } from '../workshop/Factory';
 import { columns, maxGoodsLevel } from '../Config';
 import type { Product } from '../workshop/Factory';
 
@@ -32,7 +31,7 @@ function planProduct(pool: Pool, need: Need, cells: number[], planned: number) {
     // Each visible seal can supply one side of a pair. At dispenser rank
     // the remaining demand comes directly from the shared stock.
     let required = count - have - planned;
-    for (let l = level; l >= rank && required > 0; --l) {
+    for (let l = Math.max(level, rank); l >= rank && required > 0; --l) {
         const take = Math.min(required, goods[l]);
         goods[l] -= take;
         required -= take;
@@ -50,7 +49,7 @@ function planProduct(pool: Pool, need: Need, cells: number[], planned: number) {
 function planNeeds(g: Game, needs: Need[]) {
     const pools = new Map<number, Pool>();
     // Keep exact matches for every requested grade before using any surplus
-    // in higher merges. J1–J3 each need both a 9 and a 10 of the same product.
+    // in higher merges for another grade of the same product.
     const allocations = g.allocations(needs);
     const queue = needs.map((need, index) => {
         const { product } = need;
@@ -68,7 +67,7 @@ function planNeeds(g: Game, needs: Need[]) {
     for (const pool of pools.values()) {
         const { goods, seals, rank } = pool;
         for (let l = 1; l < rank; ++l) {
-            // Already issued orders keep their grade after promotion. Reserve
+            // Fixed orders keep their grade after promotion. Reserve
             // pairs that can fulfill one before merging the surplus upwards.
             for (const entry of queue) {
                 if (entry.pool !== pool || entry.need.level !== l) continue;
@@ -89,22 +88,6 @@ export function planOrder(g: Game, order: Order): OrderPlan {
     const state = rows.every(r => r.have === r.count) ? '已齐货'
         : rows.some(r => r.missing) ? '库存不足' : '可合成';
     return { order, state, rows };
-}
-
-/** Count finished goods once per grade across all remaining celebration orders. */
-export function celebrationPlan(g: Game) {
-    if (g.nextProduct !== undefined) return { rows: [] };
-    const remaining = g.orderList.filter(o => o.id[0] === 'J' && !g.done.includes(o.id));
-    const needs = remaining.flatMap(o => o.needs);
-    const rows = PRODUCTS.map(product => {
-        function grade(level: number) {
-            const count = needs.reduce((sum, n) => sum + (n.product === product && n.level === level ? n.count : 0), 0);
-            const have = Math.min(count, g.count(product, level));
-            return { count, have, missing: count - have };
-        }
-        return { product, nine: grade(9), ten: grade(10) };
-    });
-    return { rows };
 }
 
 // Prefer a seal to a merge because it uses one item instead of two.

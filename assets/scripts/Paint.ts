@@ -28,7 +28,7 @@ export type Effect = 'pop' | 'merge' | 'unlock' | 'debut' | 'order' | 'buy' | 'c
 export type Surface = 'paper' | 'gold' | 'mint' | 'berry' | 'disabled' | 'ledger' |
     'frame' | 'counter' | 'rail' | 'slot' | 'shadow' | 'seal';
 export type FactorySurface = Surface | 'stock' | 'ready' | 'locked';
-export type ShopPart = 'ticket' | 'clip' | 'journal' | 'cameo' | 'ribbon';
+export type ShopPart = 'ticket' | 'clip' | 'ribbon';
 
 export interface Paint {
     workshop?(scene: Scenery): void;
@@ -58,12 +58,9 @@ export function balanceText(n: number, width: number) {
     return Math.floor(n / unit * 10) / 10 + (unit === 1e8 ? '亿' : '万');
 }
 
-// In customerCodes order. The other five cells are reserved for future customers.
-export const customerFrames: readonly number[] = [
-    0, 1, 2, 3, 4,   // R B D F L
-    6, 7, 9, 10,     // N H T G
-    12, 13, 15, 17,  // U V Q J
-];
+export const customerFrames: readonly number[] = Array.from(
+    { length: atlas.customers[0] * atlas.customers[1] }, (_, index) => index,
+);
 
 export function portrait(p: Paint, id: number, x: number, y: number, size: number, opacity = 1) {
     p.art('customers', customerFrames[id], x, y, size, size, opacity);
@@ -95,4 +92,4 @@ export interface Host {
     music(enabled: boolean): void;
     vibrate?: Vibrate;
 }
-export const saveKey = 'popcorn-economy-v8';
+export const saveKey = 'popcorn-economy-v9';

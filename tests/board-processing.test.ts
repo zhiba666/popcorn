@@ -26,7 +26,7 @@ function finishBatch(g: Game) {
 }
 
 test('every preset keeps one freely movable processor next to the original dispenser', () => {
-    for (const mode of ['start', 'middle', 'late', 'party'] as const) {
+    for (const mode of ['start', 'middle', 'late', 'complete'] as const) {
         const g = Game.preset(mode);
         equal(g.processorIndex, center - 1);
         equal(g.board.filter(item => item?.kind === 'processor').length, 1);
@@ -135,13 +135,13 @@ test('abandoning a partial or completed batch removes only those pieces and pays
 });
 
 test('the independent save rejects old versions, invalid facilities and impossible processing batches', () => {
-    equal(saveKey, 'popcorn-economy-v8');
+    equal(saveKey, 'popcorn-economy-v9');
     const g = new Game();
     g.acceptProcessing();
     const data = JSON.parse(g.save());
-    equal(data.v, 8);
+    equal(data.v, 9);
     const invalid = (patch: object) => ok(new Game(JSON.stringify({ ...data, ...patch })).loadFailed);
-    for (const v of [2, 3, 4, 7]) invalid({ v });
+    for (const v of [2, 3, 4, 7, 8]) invalid({ v });
     invalid({ processing: undefined });
     invalid({ warehouse: [g.board[g.processorIndex]] });
     for (const item of [null, { kind: 'processor', product: 1, level: 1 }, { kind: 'processor', product: 0, level: 2 }] as const) {

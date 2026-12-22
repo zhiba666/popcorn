@@ -34,7 +34,9 @@ export function applyDebugAction(g: Game, action: DebugAction): string {
             return '速度 ' + action.rate + '×';
         case 'prepare': {
             const order = g.current().find(o => o.id === action.id);
-            return order && g.prepareTicket(order) ? '已备齐 ' + order.title : '棋盘空格不足';
+            if (!order) return '订单不可用';
+            if (!g.canSupply(order)) return '产线未解锁';
+            return g.prepareTicket(order) ? '已备齐 ' + order.id : '棋盘空格不足';
         }
         case 'dispatch': {
             let total = 0;

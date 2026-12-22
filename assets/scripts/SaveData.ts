@@ -1,13 +1,12 @@
 import type { Farm } from './farm/Farm';
 import {
-    initialBoard, materials, maxGoodsLevel, orders, processingLevel, processingSize, regularCount, warehouseCapacity,
+    initialBoard, materials, maxGoodsLevel, processingLevel, processingSize, warehouseCapacity,
 } from './Config';
 import type { Item, Processing } from './Config';
 import { canStore } from './board/BoardRules';
 import { Collections } from './collections/Collections';
 import type { CollectionSave } from './collections/Collections';
-import { followsChain } from './orders/OrderProgress';
-import type { Progress } from './orders/OrderProgress';
+import { validOrderProgress } from './orders/OrderProgress';
 import { Factory, PRODUCTS } from './workshop/Factory';
 import type { FactorySave } from './workshop/Factory';
 
@@ -21,29 +20,15 @@ export type Save = {
     done: string[];
     sound: boolean;
     music: boolean;
-    v: 8;
+    v: 9;
     farm: ReturnType<Farm['snapshot']>;
     warehouse: Item[];
     processing: Processing;
     depot: number[][];
-    progress: Progress;
 };
 
 function unsigned(value: number): boolean {
     return Number.isSafeInteger(value) && value >= 0;
-}
-
-function validProgress(data: Save, factory: Factory): boolean {
-    if (!data.progress || typeof data.progress !== 'object' || Array.isArray(data.progress)) return false;
-    const p = data.progress;
-    if (p.issued !== undefined && (!p.issued || typeof p.issued !== 'object' || Array.isArray(p.issued) ||
-        !Object.entries(p.issued).every(([id, levels]) => {
-            const order = orders.find(o => o.id === id);
-            return order && Array.isArray(levels) && levels.length === order.needs.length &&
-                levels.every((l, i) => unsigned(l) && l >= order.needs[i].level &&
-                    l <= Math.max(order.needs[i].level, factory.state.products[order.needs[i].product].rank));
-        }))) return false;
-    return true;
 }
 
 // A customer supplies the entire batch, even for products whose dispenser is still locked.
@@ -63,12 +48,11 @@ function validProcessing(batch: Processing): boolean {
 }
 
 function validSave(data: Save, factory: Factory): boolean {
-    if (data.v !== 8 || data.factory?.version !== 6 || !data.factory.supplies || !validProgress(data, factory) || !validProcessing(data.processing)
+    if (data.factory?.version !== 6 || !data.factory.supplies || !validProcessing(data.processing)
         || !unsigned(data.at) || !unsigned(data.coins) || !unsigned(data.cash)
         || typeof data.music !== 'boolean' || typeof data.sound !== 'boolean'
         || !Array.isArray(data.depot) || data.depot.length !== materials.length
-        || !data.depot.every((row, i) => Array.isArray(row) && row.length === materials[i].length && row.every(unsigned))
-        || !Array.isArray(data.done) || data.done.length > orders.length) return false;
+        || !data.depot.every((row, i) => Array.isArray(row) && row.length === materials[i].length && row.every(unsigned))) return false;
 
     const original = initialBoard();
     if (!Array.isArray(data.board) || data.board.length !== original.length) return false;
@@ -104,17 +88,12 @@ function validSave(data: Save, factory: Factory): boolean {
     if (warehouses !== 1 || processors !== 1) return false;
     if (PRODUCTS.some(p => sources[p] !== Number(products[p].open)
         || (products[p].open && p > 0 && !products[p - 1].open))) return false;
-    return data.done.every((id, i) => {
-        const order = orders.find(o => o.id === id);
-        return order && (order.stage === PRODUCTS.length ? i >= regularCount : products[order.stage].open)
-            && order.needs.every(n => products[n.product].open)
-            && data.done.indexOf(id) === i && followsChain(id, data.done.slice(0, i));
-    });
+    return validOrderProgress(data.done, PRODUCTS.find(p => !products[p].open));
 }
 
 export function readSave(raw: string) {
     const data: Save = JSON.parse(raw);
-    if (data?.v !== 8) throw new Error('游戏存档版本不匹配');
+    if (data?.v !== 9) throw new Error('游戏存档版本不匹配');
     const factory = new Factory(data.factory);
     const collection = new Collections(data.collection);
     if (!validSave(data, factory) || data.collection === null ||

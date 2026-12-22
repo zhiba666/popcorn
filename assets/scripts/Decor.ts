@@ -74,30 +74,11 @@ function hardware(p: Drawing, k: FactorySurface, x: number, y: number, w: number
     }
 }
 
-// Keep the four binder rings circular even on the short customer detail page.
-function journal(p: Drawing, x: number, y: number, w: number, h: number) {
-    const [, , width, height] = p.entry('book0').rect;
-    const edge = 44, ring = 33, gap = (h - 2 * edge - 4 * ring) / 3;
-    const sx = [0, 105, width - 56, width], dx = [x - 19, x + 25, x + w - 19, x + w + 5];
-    const sy = [0, 61, 135, 174, 248, 289, 363, 402, 476, height], dy = [0];
-    for (let i = 0; i < 4; i++) {
-        const a = edge + i * (ring + gap);
-        dy.push(a, a + ring);
-    }
-    dy.push(h);
-    for (let i = 0; i < 3; ++i) for (let j = 0; j < 9; ++j) {
-        const a = dx[i + 1] - dx[i] + .6, b = dy[j + 1] - dy[j] + .6;
-        p.image('book0', dx[i] + a / 2, y + dy[j] + b / 2, a, b, 1, 0, false, undefined,
-            [sx[i], sy[j], sx[i + 1] - sx[i], sy[j + 1] - sy[j]]);
-    }
-}
-
 function part(p: Drawing, k: ShopPart, x: number, y: number, w: number, h: number) {
     switch (k) {
-        case 'journal': return journal(p, x, y, w, h);
         case 'ticket': return panel(p, 'shop7', x, y, w, h, 35, Math.min(23, h * .2));
         case 'ribbon': return button(p, 'book3', x, y, w, h, 149);
-        default: art(p, {clip:'shop8', cameo:'book2'}[k], x, y, w, h);
+        case 'clip': return art(p, 'shop8', x, y, w, h);
     }
 }
 
