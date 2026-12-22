@@ -194,8 +194,8 @@ export class DebugPanel {
             const stock = g.factory.state.products.filter(w => w.open).map(w => w.stock);
             p.text('各线库存   ' + stock.join('   /   '), 375, y + 734, 25, ink, true, 'center', 560);
         } else {
-            row(['建材各 +10', '补至 512', '各消耗 64'], 705, i =>
-                this.apply({ kind: (['materials', 'restock', 'consume'] as const)[i] }));
+            row(['补至 512', '各消耗 64'], 705, i =>
+                this.apply({ kind: (['restock', 'consume'] as const)[i] }));
         }
         divider(p, 93, y + 785, 564);
         const rates = [1, 4, 16] as const;

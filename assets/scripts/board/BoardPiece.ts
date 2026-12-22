@@ -2,8 +2,7 @@ import { customerCodes, processingLevel, processingSize, warehouseCapacity } fro
 import type { Item, Processing } from '../Config';
 import { goodsArt, machineArt, productInk, productTint } from '../Paint';
 import type { Paint } from '../Paint';
-import { finish, green, icon, tag } from '../Ui';
-import { souvenirArt } from '../collections/SouvenirArt';
+import { finish, green, icon } from '../Ui';
 import { customerPin } from './BoardFeedback';
 import type { BoardFeedback } from './BoardFeedback';
 import type { Pose } from './BoardMotion';
@@ -118,12 +117,6 @@ export function drawPiece({ p, time, products, feedback, warehouseCount, process
         machineArt(p, id, x, y - 12 * sy, 65 * sx, 65 * sy);
         icon(p, 9, x - 31 * scale, y - 30 * scale, 25 * scale, stock ? 1 : .48);
         feedback.stockPlate(p, id, stock, time, x, y + 29 * sy, scale, sy);
-    } else if (item.kind === 'building') {
-        p.art('harvest', 60 + item.product * 4 + item.level - 1, x, y - 4, 79 * sx, 79 * sy, opacity);
-    } else if (item.kind === 'souvenir') {
-        const size = Math.min(sx, sy) * 79;
-        p.box(x - size / 2, y - size / 2, size, size, 16, item.level >= 5 ? '#ffe38ea8' : '#e9cdffad');
-        souvenirArt(p, item.product, item.level, x, y - 4, size);
     } else {
         const sealed = item.kind === 'seal', size = sealed ? 72 : 78;
         if (sealed && !lift && opacity > 0) {
@@ -136,12 +129,6 @@ export function drawPiece({ p, time, products, feedback, warehouseCount, process
 
 export function drawBadge({ p, time }: PieceView, item: Item, x: number, y: number, order?: string, unlock = false) {
     if (isFacility(item)) return;
-    if (item.kind === 'building') {
-        tag(p, String(item.level), x + 25, y + 25, 34, green, 22);
-    } else if (item.kind === 'souvenir') {
-        icon(p, 10, x - 27, y - 27, item.level >= 5 ? 33 : 23);
-    } else {
-        if (item.kind === 'seal') icon(p, 8, x - 27, y + 24 - (unlock ? 7 * Math.abs(Math.sin(time * 6)) : 0), unlock ? 42 : 28);
-        if (order) customerPin(p, x - 26, y - 25, customerCodes.indexOf(order[0]));
-    }
+    if (item.kind === 'seal') icon(p, 8, x - 27, y + 24 - (unlock ? 7 * Math.abs(Math.sin(time * 6)) : 0), unlock ? 42 : 28);
+    if (order) customerPin(p, x - 26, y - 25, customerCodes.indexOf(order[0]));
 }

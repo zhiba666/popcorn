@@ -1,17 +1,14 @@
 import type { Farm } from './farm/Farm';
 import {
-    initialBoard, materials, maxGoodsLevel, processingLevel, processingSize, warehouseCapacity,
+    initialBoard, maxGoodsLevel, processingLevel, processingSize, warehouseCapacity,
 } from './Config';
 import type { Item, Processing } from './Config';
 import { canStore } from './board/BoardRules';
-import { Collections } from './collections/Collections';
-import type { CollectionSave } from './collections/Collections';
 import { validOrderProgress } from './orders/OrderProgress';
 import { Factory, PRODUCTS } from './workshop/Factory';
 import type { FactorySave } from './workshop/Factory';
 
 export type Save = {
-    collection?: CollectionSave;
     at: number;
     factory: FactorySave;
     board: (Item | null)[];
@@ -21,10 +18,9 @@ export type Save = {
     sound: boolean;
     music: boolean;
     v: 9;
-    farm: ReturnType<Farm['snapshot']>;
+    farm: Parameters<typeof Farm.load>[0];
     warehouse: Item[];
     processing: Processing;
-    depot: number[][];
 };
 
 function unsigned(value: number): boolean {
@@ -50,9 +46,7 @@ function validProcessing(batch: Processing): boolean {
 function validSave(data: Save, factory: Factory): boolean {
     if (data.factory?.version !== 6 || !data.factory.supplies || !validProcessing(data.processing)
         || !unsigned(data.at) || !unsigned(data.coins) || !unsigned(data.cash)
-        || typeof data.music !== 'boolean' || typeof data.sound !== 'boolean'
-        || !Array.isArray(data.depot) || data.depot.length !== materials.length
-        || !data.depot.every((row, i) => Array.isArray(row) && row.length === materials[i].length && row.every(unsigned))) return false;
+        || typeof data.music !== 'boolean' || typeof data.sound !== 'boolean') return false;
 
     const original = initialBoard();
     if (!Array.isArray(data.board) || data.board.length !== original.length) return false;
@@ -69,8 +63,6 @@ function validSave(data: Save, factory: Factory): boolean {
             if (item.product !== 0 || item.level !== 1) return false;
             if (item.kind === 'warehouse') warehouses++;
             else processors++;
-        } else if (item.kind === 'building') {
-            if (!unsigned(item.product) || !unsigned(item.level) || !materials[item.product]?.[item.level-1]) return false;
         } else if (item.kind === 'seal') {
             const seal = original[i];
             if (seal?.kind !== 'seal' || item.product !== seal.product || item.level !== seal.level) return false;
@@ -80,8 +72,6 @@ function validSave(data: Save, factory: Factory): boolean {
             if (item.kind === 'source') {
                 if (item.level !== products[item.product].rank) return false;
                 sources[item.product]++;
-            } else if (item.kind === 'souvenir') {
-                if (products[item.product].rank < 3 || item.level > 6) return false;
             } else if (item.kind !== 'goods') return false;
         }
     }
@@ -93,12 +83,14 @@ function validSave(data: Save, factory: Factory): boolean {
 
 export function readSave(raw: string) {
     const data: Save = JSON.parse(raw);
+    // Keep board positions and warehouse order when discarding retired pieces from older saves.
+    if (data && typeof data === 'object' && 'depot' in data) {
+        const retired = (item: { kind: string } | null) => item?.kind === 'building' || item?.kind === 'souvenir';
+        if (Array.isArray(data.board)) data.board = data.board.map(item => retired(item) ? null : item);
+        if (Array.isArray(data.warehouse)) data.warehouse = data.warehouse.filter(item => !retired(item));
+    }
     if (data?.v !== 9) throw new Error('游戏存档版本不匹配');
     const factory = new Factory(data.factory);
-    const collection = new Collections(data.collection);
-    if (!validSave(data, factory) || data.collection === null ||
-        !collection.restore(factory, data.board.concat(data.warehouse))) {
-        throw new Error('游戏存档无效');
-    }
-    return { data, factory, collection };
+    if (!validSave(data, factory)) throw new Error('游戏存档无效');
+    return { data, factory };
 }

@@ -1,13 +1,13 @@
-import { Farm, upgradePrices, upgradeValue, type UpgradeKey } from './farm/Farm';
+import { Farm } from './farm/Farm';
+import { startingCoins } from './farm/FarmGrowth';
 import { numberText } from './Paint';
 import { Factory, PRODUCTS, regularRank, maxRank } from './workshop/Factory';
 import type { PackedItem, Product, Upgrade } from './workshop/Factory';
 import {
-    center, initialBoard, materials, maxGoodsLevel, orders, productNames,
+    center, initialBoard, orders, productNames,
     processingLevel, processingReward, processingSize,
 } from './Config';
 import type { Item, Order, Processing } from './Config';
-import { Collections } from './collections/Collections';
 import { currentOrders, presetOrders } from './orders/OrderProgress';
 import { emptyNear, previewDrag, visible } from './board/BoardRules';
 import type { DragAction } from './board/BoardRules';
@@ -26,7 +26,6 @@ export type UpgradeBlock = {
 };
 
 export class Game {
-    private collection = new Collections();
     factory = new Factory();
     board = initialBoard();
     warehouse: Item[] = [];
@@ -41,7 +40,6 @@ export class Game {
     get elapsed() { return this.farm.clock; }
     speed: 1 | 4 | 16 = 1;
     private lastSaved = 0;
-    depot = materials.map(row=>row.map(()=>0));
     done: string[] = [];
     sound = true;
     music = true;
@@ -49,24 +47,27 @@ export class Game {
     loadFailed = false;
 
     constructor(saved?: string, defer?: (task: Generator<void>) => void) {
-        if (!saved) return;
+        if (!saved) {
+            this.coins = startingCoins;
+            return;
+        }
         try {
-            const { data, factory, collection } = readSave(saved);
-            const farm = Farm.load(data.farm, this.wallet);
+            const { data, factory } = readSave(saved);
+            // Conversion can refund retired upgrades and settle old deliveries.
+            // Validate the resulting stock before adopting the restored wallet.
+            const wallet = { coins: data.coins, cash: data.cash };
+            const farm = Farm.load(data.farm, wallet);
+            this.flushSupplies(farm, factory);
+            this.wallet = wallet;
             this.factory = factory;
             this.board = data.board;
             this.warehouse = data.warehouse;
             this.processing = data.processing;
-            this.collection = collection;
-            this.coins = data.coins;
-            this.cash = data.cash;
-            this.depot = data.depot;
             this.farm = farm;
             this.done = data.done;
             this.sound = data.sound;
             this.music = data.music;
             this.lastSaved = Math.max(Date.now(), data.at);
-            this.flushSupplies();
             const seconds = Math.min(offlineLimit, (this.lastSaved - data.at) / 1000);
             const work = this.restoreProduction(seconds);
             if (defer && seconds >= 60) defer(work);
@@ -87,7 +88,7 @@ export class Game {
         this.lastSaved = Math.max(this.lastSaved, Date.now());
         const data: Save = {
             v: 9, at: this.lastSaved, farm: this.farm.snapshot(),
-            depot: this.depot, collection: this.collection.state, factory: this.factory.state,
+            factory: this.factory.state,
             warehouse: this.warehouse, processing: this.processing, board: this.board,
             coins: this.coins, cash: this.cash, done: this.done, sound: this.sound, music: this.music,
         };
@@ -143,13 +144,6 @@ export class Game {
         return true;
     }
 
-    get collected() { return PRODUCTS.reduce<number>((n, p) => n + this.factory.stars(p), 0); }
-    pendingCount(p: Product) { return this.collection.state.waiting?.filter(d => d.product === p).length ?? 0; }
-    // Stored souvenirs count toward the drop cap even while unavailable for merging.
-    private get collectionPieces() { return this.warehouse.length ? this.board.concat(this.warehouse) : this.board; }
-    nextDropLevel(p: Product) { return this.collection.nextLevel(this.factory, this.collectionPieces, p); }
-    souvenirUnits(p: Product) { return this.collection.total(this.factory, this.collectionPieces, p); }
-
     get orderList(): Order[] {
         return orders;
     }
@@ -162,11 +156,11 @@ export class Game {
         return this.factory.quote(p, k);
     }
 
-    flushSupplies() {
-        const load = this.farm.incoming;
+    private flushSupplies(farm = this.farm, factory = this.factory) {
+        // The farm already paid for each finished box at its own unit price.
+        const load = farm.incoming;
         if (!load.some(Boolean)) return;
-        this.factory.deliverSupplies(load);
-        for (let i = 0; i < load.length; i++) this.cash += load[i] * (1 + this.farm.fields[i].quality);
+        factory.deliverSupplies(load);
         load.fill(0);
     }
 
@@ -192,10 +186,8 @@ export class Game {
                 yield;
                 remaining = slice;
             }
-            // Once no line can use any further deliveries, the independent
-            // farm cycle simulation can skip repeated worker routes safely.
-            if (!active && seconds >= 60 && !this.farm.shipments.length && this.factory.idle &&
-                !this.canResumeProduction()) {
+            // Only batch stock transfers when no delivery could restart the workshop.
+            if (!active && seconds >= 60 && this.factory.idle && !this.canResumeProduction()) {
                 yield* this.farm.offline(seconds);
                 this.flushSupplies();
                 break;
@@ -212,28 +204,13 @@ export class Game {
     }
 
     private canResumeProduction() {
-        const stocked = (i: number) => this.supplies[i] > 0 ||
-            this.farm.fields[i].workers.some(w => w.job === 1);
+        const stocked = (i: number) => {
+            const { line, workers } = this.farm.fields[i];
+            return this.supplies[i] > 0 || line.canDispatch || (line.belt && workers.length > 0);
+        };
         return stocked(0) && PRODUCTS.some(p => this.factory.state.products[p].open &&
             !this.factory.info(p).full && stocked(p + 1));
     }
-
-    upgradeInfo(area: number, key: UpgradeKey) {
-        const f = this.farm.fields[area];
-        const level = key === 'house' ? f.level : f[key];
-        const prices = upgradePrices[key], max = prices.length;
-        return {
-            level, max, cost: prices[level] ?? 0,
-            current: upgradeValue(area, key, level),
-            next: upgradeValue(area, key, Math.min(level + 1, max)),
-        };
-    }
-
-    upgrade(area: number, key: UpgradeKey) {
-        return this.farm.upgrade(area, key);
-    }
-
-    get storedMaterials() { return this.depot.reduce((total,row)=>total+row.reduce((a,b)=>a+b,0),0); }
 
     get warehouseIndex() { return this.board.findIndex(c => c?.kind === 'warehouse'); }
 
@@ -311,22 +288,6 @@ export class Game {
         return partner;
     }
 
-    withdraw(product:number,level:number) {
-        const row=this.depot[product], index=emptyNear(this.board, center);
-        if(index<0 || !row?.[level-1])return -1;
-        row[level-1]--;
-        this.board[index]={kind:'building',product,level};
-        return index;
-    }
-
-    stow(i:number) {
-        const a=this.board[i];
-        if(a?.kind!=='building')return false;
-        this.depot[a.product][a.level-1]++;
-        this.board[i] = null;
-        return true;
-    }
-
     get regularDone(): number {
         return this.done.length;
     }
@@ -342,7 +303,7 @@ export class Game {
         return visible(this.board, i);
     }
 
-    fire(i: number, onBonus?: (item: Item, index: number) => void): number {
+    fire(i: number): number {
         const source = this.board[i];
         if (source?.kind !== 'source') return -1;
         const target = emptyNear(this.board, i);
@@ -350,19 +311,6 @@ export class Game {
         if (target < 0 || !this.factory.take(product)) return -1;
         const { rank: level } = this.factory.info(product);
         this.board[target] = { kind: 'goods', product, level };
-        // Goods always take the first tile. A bonus needs a separate tile,
-        // but no extra stock or pickup credit.
-        if (level >= 3) {
-            const extra = emptyNear(this.board, i);
-            if (extra >= 0) {
-                const bonus = this.collection.roll(this.factory, this.collectionPieces, product);
-                if (bonus) {
-                    const item: Item = { kind: 'souvenir', product, level: bonus };
-                    this.board[extra] = item;
-                    onBonus?.(item, extra);
-                }
-            }
-        }
         return target;
     }
 
@@ -379,15 +327,7 @@ export class Game {
             this.board[from] = null;
         } else if (action === 'merge' || action === 'unseal') {
             this.board[from] = null;
-            const level = a.level + 1;
-            if(a.kind==='building')this.board[to]={...a,level};
-            else if (a.kind === 'souvenir') {
-                const product = a.product as Product;
-                this.board[to] = level === 7 ? null : { kind: 'souvenir', product, level };
-                if (level >= 5) this.factory.collect(product, level - 4);
-            } else {
-                this.board[to] = { kind: 'goods', product: a.product, level };
-            }
+            this.board[to] = { ...a, level: a.level + 1 };
         } else {
             this.board[from] = this.board[to];
             this.board[to] = a;

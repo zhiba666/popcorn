@@ -1,6 +1,7 @@
 import type { SkinAtlas } from '../Decor';
 import { harvestKinds } from './Farm';
 import { cropSizes, pivots, terrain } from './FarmData';
+import { gridIndex, layout } from './FarmMap';
 import type { Brush } from './FarmSprites';
 
 type Rect = [number, number, number, number];
@@ -11,7 +12,7 @@ export const stationArt = {
   active: 'stationActive', basket: 'stationBasket',
 };
 
-// These textures only appear after the corresponding fields have been cleared.
+// The pasture and orchard pages are streamed when their fields unlock.
 export const extraFarmPages = new Set(['orchard', 'pasture', 'strawberry', 'strawberry-soil']);
 
 // One ingredient is shared by every flight, worker, basket and
@@ -28,10 +29,10 @@ export const fieldArt: Record<string, SkinAtlas[string] & { corner?: number }> =
   cowBody: { page: 'orchard', rect: [174, 346, 160, 123] },
   cowHead: { page: 'orchard', rect: [342, 346, 94, 79] },
 };
-// The first frame of each job also appears on hiring pads.
-for (let i = 0; i < 4; i++) {
+// The first worker frame also appears on hiring pads.
+for (let i = 0; i < 2; i++) {
   fieldArt['farmWorker' + i] = {
-    page: 'workers', rect: [i % 2 * 128, Math.floor(i / 2) * 128, 128, 128],
+    page: 'workers', rect: [i * 128, 0, 128, 128],
   };
 }
 export const milkOffset = { x: 61, y: -28 };
@@ -99,31 +100,17 @@ function cowPart(x: number, y: number, w: number, angle: number, flip: boolean, 
   return { id: 'cowHead', x: x + dx * c - dy * s, y: y + dx * s + dy * c, w: 94 * scale, h: 79 * scale, flip };
 }
 
-// The shared farm renderer sends screen-relative centers. Use the root in
-// world space to keep the same plant through swaying, cutting and batching.
+// Only the planting grid turns. The original art and its pivots stay upright.
 export function fieldFrame(id: string, x: number, y: number, w: number, h: number,
                            angle = 0, flip = false, crop?: Rect): Frame | null | undefined {
-  if (id === 'rgSoil') {
-    const bed = beds.find(f => {
-      const [left, top, width, height] = f.ground[2].world;
-      return x >= left && x <= left + width && Math.abs(y - top - height / 2) < 1;
-    });
-    if (!bed) return;
-    const { plot, area } = bed, kind = harvestKinds[area];
-    if (kind !== 'berry') h = (plot.rows + .75) * plot.dy;
-    const top = plot.top - (kind === 'berry' ? 84 : plot.dy * 1.3);
-    return { id: kind + 'Soil', x, y: top + h / 2, w, h, flip: false };
-  }
   if (crop && id === 'rgCow') return cowPart(x, y, w, angle, flip, crop);
   if (crop && id === 'rgCane') return { id: 'caneChip', x, y, w, h, flip };
   const tree = trees.get(id);
   if (tree) {
-    const { plot } = tree;
     const [width, height] = cropSizes[id];
     const [, top, , partHeight] = crop ?? [0, 0, width, height];
     const rootY = y + (height * pivots[id][1] - top - partHeight / 2) * h / partHeight;
-    const row = Math.round((rootY - plot.top) / plot.dy);
-    const col = Math.round((x - plot.left - row % 2 * plot.oddRowShiftX) / plot.dx);
+    const { row, col } = gridIndex(tree.area, x, rootY);
     return { id: id + ((row * 13 ^ col * 7) % 3), x, y, w, h, flip, crop };
   }
   const field = id === 'rgStubble' ? beds.find(f => f.crop.cut === id && f.crop.cutWidth === w) : rows.get(id);
@@ -131,13 +118,16 @@ export function fieldFrame(id: string, x: number, y: number, w: number, h: numbe
   const { plot, area } = field;
   const strip = id.startsWith('row'), ripe = id === field.crop.ripe || id === 'row' + area + 'ripe';
   const offset = strip ? h / 2 : (pivots[id][1] - .5) * h;
-  const row = Math.round((y + offset * Math.cos(angle) - plot.top) / plot.dy);
-  const start = plot.left + row % 2 * plot.oddRowShiftX;
-  const col = Math.round((x - offset * Math.sin(angle) - start) / plot.dx - (strip ? 1.5 : 0));
+  const { row, col } = gridIndex(area, x - offset * Math.sin(angle), y + offset * Math.cos(angle));
   const variation = ((row * 13) ^ (Math.floor(col / 4) * 7)) % 3;
   const key = 'row' + area + (ripe ? 'ripe' : 'cut') + variation;
   const size = ripe ? field.crop.width : field.crop.cutWidth;
-  return { id: strip ? key : key + '-' + col % 4, x, y, h, w: strip ? 4 * plot.dx : w * plot.dx / size, flip: false };
+  // Horizontal strips now run right to left in plant-index order. Keep the
+  // same sprite in each slot as the player approaches and batching stops.
+  const vertical = layout.fields[area].plot.vertical;
+  const slot = vertical ? col % 4 : 3 - col % 4;
+  const stem = vertical ? Math.min(plot.dx, 1.25 * plot.dy) : plot.dx;
+  return { id: strip ? key : key + '-' + slot, x, y, h, w: strip ? 4 * plot.dx : w * stem / size, flip: false };
 }
 
 // Only the world zooms. Draw the controls with the same frames

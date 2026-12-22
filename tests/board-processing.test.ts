@@ -2,6 +2,7 @@ import { test } from 'node:test';
 import { deepStrictEqual, equal, ok } from 'node:assert/strict';
 import { center, processingLevel, processingReward, processingSize, productNames } from '../assets/scripts/Config';
 import { Game } from '../assets/scripts/Game';
+import { startingCoins } from '../assets/scripts/farm/FarmGrowth';
 import { saveKey } from '../assets/scripts/Paint';
 
 function reload(g: Game) {
@@ -33,7 +34,7 @@ test('every preset keeps one freely movable processor next to the original dispe
         equal(g.board[center]?.kind, 'source');
         equal(g.warehouseIndex, center + 1);
         if (mode === 'start') equal(g.board.filter(item => !item).length, 12);
-        ok(!g.discard(g.processorIndex) && !g.stow(g.processorIndex));
+        ok(!g.discard(g.processorIndex));
         equal(g.fire(g.processorIndex), -1);
         equal(g.drag(g.processorIndex, g.warehouseIndex), 'swap');
         equal(g.drag(g.warehouseIndex, g.processorIndex), 'swap');
@@ -88,7 +89,7 @@ test('only matching pieces merge and a double tap targets the closest partner in
     ok(!g.deliverProcessing() && !g.acceptProcessing());
     const restored = reload(g);
     finishBatch(restored);
-    equal(restored.coins, 0);
+    equal(restored.coins, startingCoins);
     ok(reload(restored).deliverProcessing());
 });
 
@@ -100,9 +101,9 @@ test('clicking delivery once pays coins only and offers a fresh order, including
         ok(g.acceptProcessing());
         finishBatch(g);
         g = reload(g);
-        equal(g.coins, i * processingReward);
+        equal(g.coins, startingCoins + i * processingReward);
         ok(g.deliverProcessing() && !g.deliverProcessing());
-        equal(g.coins, (i + 1) * processingReward);
+        equal(g.coins, startingCoins + (i + 1) * processingReward);
         equal(g.processingProgress, 0);
         equal(g.processing.cells.length, 0);
     }
@@ -111,8 +112,6 @@ test('clicking delivery once pays coins only and offers a fresh order, including
     equal(g.nextProduct, 1);
     deepStrictEqual(g.current(), tickets);
     deepStrictEqual(g.done, []);
-    equal(g.collected, 0);
-    equal(g.storedMaterials, 0);
     equal(g.cash, 0);
 });
 
@@ -129,7 +128,7 @@ test('abandoning a partial or completed batch removes only those pieces and pays
     finishBatch(g);
     ok(g.abandonProcessing());
     ok(!g.deliverProcessing());
-    equal(g.coins, 0);
+    equal(g.coins, startingCoins);
     deepStrictEqual(g.board, before);
     deepStrictEqual(reload(g).processing, { product: 2, cells: [] });
 });

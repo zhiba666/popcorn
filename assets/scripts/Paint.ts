@@ -3,7 +3,7 @@ import type { Vibrate } from './engine/Vibration';
 import type { HarvestKind } from './farm/Farm';
 import type { Point, Scenery } from './workshop/FactoryMap';
 
-// Six product rows and two material rows precede the extra grades.
+// The farm sprites occupy the end of row eight.
 const gradesPerRow = 10, highGradeRow = 8;
 
 /** Design coordinates use a 750 x 1334 stage, origin top left. Images and text default to centered. */
@@ -13,8 +13,6 @@ export const atlas = {
     dispensers: [3, 2],
     stockPlate: [1, 1],
     stockDigits: [10, 1],
-    materials: [4, 6],
-    keepsakes: [6, 3],
     icons: [4, 4],
     shop: [1, 1],
     tiles: [4, 2],
@@ -23,7 +21,7 @@ export type Sheet = keyof typeof atlas;
 // Butter, caramel, strawberry balls, nut bars, waffle cones, chocolate squares.
 export const productInk = ['#aa3222', '#006c65', '#437028', '#ac2156', '#704092', '#703d24'];
 export const productTint = ['#ffe0cf', '#c4f1e7', '#dbefbd', '#ffd5e3', '#e9d8fd', '#efd6ba'];
-export type Effect = 'pop' | 'merge' | 'unlock' | 'debut' | 'order' | 'buy' | 'click' | HarvestKind;
+export type Effect = 'pop' | 'merge' | 'unlock' | 'order' | 'buy' | 'click' | HarvestKind;
 
 export type Surface = 'paper' | 'gold' | 'mint' | 'berry' | 'disabled' | 'ledger' |
     'frame' | 'counter' | 'rail' | 'slot' | 'shadow' | 'seal';

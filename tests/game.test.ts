@@ -2,6 +2,8 @@ import { test } from 'node:test';
 import { deepStrictEqual, equal, ok } from 'node:assert/strict';
 import { Play } from '../assets/scripts/Play';
 import { Game, orders } from '../assets/scripts/Game';
+import { construction, newSkills, startingCoins, workerPrices } from '../assets/scripts/farm/FarmGrowth';
+import { linePrices } from '../assets/scripts/farm/FarmLine';
 import { PRODUCTS } from '../assets/scripts/workshop/Factory';
 import { customerCodes } from '../assets/scripts/Config';
 import { quickPartner } from '../assets/scripts/orders/OrderPlan';
@@ -22,14 +24,6 @@ function make(g: Game, product: Product, level: number): number {
             if (g.factory.info(product).rank >= 6 && g.supplies[0] > 64 && g.supplies[product + 1] > 64)
                 g.factory.advance(1800);
             else g.advanceTime(120);
-        }
-        // Make room with a real manual merge when bonus pieces fill the board.
-        if (!g.board.includes(null)) {
-            const from = g.board.findIndex((item, i) => item?.kind === 'souvenir' &&
-                g.board.some((_, j) => g.previewDrag(i, j) === 'merge'));
-            ok(from >= 0, 'A pair must be available to keep the order route playable');
-            const to = g.board.findIndex((_, j) => g.previewDrag(from, j) === 'merge');
-            equal(g.drag(from, to), 'merge');
         }
         const i = g.fire(source(g, product));
         ok(i >= 0);
@@ -85,11 +79,10 @@ test('a fresh shop accepts any available customer and allows immediate board ope
     ok(g.unlocked(0, 'speed') && g.unlocked(0, 'rank') && g.unlocked(0, 'pack'));
     equal(g.upgradeBlock(1, 'repair')?.code, 'cash');
     equal(g.cash, 0);
-    equal(g.coins, 0);
+    equal(g.coins, 430);
     ok(g.supplies.every(n => n === 0));
-    ok(g.farm.fields.every(field => field.open && !field.workers.length));
+    ok(g.farm.fields.every((field, i) => field.open === (i === 0) && !field.line.mill && !field.workers.length));
     equal(g.factory.totalStock, 8);
-    equal(g.storedMaterials, 0);
     equal(g.drag(31, 23), 'move');
     equal(g.drag(g.fire(23), 15), 'unseal');
     ok(g.discard(15));
@@ -108,24 +101,40 @@ test('a fresh shop accepts any available customer and allows immediate board ope
     equal(other.factory.info(0).rank, 1);
 });
 
-// Stand at the same stations used in normal play, paying from order earnings.
+// Spend real order earnings on a full line. Later fields may require
+// extra commissions from the board's independent processing table.
 function staff(g: Game, area: number) {
-    const stand = (action: 'build' | 0 | 1) => {
-        const {x, y} = g.farm.fields[area].stations.find(s => s.action === action)!;
-        Object.assign(g.farm.player, { x, y });
-    };
-    stand('build');
-    ok(g.upgrade(area, 'house') && g.upgrade(area, 'house'));
-    for (const job of [0, 1] as const) {
-        stand(job);
-        ok(g.farm.hire(area, job));
+    const cost = construction.unlock[area] + construction.mill + construction.packer +
+        construction.worker[0] + construction.belt + linePrices.priceLevel[0] +
+        workerPrices.reach[0] + workerPrices.reach[1];
+    while (g.coins < cost) {
+        ok(g.acceptProcessing());
+        while (g.processingProgress < 15) {
+            const to = g.processing.cells.findIndex((_, i) => g.processingPartner(i) >= 0);
+            equal(g.dragProcessing(g.processingPartner(to), to), 'merge');
+        }
+        ok(g.deliverProcessing());
     }
+    const before = g.coins;
+    for (const action of ['unlock', 'mill', 'packer', 'worker', 'belt']) {
+        const field = g.farm.fields[area];
+        if (action === 'unlock' && field.open) continue;
+        const station = field.stations.find(s => s.action === action)!;
+        Object.assign(g.farm.player, { x: station.x, y: station.y });
+        ok(g.farm.purchase(station), area + ' ' + action);
+        if (action === 'mill') ok(g.farm.upgrade(station, 'priceLevel'));
+        if (action === 'worker') {
+            ok(g.farm.upgrade(station, 'reach'));
+            ok(g.farm.upgrade(station, 'reach'));
+        }
+    }
+    equal(before - g.coins, cost);
 }
 
 function earn(g: Game, cost: number) {
     for (let n = 0; g.cash < cost; n++) {
         ok(n < 100, 'Insufficient farm revenue ' + g.cash + ' for ' + cost);
-        g.advanceTime(cost > 100_000 ? 3600 : 600);
+        g.advanceTime(cost > 100_000 ? 28800 : 1800);
     }
 }
 
@@ -154,7 +163,6 @@ test('three real deliveries across two lines pay only coins and progress the cor
     deepStrictEqual(g.current().map(o => o.id), ['R3', 'B2', 'D1', 'F1', 'L1', 'A1']);
     equal(gold, 2000);
     equal(g.done.length, 3);
-    equal(g.storedMaterials, 0);
 });
 
 test('two upgraded lines settle at five original and six caramel per minute', () => {
@@ -197,7 +205,7 @@ test('exact grades are reserved first, and substitutes must match the current di
     ok(restored.deliver(order));
     equal(restored.count(0, 7), 1);
     equal(restored.count(0, 8), 1);
-    equal(restored.coins, 500);
+    equal(restored.coins, startingCoins + 500);
 });
 
 test('a delivery on a full board frees the item slot and cannot pay again on reload', t => {
@@ -237,7 +245,7 @@ test('a real leftover remains discardable after promotion even if the board neve
 
 test('a promotion cannot spend order rewards or charge an unaffordable upgrade', () => {
     const g = opening(), price = g.quote(0, 'rank').cost;
-    const { coins, storedMaterials } = g;
+    const { coins } = g;
     g.cash = price - 1;
     equal(g.upgradeBlock(0, 'rank')?.code, 'cash');
     ok(!g.buy(0, 'rank'));
@@ -246,7 +254,6 @@ test('a promotion cannot spend order rewards or charge an unaffordable upgrade',
     ok(g.buy(0, 'rank'));
     equal(g.cash, 0);
     equal(g.coins, coins);
-    equal(new Game(g.save()).storedMaterials, storedMaterials);
 });
 
 test('open product lines expose all motors and warehouse upgrades', () => {
@@ -303,10 +310,10 @@ test('7 × 9 initial layout, revealed edge, no movement or collection of seals',
     equal(g.drag(one, 9), '');
     equal(g.drag(one, 15), 'unseal');
     ok(g.visible(14));
-    equal(g.coins, 0);
+    equal(g.coins, startingCoins);
     equal(g.drag(31, one), 'move');
     equal(g.drag(one, 15), 'swap');
-    equal(g.coins, 0);
+    equal(g.coins, startingCoins);
     equal(source(g, 0), 15);
 });
 
@@ -329,7 +336,7 @@ test('hover previews never move items or award coins, and agree with release', (
     check(16, 31, 'swap');
     check(31, second, 'merge');
     check(second, 22, 'unseal');
-    equal(g.coins, 0);
+    equal(g.coins, startingCoins);
     equal(g.board[22]?.level, 3);
     equal(source(g, 0), 16);
 });
@@ -338,7 +345,7 @@ test('stock and board limits never charge for failed shots, full board allows un
     const g = new Game();
     for (let i = 0; i < 8; i++) ok(g.fire(31) >= 0);
     equal(g.fire(31), -1);
-    equal(g.coins, 0);
+    equal(g.coins, startingCoins);
     g.advance(180);
     equal(g.factory.totalStock, 0);
     g.factory.deliverSupplies([10, 10, 0, 0, 0, 0, 0]);
@@ -348,10 +355,10 @@ test('stock and board limits never charge for failed shots, full board allows un
     ok(stock > 0);
     equal(g.fire(31), -1);
     equal(g.factory.info(0).stock, stock);
-    equal(g.coins, 0);
+    equal(g.coins, startingCoins);
     equal(g.drag(16, 15), 'unseal');
     ok(g.discard(15));
-    equal(g.coins, 0);
+    equal(g.coins, startingCoins);
     equal(g.factory.info(0).stock, stock);
 });
 
@@ -366,7 +373,6 @@ test('a new game clears every seal, earns six rank-six machines and serves all 1
         deepStrictEqual(restored.factory.state, g.factory.state);
         deepStrictEqual(restored.board, g.board);
         deepStrictEqual(restored.done, g.done);
-        deepStrictEqual(restored.depot, g.depot);
         equal(restored.coins, g.coins);
         equal(restored.cash, g.cash);
         g = restored;
@@ -418,7 +424,6 @@ test('a new game clears every seal, earns six rank-six machines and serves all 1
         resume();
     }
     equal(g.done.length, 180);
-    equal(g.storedMaterials, 0);
     ok(g.farm.fields.every(field=>field.open && field.gathered>0));
     equal(fixedGold, orders.reduce((sum, order) => sum + order.gold, 0));
     deepStrictEqual(g.current(), []);
@@ -455,17 +460,14 @@ test('old level-ten goods merge to eleven and twelve, preserving coins and grade
     ok(new Game(JSON.stringify(bad)).loadFailed);
 });
 
-test('goods and building items stop at their own caps', () => {
+test('goods stop at the maximum grade', () => {
     const g = new Game();
     g.board[16] = { kind: 'goods', product: 0, level: 12 };
     g.board[17] = { ...g.board[16] };
     equal(quickPartner(g, 16), -1);
     equal(g.drag(16, 17), '');
     equal(g.count(0, 12), 2);
-    g.board[18]={kind:'building',product:0,level:4};
-    g.board[23]={...g.board[18]};
-    ok(g.drag(18,23)!=='merge');
-    equal(g.coins,0);
+    equal(g.coins, startingCoins);
 });
 
 test('offline items finish once, stop when full, and never reward coins', () => {
@@ -484,7 +486,7 @@ test('offline items finish once, stop when full, and never reward coins', () => 
     const full = new Game(JSON.stringify(data));
     equal(full.offline, 56);
     equal(full.factory.info(0).stock, 64);
-    equal(full.coins, 0);
+    equal(full.coins, startingCoins);
     equal(new Game(full.save()).offline, 0);
     data.at = Date.now() + 60_000;
     equal(new Game(JSON.stringify(data)).offline, 0);
@@ -531,7 +533,7 @@ test('offline workshop-only production also yields between batches with no worke
     const g = Game.preset('complete');
     for (const f of g.farm.fields) {
         f.workers.length = 0;
-        f.training = [0, 0];
+        f.training = newSkills();
     }
     for (const p of PRODUCTS) while (g.factory.take(p)) { /* leave all storage available */ }
     g.supplies.fill(1000000);

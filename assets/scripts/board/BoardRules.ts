@@ -1,11 +1,11 @@
-import { columns, materials, maxGoodsLevel, warehouseCapacity } from '../Config';
+import { columns, maxGoodsLevel, warehouseCapacity } from '../Config';
 import type { Item } from '../Config';
 
 type Board = readonly (Item | null)[];
 export type DragAction = 'move' | 'swap' | 'merge' | 'unseal' | 'store' | '';
 
 export function canStore(item: Item): boolean {
-    return item.kind === 'goods' || item.kind === 'souvenir' || item.kind === 'building';
+    return item.kind === 'goods';
 }
 
 export function visible(board: Board, i: number): boolean {
@@ -43,10 +43,6 @@ export function previewDrag(board: Board, from: number, to: number, stored = 0):
         return canStore(a) && stored < warehouseCapacity ? 'store' : '';
     }
     if (b?.kind === 'seal' && !visible(board, to)) return '';
-    if (a.kind === 'building' && b?.kind === 'building' && a.product === b.product &&
-        a.level === b.level && a.level < materials[a.product].length) return 'merge';
-    if (a.kind === 'souvenir' && b?.kind === 'souvenir' && a.product === b.product &&
-        a.level === b.level) return 'merge';
     if (a.kind === 'goods' && (b?.kind === 'goods' || b?.kind === 'seal')
         && a.product === b.product && a.level === b.level) {
         if (a.level >= maxGoodsLevel) return '';

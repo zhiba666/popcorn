@@ -1,6 +1,7 @@
 import { test } from 'node:test';
 import { deepStrictEqual, equal, ok } from 'node:assert/strict';
 import { Game } from '../assets/scripts/Game';
+import { startingCoins } from '../assets/scripts/farm/FarmGrowth';
 import { customerCodes, orders } from '../assets/scripts/Config';
 import { machineGoal } from '../assets/scripts/orders/OrderChoice';
 import { planOrder } from '../assets/scripts/orders/OrderPlan';
@@ -21,7 +22,6 @@ test('order payment is independent of cash and cannot cover a workshop purchase'
     const first = g.current()[0];
     ok(g.prepareTicket(first) && g.deliver(first));
     equal(g.coins, 12500);
-    equal(g.storedMaterials, 0);
     deepStrictEqual(machineGoal(g), { product: 2, cost: 12000, missingCash: 11502, needsSpace: false });
     ok(!g.buy(2, 'repair'));
     g.done.push('R2', 'R3', 'R4', 'F1');
@@ -122,7 +122,7 @@ test('multi-grade orders share stock and allow a manual dispenser upgrade', () =
     ok(!restored.loadFailed && restored.ready(order));
     deepStrictEqual(restored.current().find(o => o.id === 'A2')!.needs.map(n => n.level), [6, 7]);
     ok(restored.deliver(order));
-    equal(restored.coins, 1500);
+    equal(restored.coins, g.coins + 1500);
     equal(restored.count(0, 7), 0);
     equal(restored.count(0, 8), 1);
 });
@@ -134,7 +134,7 @@ test('a blocked recipe stays visible, and preparing or paying for it cannot bypa
     const before = g.board.slice();
     ok(!g.prepareTicket(blocked) && !g.deliver(blocked));
     deepStrictEqual(g.board, before);
-    equal(g.coins, 0);
+    equal(g.coins, startingCoins);
     g.cash = 1000;
     ok(g.buy(1, 'repair'));
     ok(g.canSupply(blocked) && g.prepareTicket(blocked));
@@ -153,18 +153,16 @@ test('displayed gold agrees with settlement through the final delivery, with no 
     g.board = g.board.map(c => c?.kind === 'seal' ? null : c);
     for (const code of customerCodes) {
         for (const o of orders.filter(order => order.id[0] === code)) {
-            const before = g.coins, cash = g.cash, stored = g.storedMaterials;
+            const before = g.coins, cash = g.cash;
             ok(g.prepareTicket(o), o.id);
             ok(g.deliver(o), o.id);
             equal(g.coins - before, o.gold, o.id);
             equal(g.cash, cash);
-            equal(g.storedMaterials, stored);
             ok(!g.deliver(o));
         }
         ok(!g.current().some(o => o.id[0] === code));
     }
     equal(g.done.length, 180);
-    equal(g.storedMaterials, 0);
 });
 
 test('each delivery checks remaining unreserved stock and stale tickets cannot pay twice', () => {
@@ -180,9 +178,8 @@ test('each delivery checks remaining unreserved stock and stale tickets cannot p
     ok(!g.ready(bear) && g.ready(rabbit));
     ok(g.deliver(rabbit));
     equal(g.count(0, 6), 0);
-    const coins = g.coins, materials = g.storedMaterials;
+    const coins = g.coins;
     ok(!g.deliver(rabbit) && !g.deliver(bear) && !g.deliver(fox));
     equal(g.coins, coins);
-    equal(g.storedMaterials, materials);
     deepStrictEqual(g.done, ['F1', 'R1']);
 });

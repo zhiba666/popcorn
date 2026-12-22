@@ -1,5 +1,6 @@
 import { test } from 'node:test';
 import { deepStrictEqual, equal, ok } from 'node:assert/strict';
+import { startingCoins } from '../assets/scripts/farm/FarmGrowth';
 import { Play } from '../assets/scripts/Play';
 import { Game } from '../assets/scripts/Game';
 import { center } from '../assets/scripts/Config';
@@ -95,25 +96,27 @@ test('the board uses real factory stock and carries merged goods across pages an
     }
 });
 
-test('the order counter stays read-only and the dispenser manager only locates or opens the workshop', () => {
+test('the order counter stays read-only and the empty ticket strip can still open the dispenser manager', t => {
     const g = new Game();
     g.cash = 5000;
     for (const extra of [0, 305]) {
-        const { play, tap, art } = board(extra, g.save());
+        const { play, tap, art, draw } = board(extra, g.save());
         tap('0 / ' + g.orderList.length);
         ok(!art.labels.has('街坊图鉴'));
-        tap('发');
+        t.mock.method(play.game, 'current', () => []);
+        draw();
+        tap('发射器');
         ok(art.labels.has('库存 8 / 64'));
         tap('定位');
         ok(!art.labels.has('库存 8 / 64'));
         ok(!play.workshopVisible);
-        tap('发');
+        tap('发射器');
         tap('工坊升阶');
         ok(play.workshopVisible);
         deepStrictEqual([play.floor.panel?.product, play.floor.panel?.device], [0, 'merger']);
         equal(play.game.factory.info(0).rank, 1);
         tap('合 成');
-        tap('发');
+        tap('发射器');
         tap('工坊建设');
         ok(play.workshopVisible);
         deepStrictEqual([play.floor.panel?.product, play.floor.panel?.device], [1, 'repair']);
@@ -189,7 +192,7 @@ test('processing uses its own touch coordinates and restores unfinished work on 
         equal(play.game.processing.cells[1]?.level, 2);
         equal(play.game.processing.cells[2]?.level, 2);
         tap('交付');
-        equal(play.game.coins, 0);
+        equal(play.game.coins, startingCoins);
         tap('×');
         deepStrictEqual(play.game.board, initial);
         const reloaded = board(extra, saved());
@@ -204,7 +207,7 @@ test('processing uses its own touch coordinates and restores unfinished work on 
         const g = new Game(reloaded.saved());
         equal(g.processing.cells.length, 0);
         equal(g.processing.product, 1);
-        equal(g.coins, 0);
+        equal(g.coins, startingCoins);
         deepStrictEqual(g.board, initial);
     }
 });
@@ -224,12 +227,11 @@ test('the finished commission pays only on tapping delivery and keeps regular ti
         }
     }
     ok(art.labels.has('15 / 15'));
-    equal(g.coins, 0);
+    equal(g.coins, startingCoins);
     tap('交付');
     ok(art.labels.has('接取'));
     const next = new Game(saved());
-    equal(next.coins, 200);
-    equal(next.storedMaterials, 0);
+    equal(next.coins, startingCoins + 200);
     deepStrictEqual(next.current(), tickets);
     equal(next.processing.cells.length, 0);
     equal(next.processing.product, 1);

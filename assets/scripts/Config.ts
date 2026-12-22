@@ -1,7 +1,7 @@
 import { coinsPerUnit, recipes } from './orders/OrderRecipes';
 
 export type Item = {
-    kind: 'source' | 'goods' | 'seal' | 'souvenir' | 'building' | 'warehouse' | 'processor';
+    kind: 'source' | 'goods' | 'seal' | 'warehouse' | 'processor';
     product: number;
     level: number;
 };
@@ -21,11 +21,6 @@ export type Order = {
 export const productNames = ['黄油', '焦糖', '草莓球', '坚果棒', '华夫脆筒', '巧克力方'];
 export const productTitles = ['黄油爆米花', '焦糖爆米花', '草莓爆米花球', '坚果爆米花棒', '华夫爆米花脆筒', '巧克力爆米花方'];
 export const crops = ['玉米', '鲜奶', '甘蔗', '草莓', '坚果', '小麦', '可可'];
-export const materials = [
-    ['木片', '木板', '木梁', '木构件'],
-    ['碎石', '石砖', '石柱', '石构件'],
-    ['铁片', '铁条', '铁架', '铁构件'],
-];
 export const columns = 7;
 export const center = 31;
 export const warehouseCapacity = 5;

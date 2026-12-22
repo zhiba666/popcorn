@@ -4,7 +4,7 @@ export const cocoa = '#59301d', leaf = '#10634f', caramel = '#89471e', ivory = '
 export const ink = '#64361e', honey = '#ffcb56', cream = '#fff6d7', green = '#187765';
 export type Hit = (x: number, y: number, w: number, h: number, run: () => void) => void;
 // Two mint notes with a gold seal. These primitives share one Cocos graphics batch.
-export function cashIcon(p: Paint, x: number, y: number, size: number) {
+export function cashIcon(p: Pick<Paint, 'box'>, x: number, y: number, size: number) {
     const u = size / 60;
     const rect = (dx: number, dy: number, w: number, h: number, r: number, colour: string) =>
         p.box(x + dx * u, y + dy * u, w * u, h * u, r * u, colour);

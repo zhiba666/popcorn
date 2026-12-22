@@ -10,7 +10,7 @@ export type OrderPlan = {
 
 type Need = Order['needs'][number];
 
-function materials(g: Game, product: Product) {
+function availableGoods(g: Game, product: Product) {
     const { rank, stock } = g.factory.info(product);
     const goods = Array<number>(maxGoodsLevel + 1).fill(0);
     const seals = goods.slice();
@@ -22,7 +22,7 @@ function materials(g: Game, product: Product) {
     return { goods, seals, rank, available: stock };
 }
 
-type Pool = ReturnType<typeof materials>;
+type Pool = ReturnType<typeof availableGoods>;
 
 function planProduct(pool: Pool, need: Need, cells: number[], planned: number) {
     const { product, level, count } = need;
@@ -55,7 +55,7 @@ function planNeeds(g: Game, needs: Need[]) {
         const { product } = need;
         let pool = pools.get(product);
         if (!pool) {
-            pool = materials(g, product as Product);
+            pool = availableGoods(g, product as Product);
             pools.set(product, pool);
         }
         const cells = allocations[index];
@@ -92,8 +92,7 @@ export function planOrder(g: Game, order: Order): OrderPlan {
 
 // Prefer a seal to a merge because it uses one item instead of two.
 export function quickPartner(g: Game, from: number) {
-    const kind = g.board[from]?.kind;
-    if (kind !== 'goods' && kind !== 'souvenir') return -1;
+    if (g.board[from]?.kind !== 'goods') return -1;
     let partner = -1, best = Infinity, lock = false;
     for (let i = 0; i < g.board.length; ++i) {
         const action = g.previewDrag(from, i);

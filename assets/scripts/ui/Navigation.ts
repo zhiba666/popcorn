@@ -7,7 +7,7 @@ export type MainPage = 'board' | 'factory' | 'farm';
 type MenuRow = Viewport['menuRow'];
 type Wallet = Pick<Game, 'coins' | 'cash'>;
 const left = 26, gap = 20;
-const width = (row?: MenuRow) => row ? Math.min(199, (row.settingsX - 52 - left - gap) / 2) : 155;
+const width = (row?: MenuRow) => row ? Math.min(199, (row.settingsX - 52 - left - gap) / 2) : 199;
 
 export function goldRight(_g: Wallet, row?: MenuRow) {
     return left + 2 * width(row) + gap;
@@ -37,18 +37,13 @@ export function drawGold(p: Paint, g: Wallet, row?: MenuRow, hit?: Hit, notify?:
 
 }
 
-type HeaderActions = { settings(): void; depot(): void; notify(message: string): void };
-export function drawHeader(p: Paint, g: Pick<Game, 'coins' | 'cash' | 'storedMaterials' | 'done' | 'orderList'>,
+type HeaderActions = { settings(): void; notify(message: string): void };
+export function drawHeader(p: Paint, g: Pick<Game, 'coins' | 'cash' | 'done' | 'orderList'>,
                            page: MainPage, row: MenuRow, hit: Hit, actions: HeaderActions, shared: Paint = p) {
     const y = headerY, top = row?.hitTop ?? 2, bleed = row?.bleed ?? 0;
     if (page === 'factory') finish(p, 'rail', 0, -10 - bleed, 750, 104 + bleed, 0);
     drawGold(shared, g, row, hit, actions.notify);
     if (!row) {
-        finish(p, 'ledger', 380, y - 26, 104, 52, 26);
-        p.art('harvest', 79, 396, y, 51);
-        p.text(String(g.storedMaterials), 447, y, 25, ink, true, 'center', 54);
-        if (page === 'board') hit(367, 2, 124, 84, actions.depot);
-
         finish(p, 'ledger', 509, y - 26, 121, 52, 26);
         icon(p, 2, 522, y - 2, 55);
         p.text(g.done.length + ' / ' + g.orderList.length, 586, y, 24, ink, true, 'center', 68);
@@ -59,23 +54,6 @@ export function drawHeader(p: Paint, g: Pick<Game, 'coins' | 'cash' | 'storedMat
     hit(x - 42, top, 84, 86 - top, actions.settings);
 }
 
-// On devices with a menu capsule the depot moves from the top bar to the board edge.
-export function drawDepotShortcut(p: Paint, hit: Hit, storedMaterials: number, open: () => void) {
-    finish(p, 'mint', 2, 422, 49, 161, 16);
-    p.art('harvest', 79, 26, 450, 46);
-    p.text('建', 26, 491, 24, cream);
-    p.text('材', 26, 524, 24, cream);
-    p.text(String(storedMaterials), 26, 557, 21, cream, true, 'center', 46);
-    hit(0, 417, 52, 174, open);
-}
-
-export function drawDispenserShortcut(p: Paint, hit: Hit, open: () => void) {
-    finish(p, 'mint', 699, 422, 49, 161, 16);
-    icon(p, 13, 724, 450, 43);
-    ['发', '射', '器'].forEach((label, i) => p.text(label, 724, 491 + 33 * i, 24, cream));
-    hit(698, 417, 52, 174, open);
-}
-
 export function dockRoom(extra: number, row?: MenuRow) {
     return Math.round(extra * (row ? .20 : .12));
 }
@@ -84,8 +62,8 @@ export function tabTop(extra: number, row?: MenuRow) {
     return H + extra - 123 - dockRoom(extra, row);
 }
 
-const pages = ['farm', 'board', 'factory'] as const;
-const labels = { farm: '农 庄', board: '合 成', factory: '工 坊' };
+const pages = ['farm', 'factory', 'board'] as const;
+const labels = { farm: '农 庄', factory: '工 坊', board: '合 成' };
 const tabWidth = (hasFarm: boolean) => hasFarm ? 226 : 342;
 const tabX = (i: number, hasFarm: boolean) => 21 + i * (hasFarm ? 241 : 366);
 

@@ -1,12 +1,11 @@
 import type { Game } from '../Game';
 import { ArtTask } from '../ArtBundles';
-import { clamp, hirePrice } from './Farm';
-import type { FarmStation, HarvestKind } from './Farm';
+import { clamp } from './Farm';
+import type { HarvestKind } from './Farm';
 import { FarmView, usesExtraArt } from './FarmView';
 import { numberText, type Paint } from '../Paint';
 import { drawGold, drawTabs, farmTabAt, goldBounds, goldRight, tabTop, type MainPage } from '../ui/Navigation';
 import { FarmUpgrades } from './FarmUpgrades';
-import { FarmTraining } from './FarmTraining';
 import type { Stick } from './FarmView';
 import type { Drawing } from '../Decor';
 import { H, W } from '../Viewport';
@@ -30,7 +29,7 @@ export class FarmScreen {
     private readonly extra?: ArtTask;
     progress?: number;
     readonly view=new FarmView();
-    private upgrades?:FarmUpgrades|FarmTraining;
+    private upgrades?:FarmUpgrades;
     private stick?:Stick;
     private keys=new Set<string>();
     private press?:Button;
@@ -96,7 +95,7 @@ export class FarmScreen {
         const held=(key:string,arrow:string)=>Number(this.keys.has(key)||this.keys.has(arrow));
         const dx=this.stick?.dx ?? (held('d','right')-held('a','left'));
         const dy=this.stick?.dy ?? (held('s','down')-held('w','up'));
-        const input=visible?f.control(dt,dx,dy,this.checkStation):undefined;
+        const input=visible?f.control(dt,dx,dy):undefined;
         if(input?.harvested) {
             if(f.visualClock>=this.nextSound) {
                 const kind=f.toolKind;
@@ -108,8 +107,7 @@ export class FarmScreen {
                 this.lastPulse=f.visualClock;
             }
         }
-        // The player can leave the station while the last batch is still in flight.
-        const arrival=f.lastArrival, before=g.cash;
+        const box=f.lastBox, before=g.cash;
         g.advance(dt,undefined,visible);
         if(g.cash>before) {
             // Combine closely spaced batches in the HUD only. Each batch is already paid.
@@ -117,36 +115,16 @@ export class FarmScreen {
             this.deliveredCash+=g.cash-before;
             this.lastPayment=f.visualClock;
         }
-        if(f.lastArrival!==arrival && f.lastArrival?.last)this.vibrate?.();
+        if(f.lastBox!==box)this.vibrate?.();
         this.preloadFields();
-        if(input?.completed)this.complete(input.completed);
+        if(input?.completed){
+            this.cancel();
+            this.upgrades=new FarmUpgrades(input.completed);
+        }
         this.view.follow(f,dt);
         if(f.visualClock-this.savedAt>=5){this.savedAt=f.visualClock;this.play.persist()}
     }
 
-    private readonly checkStation=({action}:FarmStation)=>
-        typeof action!=='number'||this.game.coins>=hirePrice[action];
-
-    private complete(station:FarmStation) {
-        const {area,action}=station;
-        const f=this.game.farm;
-        if(action==='build') {
-            this.cancel();
-            this.upgrades=new FarmUpgrades(area);
-            return;
-        }
-        if(action==='player'||(typeof action==='number'&&f.fields[area].workers.some(w=>w.job===action))) {
-            this.cancel();
-            this.upgrades=new FarmTraining(area,action);
-            return;
-        }
-        if(typeof action==='number'){
-            if(!f.hire(area,action))return;
-            this.vibrate?.();
-        }
-        this.savedAt=f.visualClock;
-        this.play.persist();
-    }
     render(p:Drawing, shared:Paint=p) {
         const h=this.height, row=this.viewport.menuRow, bleed=row?.bleed||0;
         const state = this.state;
@@ -183,7 +161,7 @@ export class FarmScreen {
     }
     down(x:number,v:number) {
         const y=v*this.height/H;
-        if(this.upgrades && y<tabTop(this.viewport.extra,this.viewport.menuRow))return this.upgrades.down(x,y,this.height);
+        if(this.upgrades && y<tabTop(this.viewport.extra,this.viewport.menuRow))return this.upgrades.down(x,y,this.height,this.game);
         this.press=this.button(x,y);
         if(this.press==='board'||this.press==='factory')this.game.farm.interruptDwell();
         if(this.state!=='ready'||this.press!==undefined)return;
@@ -198,8 +176,10 @@ export class FarmScreen {
     up(x:number,v:number) {
         if(this.upgrades&&this.press===undefined) {
             const action=this.upgrades.up(x,v*this.height/H,this.height,this.game);
-            if(action==='close')this.upgrades=undefined;
-            if(action==='changed') {
+            if(action==='close'||action==='built')this.upgrades=undefined;
+            if(action==='changed'||action==='built') {
+                this.preloadFields();
+                this.vibrate?.();
                 this.savedAt=this.game.farm.visualClock;
                 this.play.persist();
             }

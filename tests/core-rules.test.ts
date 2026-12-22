@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import { deepStrictEqual, equal, ok } from 'node:assert/strict';
 import { Game } from '../assets/scripts/Game';
-import { center, initialBoard, materials, maxGoodsLevel } from '../assets/scripts/Config';
+import { center, initialBoard, maxGoodsLevel } from '../assets/scripts/Config';
 import { emptyNear, previewDrag, visible } from '../assets/scripts/board/BoardRules';
 import { currentOrders, validOrderProgress } from '../assets/scripts/orders/OrderProgress';
 
@@ -22,10 +22,6 @@ test('board queries preserve row boundaries, nearest-tile tie breaking and drag 
     equal(emptyNear(board, center), -1);
     board[7] = board[6] = { kind: 'goods', product: 0, level: maxGoodsLevel };
     equal(previewDrag(board, 6, 7), '');
-    board[7] = board[6] = { kind: 'building', product: 0, level: materials[0].length };
-    equal(previewDrag(board, 6, 7), 'swap');
-    board[7] = board[6] = { kind: 'souvenir', product: 0, level: 6 };
-    equal(previewDrag(board, 6, 7), 'merge');
 });
 
 test('production lines open three independent customers even when none of the previous group have finished', () => {

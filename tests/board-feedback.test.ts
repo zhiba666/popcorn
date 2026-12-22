@@ -12,6 +12,7 @@ import { Play } from '../assets/scripts/Play';
 // All gestures and feedback go through the public input, rendering and persistence interfaces.
 function board(level = 1, ...cells: number[]) {
     const g = new Game();
+    g.coins = 0; // Isolate board rewards from the farm's opening budget.
     for (const i of cells) {
         equal(g.board[i], null);
         g.board[i] = { kind: 'goods', product: 0, level };
@@ -355,44 +356,6 @@ test('pickup and merge vibrate with sound off, unlike moving, swapping and cance
     equal(s.sounds.length, 0);
 });
 
-test('souvenir materials and keepsakes keep their star without level numbers through a merge', () => {
-    const g = board();
-    g.factory.apply(0, 'rank');
-    g.factory.apply(0, 'rank');
-    g.board[31]!.level = 3;
-    for (const i of [16, 17]) g.board[i] = { kind: 'souvenir', product: 0, level: 4 };
-    const s = new Screen(g);
-    const check = (sheet: Sheet, frame: number) => {
-        const x = cx(17), y = cy(17);
-        ok(s.artAt.some(a => a.sheet === sheet && a.index === frame && a.x === x));
-        ok(s.artAt.some(a => a.sheet === 'icons' && a.index === 10 && a.x === x - 27 && a.y === y - 27));
-        ok(!s.labels.some(l => Math.abs(l.x - x) < 46 && Math.abs(l.y - y) < 46 && /^\d+$/.test(l.text)));
-    };
-    check('materials', 3);
-    s.drop(16, 17);
-    check('keepsakes', 0);
-    s.draw(.3);
-    check('keepsakes', 0);
-});
-
-test('materials and the last souvenir pair each vibrate once', () => {
-    const g = board();
-    g.factory.apply(0, 'rank');
-    g.factory.apply(0, 'rank');
-    g.board[31]!.level = 3;
-    g.factory.collect(0, 2);
-    for (const i of [16, 17]) {
-        g.board[i] = { kind: 'building', product: 0, level: 1 };
-        g.board[i + 7] = { kind: 'souvenir', product: 0, level: 6 };
-    }
-    const s = new Screen(g);
-    s.drop(16, 17);
-    equal(s.pulses, 1);
-    s.drop(23, 24);
-    equal(s.game.factory.stars(0), 3);
-    deepStrictEqual(s.vibrations, ['short', 'long']);
-});
-
 test('double taps prefer visible seals and can merge goods already matching an order', () => {
     const twice = (s: Screen, i: number) => {
         for (let j = 0; j < 2; j++) s.tap({ x: cx(i), y: cy(i) });
@@ -517,7 +480,7 @@ test('merging and unsealing matching goods proceed directly with or without a sp
         equal(pair.game.count(0, 6), Number(spare));
     }
 
-    const g = new Game();
+    const g = board();
     g.board[7] = null; // Expose the level-six seal at the corner.
     g.board[16] = { kind: 'goods', product: 0, level: 6 };
     const s = new Screen(g);
@@ -590,7 +553,7 @@ test('isolated unsealing breaks the lock and reveals neighbours even without a c
 });
 
 test('unsealing a level-six order reacts without a first-merge prompt', () => {
-    const g = new Game();
+    const g = board();
     g.board[15] = null; // Expose the original level-five seal on the left edge.
     g.board[29] = { kind: 'goods', product: 0, level: 5 };
     const s = new Screen(g);
@@ -839,9 +802,7 @@ test('orders for unopened lines remain visible with no forced jump to constructi
     equal(s.count('下一台 · 焦糖机'), 0);
     equal(s.count('交付'), 0);
     equal(s.artAt.filter(a => a.sheet === 'customers' && a.y < 270).length, 3);
-    s.tap('射');
-    const next = s.labels.find(l => l.text === '工坊建设')!;
-    s.tap(next);
+    s.tap('工 坊');
     ok(s.play.inWorkshop);
     equal(s.count('全景'), 0);
     equal(s.game.cash, g.cash);

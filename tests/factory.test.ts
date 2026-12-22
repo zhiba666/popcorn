@@ -85,12 +85,37 @@ test('a new line delivers five per minute and the first cooker upgrade increases
     equal(minute(), 6);
 });
 
-test('collected souvenirs leave all motor rates unchanged after reloading', () => {
+test('Packing notifies only the live game, once per piece even while stock is held across rank changes', () => {
+    const f = new Factory(), receipts: PackedItem[] = [], events: number[][] = [];
+    f.deliverSupplies([64, 64, 0, 0, 0, 0, 0]);
+    f.onPacked = (p, rank) => events.push([p, rank]);
+    f.apply(0, 'speed');
+    f.advance(f.nextArrival(0)! - .01);
+    ok(f.state.packing && f.hasOldOutput(0) === false);
+    ok(f.apply(0, 'rank') && f.apply(0, 'rank'));
+    f.nextArrival();
+    f.quote(0, 'pack');
+    deepStrictEqual(events, []);
+    f.advance(.02, receipts);
+    equal(receipts[0].added, 0);
+    deepStrictEqual(events, [[0, 1]]);
+    f.advance(f.nextArrival(0)! + .01, receipts);
+    ok(receipts.at(-1)!.added > 0);
+    f.advance(f.nextArrival(0)! + .01, receipts);
+    equal(receipts.at(-1)!.job.rank, 3);
+    deepStrictEqual(events, receipts.map(({ job }) => [job.product, job.rank]));
+    const replay = new Factory(f.state), stepped: number[][] = [];
+    replay.onPacked = (p, rank) => stepped.push([p, rank]);
+    events.length = 0;
+    f.advance(86400);
+    for (let i = 0; i < 2400; i++) replay.advance(1);
+    deepStrictEqual(events, stepped);
+    ok(events.length > 0);
+});
+
+test('promotions leave all motor rates unchanged after reloading', () => {
     const f = all();
     for (const p of [4, 3, 1] as const) ok(f.apply(p, 'rank') && f.apply(p, 'rank'));
-    f.collect(4, 1);
-    f.collect(3, 2);
-    f.collect(1, 3);
     f.advance(100);
     const restored = new Factory(f.state);
     equal(restored.rate(0, 'speed'), 5);
@@ -106,7 +131,6 @@ test('every line uses the six cash promotion prices, then stops', () => {
             ok(f.apply(p,'rank'));
         }
         ok(!f.apply(p,'rank'));
-        equal(f.info(p).dropLevel, 4);
         equal(f.info(p).motor, 5);
         equal(f.info(p).mergeRate, 6);
     }

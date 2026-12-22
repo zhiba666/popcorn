@@ -101,21 +101,21 @@ async function pack(bundle: Bundle) {
     writeFileSync(dir + '/atlas.json', JSON.stringify(index));
 }
 
-// Keep the two rows of materials and farm items lossless between the product rows.
+// Preserve the farm sprites at frames 72–79, including the navigation basket.
 async function bakeGoods() {
     const flavours = ['butter-popcorn', 'caramel-popcorn', 'strawberry-popcorn-balls',
         'nut-popcorn-bars', 'waffle-popcorn-cones', 'chocolate-popcorn-squares'];
     const [cols, rows] = atlas.harvest, size = 160, width = cols * size, height = rows * size;
     const output = Buffer.alloc(width * height * 4);
-    const { data, info } = await sharp(artDir + '/items/harvest-items.png')
-        .ensureAlpha().raw().toBuffer({ resolveWithObject: true });
-    if (info.width !== width || info.height !== 2 * size || info.channels !== 4)
-        throw Error('Expected two rows of 160px items in harvest-items.png');
-    data.copy(output, 6 * size * width * 4);
-    // The farm tab uses cell 79 even when the full harvest texture is absent.
-    const cell = 79 - 6 * cols;
-    const basket = await loadImage(await sharp(data, { raw: info })
-        .extract({ left: cell % cols * size, top: Math.floor(cell / cols) * size, width: size, height: size })
+    const items = sharp(artDir + '/items/harvest-items.png');
+    const { data, info } = await items.clone().ensureAlpha().raw().toBuffer({ resolveWithObject: true });
+    if (info.width !== 8 * size || info.height !== size || info.channels !== 4)
+        throw Error('Expected eight 160px farm sprites in harvest-items.png');
+    for (let y = 0; y < size; y++) {
+        const stride = info.width * 4;
+        data.copy(output, ((7 * size + y) * width + 2 * size) * 4, y * stride, (y + 1) * stride);
+    }
+    const basket = await loadImage(await items.extract({ left: 7 * size, top: 0, width: size, height: size })
         .png().toBuffer());
     add('harvest79', canvas(size, size, c => c.drawImage(basket, 0, 0)));
 
@@ -167,7 +167,7 @@ async function main() {
     await bakeGoods();
     if (process.argv.includes('--goods')) return;
     await bakeStock();
-    for (const bundle of ['board', 'resources', 'production', 'collection']) {
+    for (const bundle of ['board', 'resources', 'production']) {
         const dir = 'assets/' + bundle;
         mkdirSync(dir, {recursive:true});
         copyTextures(bundle, artRoot, dir);

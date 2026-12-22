@@ -4,7 +4,6 @@ import type { Product } from './Factory';
 // Validate the old reservation ledger before settling it, including the
 // distinction between a partly paid original parts track and a newer one.
 const PRODUCTS: Product[] = [0, 1, 2, 3, 4, 5];
-export const LEGACY_SOUVENIR_BONUS = [0, 5, 10, 20] as const;
 const BATCH = 4;
 const maxRank = 7;
 const OPENING_RATE = [20, 30, 36, 42, 50, 60, 70, 80, 92, 104, 120, 144];
@@ -51,8 +50,6 @@ export interface LegacyFactory {
     pack: number;
     nextFeed: Product;
     nextPack: Product;
-    // Highest discovered stage per product, independent of pieces still on the board.
-    souvenirs?: number[];
 }
 
 
@@ -90,8 +87,6 @@ function valid(s: LegacyFactory): boolean {
     const legacy = s.version !== 4;
     const trial = s.version === 2;
     if (!Array.isArray(s.products) || s.products.length !== ids.length ||
-        (s.souvenirs !== undefined && (ids.length !== PRODUCTS.length || !Array.isArray(s.souvenirs)
-            || s.souvenirs.length !== PRODUCTS.length)) ||
         !Array.isArray(s.jobs) || s.jobs.length > 2 * ids.length * 3 + 1 ||
         !integer(s.feed, 0, trial ? 1 : legacy ? 6 : FEED.length - 1) ||
         !integer(s.pack, 0, trial ? 2 : legacy ? 6 : PACK.length - 1) ||
@@ -101,7 +96,6 @@ function valid(s: LegacyFactory): boolean {
         if (!w || !Array.isArray(w.held) || !integer(w.held.length, p === 0 ? 1 : 0, 3) ||
             !integer(w.rank, 1, maxRank) || !integer(w.speed, 0, trial ? 2 : legacy ? 6 : PROCESS_RATE.length - 1) ||
             (w.originalParts !== undefined && (legacy || w.originalParts !== true || p < 2 || w.rank < 3)) ||
-            (s.souvenirs && !integer(s.souvenirs[p], 0, w.rank >= 3 ? 3 : 0)) ||
             !integer(w.capacityLevel, 0, CAPACITY.length - 1) ||
             !integer(w.stock, 0, CAPACITY[w.capacityLevel])) return false;
         if (!w.held.length && (w.stock || w.speed || w.capacityLevel || w.rank !== 1)) return false;
@@ -113,10 +107,8 @@ function valid(s: LegacyFactory): boolean {
         const w = s.products[job.product];
         if (!integer(job.line, 0, w.held.length - 1) || !integer(job.rank, 1, w.rank) ||
             // A previous six-product save may still have baseline batches on either opening machine.
-            // An active batch may have started before one or more collection upgrades.
-            !LEGACY_SOUVENIR_BONUS.some((bonus, stars) => stars <= (s.souvenirs?.[4] ?? 0) &&
-                (ratings(job.product).some((_, speed) => 60 * BATCH / ratings(job.product)[speed] / (1 + bonus / 100) === job.processSeconds)
-                    || OLD_SECONDS.some(seconds => seconds / (1 + bonus / 100) === job.processSeconds))) ||
+            (!ratings(job.product).some(rate => 60 * BATCH / rate === job.processSeconds) &&
+                !OLD_SECONDS.includes(job.processSeconds)) ||
             !['queue', 'feed', 'process', 'blocked', 'buffer', 'pack'].includes(job.phase) ||
             !Number.isFinite(job.left) || !Number.isFinite(job.duration) ||
             job.left < 0 || job.left > job.duration ||
@@ -152,7 +144,7 @@ function valid(s: LegacyFactory): boolean {
 
 // Retired lines are refunded at the prices actually charged. Honour each
 // reserved tray once, with the old per-line rounding, without minting pickup
-// coins, order credit, or rolls on the new single-piece stream.
+// coins or order credit.
 export function migrateFactory(s: LegacyFactory) {
     if (!valid(s)) throw new Error('工坊存档无效');
     const fine = s.version === 4;

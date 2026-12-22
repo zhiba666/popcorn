@@ -1,5 +1,5 @@
 import { crops } from '../Config';
-import { LEGACY_SOUVENIR_BONUS, migrateFactory } from './FactoryLegacy';
+import { migrateFactory } from './FactoryLegacy';
 import type { LegacyFactory } from './FactoryLegacy';
 
 export type Product = 0 | 1 | 2 | 3 | 4 | 5;
@@ -8,7 +8,6 @@ export type Motor = 'speed' | 'merge' | 'feed' | 'pack';
 export type Device = 'machine' | 'merger' | 'feed' | 'pack' | 'store' | 'repair';
 
 export const PRODUCTS: Product[] = [0, 1, 2, 3, 4, 5];
-const maxSouvenirStars = 3;
 export const startingStock = 8;
 export const regularRank = 6;
 export const maxRank = regularRank + 1;
@@ -24,7 +23,6 @@ const EPS = 1e-8;
 const MAX_OUTPUT = OUTPUT_SLOTS + SPINE_SLOTS.reduce<number>((a, b) => a + b, 0) + 2; // chamber + packer
 const MAX_WIP = RAW_SLOTS + MAX_OUTPUT + 3; // feeding, fed, cooking
 
-export function dropLevel(rank: number) { return Math.min(4, Math.max(0, rank - 2)); }
 export function ingredients(rank: number) { return 2 ** (rank - 1); }
 export function displaySeconds(n: number) { return Math.round(n * 100) / 100; }
 
@@ -90,7 +88,6 @@ export interface FactoryState {
     turns: number[];
     feeding?: Piece;
     packing?: Piece;
-    souvenirs?: number[];
 }
 type FactoryV5 = Omit<FactoryState, 'version'> & { version: 5; freePlay?: true };
 export type FactorySave = FactoryState | FactoryV5 | LegacyFactory;
@@ -105,25 +102,18 @@ function integer(n: number, min: number, max: number) {
     return Number.isInteger(n) && n >= min && n <= max;
 }
 
-// Earlier saves counted unfired collection pieces against the goods warehouse.
-type OldWarehouse = { materials?: number[]; legacyOverflow?: true };
 function isFull(w: ProductionLine) { return w.stock >= CAPACITY[w.capacityLevel]; }
 
 function piece(product: Product, rank: number, duration: number): Piece {
     return { product, rank, duration, left: duration };
 }
 
-// An upgrade can happen mid-cycle. The saved duration must still come from
-// a motor rating and a collection bonus already reached by the player.
-function cycleSetting(t: Timer, rates: number[], level: number, stars = 0, stopped = false) {
+// An upgrade can happen mid-cycle. Accept any previously purchased motor tier.
+function cycleSetting(t: Timer, rates: number[], level: number, stopped = false) {
     if (!t || !Number.isFinite(t.duration) || !Number.isFinite(t.left) || t.left > t.duration + EPS ||
         (stopped ? t.left < 0 : t.left <= 0)) return;
-    // Prefer a base rate if a formerly boosted tier has the same duration.
-    for (const [j, bonus] of LEGACY_SOUVENIR_BONUS.entries()) {
-        if (j > stars) break;
-        for (let tier = 0; tier <= level; tier++) {
-            if (Math.abs(t.duration - 6000 / (rates[tier] * (100 + bonus))) < EPS) return { tier, bonus };
-        }
+    for (let tier = 0; tier <= level; tier++) {
+        if (Math.abs(t.duration - 60 / rates[tier]) < EPS) return { tier };
     }
 }
 
@@ -140,34 +130,29 @@ export class Factory {
     // without tagging or persisting every individual raw ingredient.
     readonly intakes = PRODUCTS.map(() => 0);
     onPacked?: (product: Product, rank: number) => void;
-    readonly legacyDrops: { product: Product; level: number }[] = [];
 
     constructor(saved?: FactorySave | null) {
         if (saved?.version === 5 || saved?.version === 6) {
-            const { freePlay, ...state } = JSON.parse(JSON.stringify(saved));
+            const { freePlay, souvenirs, ...state } = JSON.parse(JSON.stringify(saved));
             this.state = { ...state, version: 6,
                 supplies: state.supplies === undefined ? this.openingSupplies() : state.supplies };
-            for (const w of this.state.products) {
-                delete (w as { originalParts?: boolean }).originalParts;
-                delete (w as { chanceLevel?: number }).chanceLevel;
+            for (const w of state.products) {
+                delete w.originalParts;
+                delete w.chanceLevel;
+                delete w.materials;
+                delete w.legacyOverflow;
             }
             const savedRates = saved.version === 5 && freePlay === undefined ? V5_RATES : RATES;
             if ((freePlay !== undefined && freePlay !== true) || !this.isValid(savedRates))
                 throw new Error('工坊存档无效');
-            if (savedRates !== RATES || this.state.souvenirs) this.restoreTimers(savedRates);
+            if (savedRates !== RATES) this.restoreTimers(savedRates);
             // Restore a stable shape for hot scheduler fields that JSON omits.
             this.state.feeding ??= undefined;
             this.state.packing ??= undefined;
-            for (const p of PRODUCTS) {
-                const w: ProductionLine & OldWarehouse = this.state.products[p];
+            for (const w of this.state.products) {
                 w.cooking ??= undefined;
                 w.merging ??= undefined;
-                for (const level of w.materials ?? []) this.legacyDrops.push({ product: p, level });
-                delete w.materials;
-                delete w.legacyOverflow;
             }
-            // A previously full line can now resume without waiting for a sale.
-            if (this.legacyDrops.length) this.feed();
             return;
         }
         this.state = {
@@ -181,7 +166,6 @@ export class Factory {
             this.state.pack = old.pack;
             this.state.nextFeed = saved.nextFeed;
             this.state.turns[Math.floor(saved.nextPack / 2)] = ROTATION[Math.floor(saved.nextPack / 2)].indexOf(saved.nextPack % 2);
-            if (saved.souvenirs) this.state.souvenirs = saved.souvenirs.slice();
             old.products.forEach((w, p) => {
                 Object.assign(this.state.products[p], w);
                 delete (this.state.products[p] as {originalParts?: boolean}).originalParts;
@@ -206,31 +190,21 @@ export class Factory {
         return [0, p+1].filter(i => !supplies[i]).map(i => crops[i]).join('、');
     }
 
-    stars(p: Product): number { return this.state.souvenirs?.[p] ?? 0; }
-
-    collect(p: Product, stars: number): void {
-        if (this.state.products[p].rank < 3 || !integer(stars, 1, maxSouvenirStars)
-            || stars <= this.stars(p)) return;
-        if (!this.state.souvenirs) this.state.souvenirs = PRODUCTS.map(() => 0);
-        this.state.souvenirs[p] = stars;
-    }
-
-    // Keep elapsed progress and the original motor tier, removing old souvenir boosts.
+    // Preserve elapsed progress across changes to the motor ratings.
     private restoreTimers(savedRates: Record<Motor, number[]>) {
         const s = this.state;
-        const retime = (job: Timer | undefined, device: Motor, level: number, stars = 0) => {
+        const retime = (job: Timer | undefined, device: Motor, level: number) => {
             if (!job) return;
-            const setting = cycleSetting(job, savedRates[device], level, stars, device === 'merge');
+            const setting = cycleSetting(job, savedRates[device], level, device === 'merge');
             if (!setting) throw new Error('工坊存档无效');
-            if (savedRates === RATES && !setting.bonus) return;
             const duration = 60 / RATES[device][setting.tier];
             job.left = Math.min(1, job.left / job.duration) * duration;
             job.duration = duration;
         };
-        retime(s.feeding, 'feed', s.feed, this.stars(3));
-        retime(s.packing, 'pack', s.pack, this.stars(1));
+        retime(s.feeding, 'feed', s.feed);
+        retime(s.packing, 'pack', s.pack);
         for (const w of s.products) {
-            retime(w.cooking, 'speed', w.speed, this.stars(4));
+            retime(w.cooking, 'speed', w.speed);
             retime(w.merging, 'merge', w.mergeSpeed);
         }
     }
@@ -300,10 +274,10 @@ export class Factory {
         return Math.ceil(this.outputUnits(p) / recipe) + Math.ceil(raw / recipe);
     }
 
-    private wantsFeed(p: Product, legacySlots = 0) {
+    private wantsFeed(p: Product) {
         const w = this.state.products[p];
         if (!this.state.supplies[0] || !this.state.supplies[p+1] || !w.open || w.fed || this.state.feeding?.product === p || w.raw.length >= RAW_SLOTS) return false;
-        const left = CAPACITY[w.capacityLevel] - w.stock - legacySlots;
+        const left = CAPACITY[w.capacityLevel] - w.stock;
         return (!w.settled && left >= MAX_WIP) || (left > 0 && this.reserved(p, 1) <= left);
     }
 
@@ -314,12 +288,11 @@ export class Factory {
             !integer(s.feed, 0, rates.feed.length - 1) || !integer(s.pack, 0, rates.pack.length - 1) ||
             !PRODUCTS.includes(s.nextFeed) ||
             !Array.isArray(s.spine) || s.spine.length !== SPINE_SLOTS.length ||
-            !Array.isArray(s.turns) || s.turns.length !== SPINE_SLOTS.length ||
-            (s.souvenirs !== undefined && (!Array.isArray(s.souvenirs) || s.souvenirs.length !== PRODUCTS.length))) return false;
+            !Array.isArray(s.turns) || s.turns.length !== SPINE_SLOTS.length) return false;
         const validShared = (job: Piece | undefined, device: 'feed' | 'pack') => job === undefined ||
             !!job && PRODUCTS.includes(job.product) && s.products[job.product]?.open &&
             integer(job.rank, 1, device === 'feed' ? 1 : s.products[job.product].rank) &&
-            cycleSetting(job, rates[device], s[device], this.stars(device === 'feed' ? 3 : 1));
+            cycleSetting(job, rates[device], s[device]);
         if (!validShared(s.feeding, 'feed') || !validShared(s.packing, 'pack')) return false;
 
         for (const [i, slots] of SPINE_SLOTS.entries()) {
@@ -332,17 +305,13 @@ export class Factory {
         }
         if (!s.packing && s.spine[0][0]?.left <= EPS) return false;
         for (const p of PRODUCTS) {
-            const w: ProductionLine & OldWarehouse = s.products[p];
+            const w = s.products[p];
             if (!w || typeof w.open !== 'boolean' || (p === 0 && !w.open) ||
                 p && w.open && !s.products[p - 1].open ||
                 !integer(w.rank, 1, maxRank) || !integer(w.speed, 0, rates.speed.length - 1) ||
                 !integer(w.mergeSpeed, 0, rates.merge.length - 1) ||
                 !integer(w.capacityLevel, 0, CAPACITY.length - 1) ||
                 !integer(w.stock, 0, CAPACITY[w.capacityLevel]) ||
-                (w.materials !== undefined && (!Array.isArray(w.materials) || w.materials.length > CAPACITY[w.capacityLevel] ||
-                    !w.materials.every(level => integer(level, 1, dropLevel(w.rank))))) ||
-                (w.legacyOverflow !== undefined && w.legacyOverflow !== true) ||
-                (s.souvenirs && !integer(s.souvenirs[p], 0, w.rank >= 3 ? maxSouvenirStars : 0)) ||
                 typeof w.fed !== 'boolean' || w.fed && s.feeding?.product === p ||
                 !Array.isArray(w.raw) || !conveyor(RAW_SLOTS, w.raw) ||
                 !Array.isArray(w.output) || !conveyor(OUTPUT_SLOTS, w.output.map(a => a?.left)) ||
@@ -350,8 +319,8 @@ export class Factory {
                 !integer(w.settled, 0, MAX_OUTPUT * ingredients(w.rank))) return false;
             if (!w.open && (w.rank !== 1 || w.stock || w.capacityLevel || w.speed || w.mergeSpeed ||
                 w.fed || w.cooking || w.merging || w.raw.length || w.output.length || w.settled)) return false;
-            if (w.cooking !== undefined && (!cycleSetting(w.cooking, rates.speed, w.speed, this.stars(4)) || w.raw.length >= RAW_SLOTS)) return false;
-            if (w.merging !== undefined && (!cycleSetting(w.merging, rates.merge, w.mergeSpeed, 0, true) ||
+            if (w.cooking !== undefined && (!cycleSetting(w.cooking, rates.speed, w.speed) || w.raw.length >= RAW_SLOTS)) return false;
+            if (w.merging !== undefined && (!cycleSetting(w.merging, rates.merge, w.mergeSpeed, true) ||
                 w.merging.product !== p || !integer(w.merging.rank, 1, w.rank) || w.stored ||
                 (!w.merging.left && w.output.length < OUTPUT_SLOTS))) return false;
             let rank = s.packing?.product === p ? s.packing.rank : 1;
@@ -365,9 +334,8 @@ export class Factory {
             }
             if (w.merging && w.merging.rank < rank) return false;
             const left = CAPACITY[w.capacityLevel] - w.stock - this.reserved(p);
-            const old = w.materials?.length ?? 0;
-            if (w.settled && !this.hasOldOutput(p) || left < 0 || (left < old) !== !!w.legacyOverflow) return false;
-            if (!s.feeding && this.wantsFeed(p, old) || this.canJoin(Math.floor(p / 2)) && w.output[0]?.left <= EPS ||
+            if (w.settled && !this.hasOldOutput(p) || left < 0) return false;
+            if (!s.feeding && this.wantsFeed(p) || this.canJoin(Math.floor(p / 2)) && w.output[0]?.left <= EPS ||
                 w.fed && !w.cooking && w.raw.length < RAW_SLOTS || !w.merging && w.raw[0] <= EPS) return false;
         }
         return true;
@@ -652,7 +620,6 @@ export class Factory {
             required: ingredients(w.merging?.rank ?? w.rank),
             rawWaiting, mergeJam: this.mergeJam(p, rawWaiting), packWaiting: this.queued(w.output),
             rawBlocked, packBlocked, full,
-            dropLevel: dropLevel(w.rank),
             capacityLevel: w.capacityLevel, feed: s.feed, pack: s.pack,
             feedRate: this.rate(p, 'feed'), packRate: this.rate(p, 'pack'),
         };

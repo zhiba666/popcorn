@@ -149,9 +149,9 @@ test('relocating and tapping a dispenser follows the painted cells at every port
         equal(s.saved.count(0, 1), 1);
         // The extra space above the old tab boundary also belongs to the dock.
         const top = 1211 + pad - s.play.dockRoom;
-        s.tap([675, top + 4]);
-        equal(s.play['page'], 'factory');
         s.tap([71, top + 4]);
+        equal(s.play['page'], 'factory');
+        s.tap([675, top + 4]);
         equal(s.play['page'], 'board');
     }
 });
@@ -165,7 +165,7 @@ test('switching tabs never adds a second payout to an eighth delivery on short o
         ok(g.prepareTicket(g.current().find(o => o.id === 'B3')!));
         const s = screen(g, pad);
         equal(s.labels.has('领取'), false);
-        s.tap([592, 1270 + pad]);
+        s.tap([158, 1270 + pad]);
         equal(s.play['page'], 'factory');
         equal(s.saved.coins, g.coins);
 
@@ -452,11 +452,12 @@ test('one tap promotes immediately and a double tap cannot buy a second grade', 
     }
 });
 
-test('a repeated dispenser shortcut tap cannot pay for the overlapping workshop button', () => {
+test('a repeated dispenser panel tap cannot pay for the overlapping workshop button', t => {
     for (const wait of [false, true]) {
         const g = rankReady(), s = screen(g);
+        t.mock.method(s.play.game, 'current', () => []);
         s.tap('合 成');
-        s.tap('射');
+        s.tap('发射器');
         const shortcut = s.label('工坊升阶');
         s.tap(shortcut, .04);
         s.tap(shortcut, .04);

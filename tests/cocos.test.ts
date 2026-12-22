@@ -117,16 +117,22 @@ test('directly exported textures match their editable sources', () => {
     }
 });
 
-test('harvest rows 7–8 preserve all pixels of the standalone item sheet', async () => {
+test('harvest frames 72–79 preserve the eight farm sprites', async () => {
     const items = await sharp('art/board/items/harvest-items.png')
         .ensureAlpha().raw().toBuffer({ resolveWithObject: true });
-    const width = atlas.harvest[0] * 160, height = 2 * 160;
+    const width = 8 * 160, height = 160;
     deepStrictEqual([items.info.width, items.info.height], [width, height]);
     const sheet = await sharp('assets/production/harvest.png').metadata();
     deepStrictEqual([sheet.width, sheet.height], atlas.harvest.map(n => n * 160));
     const rows = await sharp('assets/production/harvest.png')
-        .extract({ left: 0, top: 6 * 160, width, height }).ensureAlpha().raw().toBuffer();
+        .extract({ left: 2 * 160, top: 7 * 160, width, height }).ensureAlpha().raw().toBuffer();
     ok(rows.equals(items.data));
+    const gap = await sharp('assets/production/harvest.png')
+        .extract({ left: 0, top: 6 * 160, width: 10 * 160, height: 2 * 160 }).extractChannel('alpha').raw().toBuffer();
+    for (let y = 0; y < 320; y++) {
+        const start = y * 1600;
+        ok(!gap.subarray(start, start + (y < 160 ? 1600 : 320)).some(Boolean));
+    }
 });
 
 test('each Douyin art bundle contains just the textures it loads', () => {
@@ -154,8 +160,7 @@ test('all bundles can share a Cocos stage without replacing frames or sampling o
             const file = files.find(file => file.startsWith(page + '.') && /\.(png|jpg|webp)$/.test(file));
             ok(file, page);
             const { width, height } = await sharp(dir + file).metadata();
-            const max = page === 'ring-land' ? 4096 : 2048;
-            ok(width <= max && height <= max, page);
+            ok(width <= 2048 && height <= 2048, page);
             sizes.set(page, [width, height]);
         }
         for (const [id, {page, rect: [x,y,w,h]}] of Object.entries(entries)) {
@@ -210,19 +215,20 @@ test('the native board, workshop, dialog and tabs remain live on short and tall 
         }
         draw();
         ok(images.includes('tray') && images.some(k => k.startsWith('tile')));
-        tap(678, 1275+pad);
+        tap(75, 1275+pad);
         ok(play.inWorkshop);
         for (const id of ['works/horizon','works/meadow','works/spine1','works/pot1','works/machine0-1','works/track0-1','works/site1','works/plan'])
             ok(images.includes(id), id);
         tap(686,45);
         ok(labels.has('设置') && images.includes('book3'));
         tap(...labels.get('×')!);
-        tap(75,1275+pad);
+        tap(678, 1275+pad);
         ok(!play.workshopVisible && images.includes('tray'));
         tap(586,45);
         ok(!labels.has('街坊图鉴') && !images.includes('book0') && images.includes('tray'));
-        tap(...labels.get('射')!);
-        ok(labels.has('发射器') && labels.has('工坊升阶'));
+        ok(!['发', '射', '器'].some(label => labels.has(label)));
+        tap(724, 524 + play.boardInset);
+        ok(play.headerVisible && images.includes('tray'));
     }
 });
 
@@ -252,7 +258,7 @@ test('all three tabs share a wallet and preserve the farm location, bag and zoom
         draw();
         const coin = r.sprites.find(s => s.sprite === 'icons0' && s.y < 90);
         const balance = r.labels.get(amount), cashBalance = r.labels.get(cash);
-        const tabs = ['农 庄', '合 成', '工 坊'];
+        const tabs = ['农 庄', '工 坊', '合 成'];
         const centers = tabs.map(s => r.labels.get(s));
         ok(coin && balance && cashBalance && centers.every(Boolean));
         ok(centers[0]![0] < centers[1]![0] && centers[1]![0] < centers[2]![0]);
@@ -261,7 +267,7 @@ test('all three tabs share a wallet and preserve the farm location, bag and zoom
             await Promise.resolve();
             draw();
             equal(farm.active, id === 0);
-            equal(play.inWorkshop, id === 2);
+            equal(play.inWorkshop, id === 1);
             deepStrictEqual(r.sprites.find(s => s.sprite === 'icons0' && s.y < 90), coin);
             deepStrictEqual(r.labels.get(amount), balance);
             deepStrictEqual(r.labels.get(cash), cashBalance);
@@ -277,6 +283,11 @@ test('all three tabs share a wallet and preserve the farm location, bag and zoom
         }
         tap('农 庄');
         farm.magnify(1.25);
+        // The corn intake must exist before raw crops can enter the bag.
+        play.game.farm.fields[0].line.mill = true;
+        farm.key('a', true);
+        for (let i = 0; i < 20; ++i) farm.tick(.05);
+        farm.key('a', false);
         farm.key('s', true);
         for (let i = 0; i < 45; ++i) farm.tick(.05);
         farm.key('s', false);

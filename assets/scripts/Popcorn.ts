@@ -20,7 +20,7 @@ import type { DouyinDisplay } from './engine/CocosStage';
 import { deviceVibration, type Vibrate, type VibrationDevice } from './engine/Vibration';
 
 const { ccclass } = _decorator;
-const tracks: (Effect | 'bgm')[] = ['bgm', 'pop', 'merge', 'unlock', 'debut', 'order', 'buy', 'click'];
+const tracks: (Effect | 'bgm')[] = ['bgm', 'pop', 'merge', 'unlock', 'order', 'buy', 'click'];
 const directions = new Map([
     [KeyCode.KEY_W, 'w'], [KeyCode.KEY_A, 'a'], [KeyCode.KEY_S, 's'], [KeyCode.KEY_D, 'd'],
     [KeyCode.ARROW_UP, 'up'], [KeyCode.ARROW_DOWN, 'down'], [KeyCode.ARROW_LEFT, 'left'], [KeyCode.ARROW_RIGHT, 'right'],

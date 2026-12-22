@@ -2,8 +2,9 @@ import { test } from 'node:test';
 import { deepStrictEqual, equal, match, ok } from 'node:assert/strict';
 import { applyDebugAction, debugTimes } from '../assets/scripts/DebugActions';
 import { Game } from '../assets/scripts/Game';
+import { newWorker } from '../assets/scripts/farm/Farm';
 
-test('debug coins use the shared wallet and supplies stay separate from construction materials', t => {
+test('debug coins use the shared wallet and supplies persist', t => {
     t.mock.method(Date, 'now', () => 100000);
     const g = new Game();
     g.coins = 7;
@@ -16,7 +17,6 @@ test('debug coins use the shared wallet and supplies stay separate from construc
     ok(!restored.loadFailed);
     equal(restored.coins, 1007);
     deepStrictEqual(restored.factory.state.supplies, before.map((n, i) => i === 2 ? 0 : n + (i < 2 ? 63 : 64)));
-    equal(restored.storedMaterials, 0);
     applyDebugAction(restored, { kind: 'coins', amount: 0 });
     equal(restored.farm.coins, 0);
 });
@@ -40,8 +40,8 @@ test('debug time advances farm deliveries and production together without replay
     t.mock.method(Date, 'now', () => 100000);
     const g = new Game(), field = g.farm.fields[0];
     const stock = g.factory.totalStock;
-    field.level = 2;
-    for (const job of [0, 1] as const) field.workers.push({ ...field.gate, job, bag: 0, cursor: 0, right: true, actionTime: 0, speedLevel: 0, skillLevel: 0 });
+    field.line.mill = field.line.packer = field.line.belt = true;
+    field.workers.push(newWorker(field, 0));
     g.factory.state.supplies[1] = 100;
     for (const { seconds, label } of debugTimes) {
         const start = g.farm.clock;

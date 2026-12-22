@@ -1,5 +1,6 @@
 import { test } from 'node:test';
 import { deepStrictEqual, equal, ok } from 'node:assert/strict';
+import { startingCoins } from '../assets/scripts/farm/FarmGrowth';
 import { center, warehouseCapacity } from '../assets/scripts/Config';
 import type { Item } from '../assets/scripts/Config';
 import { Game } from '../assets/scripts/Game';
@@ -30,7 +31,7 @@ test('new games and all presets keep one movable warehouse beside the first disp
         equal(g.warehouseIndex, home);
         equal(g.drag(home, 17), 'move');
         equal(g.drag(17, 17), '');
-        ok(!g.discard(17) && !g.stow(17));
+        ok(!g.discard(17));
         const restored = reload(g);
         equal(restored.warehouseIndex, 17);
         equal(restored.board[center]?.kind, 'source');
@@ -84,47 +85,57 @@ test('retrieval compacts slots and finds a nearest empty tile from the new wareh
     deepStrictEqual(g.board[18], goods(5));
 });
 
-test('stored goods cannot fulfill orders or merge until returned, and building storage stays independent', () => {
+test('stored goods cannot fulfill orders or merge until returned', () => {
     const g = new Game(), ticket = g.current()[0];
     ok(g.prepareTicket(ticket));
     const tile = g.allocations(ticket.needs)[0][0];
     equal(g.drag(tile, home), 'store');
     ok(!g.ready(ticket) && !g.deliver(ticket));
-    equal(g.coins, 0);
+    equal(g.coins, startingCoins);
     g.board[16] = { ...g.warehouse[0] };
     equal(quickPartner(g, 16), -1);
     ok(g.discard(16));
     ok(g.takeWarehouse(0) >= 0 && g.deliver(ticket));
-    equal(g.storedMaterials, 0);
-    g.depot[0][0] = 4;
-    const material = g.withdraw(0, 1);
-    equal(g.drag(material, home), 'store');
-    g.board.forEach((_, i) => g.stow(i));
-    const restored = reload(g);
-    equal(restored.storedMaterials, 3);
-    deepStrictEqual(restored.warehouse, [{ kind: 'building', product: 0, level: 1 }]);
-    ok(restored.stow(restored.takeWarehouse(0)));
-    equal(restored.storedMaterials, 4);
-    equal(restored.warehouse.length, 0);
+    equal(reload(g).warehouse.length, 0);
 });
 
-test('stored souvenirs count toward collection progress, cap drops, and retain their stars on reload', () => {
-    const g = Game.preset('middle');
-    g.factory.collect(0, 2);
-    for (let i = 0; i < 2; i++) {
-        g.board[17] = { kind: 'souvenir', product: 0, level: 6 };
-        equal(g.drag(17, home), 'store');
-    }
-    const saved = JSON.parse(g.save());
-    saved.collection.seed = 42;
-    const restored = new Game(JSON.stringify(saved));
+test('old saves release retired slots and preserve goods, facilities and progress', () => {
+    const source = Game.preset('middle');
+    source.board[17] = goods(5);
+    const old = JSON.parse(source.save());
+    old.depot = Array.from({ length: 3 }, () => [1, 2, 3, 4]);
+    old.collection = { seed: 42 };
+    old.board[16] = { kind: 'building', product: 0, level: 1 };
+    old.board[18] = { kind: 'souvenir', product: 0, level: 2 };
+    old.warehouse = [goods(6), old.board[18], goods(3), old.board[16]];
+    old.factory.souvenirs = [1, 0, 0, 0, 0, 0];
+    old.factory.products[0].materials = [1];
+    const restored = new Game(JSON.stringify(old));
     ok(!restored.loadFailed);
-    equal(restored.souvenirUnits(0), 64);
-    equal(restored.nextDropLevel(0), 0);
-    ok(restored.fire(center, () => { throw Error('unexpected souvenir'); }) >= 0);
-    equal(JSON.parse(restored.save()).collection.seed, 42);
-    equal(restored.drag(restored.takeWarehouse(0), restored.takeWarehouse(0)), 'merge');
-    equal(reload(restored).factory.stars(0), 3);
+    deepStrictEqual(restored.board, source.board);
+    deepStrictEqual(restored.warehouse, [goods(6), goods(3)]);
+    deepStrictEqual(restored.done, source.done);
+    equal(restored.coins, source.coins);
+    equal(restored.cash, source.cash);
+    const saved = JSON.parse(restored.save());
+    ok(!('depot' in saved || 'collection' in saved));
+    ok(!('souvenirs' in saved.factory || 'materials' in saved.factory.products[0]));
+    deepStrictEqual(reload(restored).warehouse, restored.warehouse);
+});
+
+test('each upgraded shot spends one unit and fills exactly one free tile with goods', () => {
+    for (const mode of ['middle', 'late', 'complete'] as const) {
+        const g = reload(Game.preset(mode));
+        const line = g.factory.state.products[0];
+        const free = g.board.filter(item => !item).length, stock = line.stock;
+        for (let i = 0; i < free; i++) {
+            const tile = g.fire(center);
+            deepStrictEqual(g.board[tile], goods(line.rank));
+        }
+        equal(g.fire(center), -1);
+        equal(line.stock, stock - free);
+        deepStrictEqual(reload(g).board, g.board);
+    }
 });
 
 test('warehouse saves from earlier economies never populate the independent processing slot', () => {
@@ -148,11 +159,10 @@ test('warehouse saves from earlier economies never populate the independent proc
 });
 
 test('on a full board all actions that free tiles preserve both movable facilities', () => {
-    for (const action of ['merge', 'unseal', 'delivery', 'discard', 'depot']) {
+    for (const action of ['merge', 'unseal', 'delivery', 'discard']) {
         const data = JSON.parse(new Game().save());
         data.board = data.board.map((c: Item | null) => c ?? goods());
         if (action === 'delivery') data.board[16] = goods(6);
-        if (action === 'depot') data.board[16] = { kind: 'building', product: 0, level: 1 };
         const g = reload(new Game(JSON.stringify(data)));
         deepStrictEqual(g.board, data.board);
         equal(g.warehouseIndex, home);
@@ -161,14 +171,12 @@ test('on a full board all actions that free tiles preserve both movable faciliti
         if (action === 'unseal') equal(g.drag(16, 15), 'unseal');
         if (action === 'delivery') ok(g.deliver(g.current()[0]));
         if (action === 'discard') ok(g.discard(16));
-        if (action === 'depot') ok(g.stow(16));
         equal(g.board[16], null, action);
         equal(g.warehouseIndex, home);
         equal(g.processorIndex, center - 1);
         if (action === 'merge') deepStrictEqual(g.board[17], goods(2));
         if (action === 'unseal') deepStrictEqual(g.board[15], goods(2));
-        if (action === 'delivery') ok(g.coins > 0);
-        if (action === 'depot') equal(g.storedMaterials, 1);
+        if (action === 'delivery') ok(g.coins > data.coins);
         ok(g.discard(18));
         equal(reload(g).board.filter(c => c?.kind === 'warehouse').length, 1);
     }

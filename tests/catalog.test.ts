@@ -4,9 +4,8 @@ import {
     customerCodes, maxGoodsLevel, orders, regularCount,
 } from '../assets/scripts/Config';
 import { atlas, goodsArt, machineArt, portrait, productInk, productTint, stationArt, type Paint } from '../assets/scripts/Paint';
-import { souvenirArt } from '../assets/scripts/collections/SouvenirArt';
 
-test('goods, dispensers, station icons, materials, keepsakes and customers use distinct atlas cells', () => {
+test('goods, dispensers, station icons and customers use distinct atlas cells', () => {
     const seen = new Set<string>();
     const paint: Paint = {
         art(sheet, index) {
@@ -29,12 +28,11 @@ test('goods, dispensers, station icons, materials, keepsakes and customers use d
         }
         machineArt(paint, p, 0, 0, 80);
         stationArt(paint, p, 0, 0, 256);
-        for (let level = 1; level <= 7; ++level) souvenirArt(paint, p, level, 0, 0, 128);
     }
     stationArt(paint, 'feed', 0, 0, 256);
     stationArt(paint, 'pack', 0, 0, 256);
     for (let i = 0; i < customerCodes.length; ++i) portrait(paint, i, 0, 0, 160);
-    equal(seen.size, 72 + 6 + 8 + 24 + 18 + 18);
+    equal(seen.size, 72 + 6 + 8 + 18);
     equal(new Set(productInk).size, 6);
     equal(new Set(productTint).size, 6);
 });

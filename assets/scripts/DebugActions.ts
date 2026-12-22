@@ -8,7 +8,7 @@ export type DebugAction =
     | { kind: 'supplies'; crop: number | 'all'; amount: number }
     | { kind: 'time'; seconds: number }
     | { kind: 'speed'; rate: 1 | 4 | 16 }
-    | { kind: 'refill' | 'dispatch' | 'materials' | 'consume' | 'restock' }
+    | { kind: 'refill' | 'dispatch' | 'consume' | 'restock' }
     | { kind: 'prepare'; id: string };
 
 export const debugTimes = [
@@ -51,9 +51,6 @@ export function applyDebugAction(g: Game, action: DebugAction): string {
                 line.stock = capacity - reserved;
             }
             return '已补满可用仓位';
-        case 'materials':
-            g.depot.forEach(row => row[0] += 10);
-            return '基础建材各 +10';
         case 'consume':
             g.supplies.forEach((stock, i) => g.supplies[i] = Math.max(0, stock - 64));
             return '原料各扣除至多 64 份';

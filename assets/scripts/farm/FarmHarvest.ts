@@ -1,6 +1,7 @@
 import { clamp, depth, flightSeconds, harvestKinds } from './Farm';
 import type { Farm, Field, Reward, Spot } from './Farm';
 import { cropSizes, pivots, terrain } from './FarmData';
+import { gridIndex } from './FarmMap';
 import { milkOffset } from './FarmFieldArt';
 import { anchored, produce, shadow, spark, sprite } from './FarmSprites';
 import type { Brush } from './FarmSprites';
@@ -59,41 +60,69 @@ function treeReaction(p:Brush,id:string,x:number,y:number,size:number,alpha:numb
     part(p,id,x,y,size,alpha,flip,hazel?hazelCrown:cocoaCrown,angle,80,hazel?123:118);
 }
 
-export function crops(p:Brush,farm:Farm,field:Field,area:number,ox:number,oy:number,top:number,bottom:number,width=W) {
+// Save slots and workers follow the original planting order. Draw back to front
+// instead, and reuse the same index for the crop, drop and durability passes.
+const paintOrders=new WeakMap<Field['plants'],number[]>();
+function paintOrder(plants:Field['plants']) {
+    let order=paintOrders.get(plants);
+    if(!order) {
+        order=plants.map((_,i)=>i).sort((i,j)=>plants[i].y-plants[j].y || plants[i].x-plants[j].x);
+        paintOrders.set(plants,order);
+    }
+    return order;
+}
+function firstVisible(plants:Field['plants'],order:number[],y:number) {
+    let lo=0,hi=order.length;
+    while(lo<hi) {
+        const mid=(lo+hi)>>>1;
+        if(plants[order[mid]].y<y)lo=mid+1;
+        else hi=mid;
+    }
+    return lo;
+}
+
+export function crops(p:Brush,farm:Farm,field:Field,area:number,ox:number,oy:number,top:number,bottom:number,width=W,overview=false) {
     const {plot,plants}=field, {player,clock}=farm, crop=terrain.fields[area].crop;
     const sparse=plot.dx>100;
-    const firstCol=Math.round((plot.left-terrain.fields[area].plot.left)/plot.dx);
-    const start=Math.max(0,Math.ceil((top-oy-plot.top-16)/plot.dy));
-    const end=Math.min(plot.rows,Math.floor((bottom-oy-plot.top+crop.width+18)/plot.dy)+1);
-    for(let row=start;row<end;row++)for(let col=0;col<plot.cols;col++) {
-        const j=row*plot.cols+col,a=plants[j],x=a.x+ox,y=a.y+oy;
-        if(x>width+crop.width)break;
+    const order=paintOrder(plants);
+    const start=firstVisible(plants,order,top-oy-24);
+    const end=firstVisible(plants,order,bottom-oy+crop.width+24);
+    for(let i=start;i<end;i++) {
+        const j=order[i],a=plants[j],x=a.x+ox,y=a.y+oy;
+        if(x>width+crop.width)continue;
+        const row=Math.floor(j/plot.cols),col=j%plot.cols;
         const left=Math.max(0,a.readyAt-clock);
-        const distant=Math.abs(a.y-player.y)>150 || Math.abs(a.x+plot.dx*1.5-player.x)>270;
-        if(!sparse && (firstCol+col)%4===0 && col+3<plot.cols && distant && (!left || left>8)) {
+        const distant=overview || Math.abs(a.y-player.y)>150 || Math.abs(a.x+plot.dx*1.5-player.x)>270;
+        // Only the horizontal beds have four roots at the same y. Their
+        // leftmost plant has the highest index in the group after rotation.
+        if(!sparse && !plot.vertical && col%4===3 && distant && (overview || !left || left>8)) {
             const cut=left>0;
             let same=true;
-            for(let n=1;n<4;n++)if(cut?plants[j+n].readyAt<=clock+8:plants[j+n].readyAt>clock)same=false;
+            for(let n=1;n<4;n++)if(cut?plants[j-n].readyAt<=clock+(overview?0:8):plants[j-n].readyAt>clock)same=false;
             if(same) {
                 const id='row'+area+(cut?'cut':'ripe');
                 const [w,h]=cropSizes[id];
                 const cx=x+plot.dx*1.5;
                 if(cx+w*.5>=0)p.image(id,cx,y-h*.5,w,h);
-                col+=3;
+                i+=3;
                 continue;
             }
         }
         if(x < -crop.width)continue;
-        const mix=variation(row,firstCol+col);
+        const mix=variation(row,col);
         const near=Math.abs(a.y-player.y)<147 && Math.abs(a.x-player.x)<159;
         const elapsed=a.cycle-left;
         if(sparse) {
             const cow=plot.kind==='milk';
-            const px=x+(cow?Math.sin(row*43+(firstCol+col)*7)*11:0);
-            const py=y+(cow?Math.sin((firstCol+col)*71+row*4)*7+Math.sin(farm.visualClock*2+j)*2:0);
+            const px=x+(cow?Math.sin(row*43+col*7)*11:0);
+            const py=y+(cow?Math.sin(col*71+row*4)*7+Math.sin(farm.visualClock*2+j)*2:0);
             const size=crop.width*(1+mix*(cow ? .1 : .052));
             const covers=player.y<a.y && a.y-player.y<size && Math.abs(player.x-a.x)<size*.52;
             const alpha=covers ? .44 : left ? crop.cutOpacity : 1;
+            if(overview) {
+                anchored(p,left?crop.cut:crop.ripe,px,py,size,alpha,0,mix<0);
+                continue;
+            }
             sprite(p,shadow,px,py,size*1.15,size*.28);
             if(cow && elapsed<.5) {
                 const fade=clamp((elapsed-.36)/.14,0,1);
@@ -116,11 +145,12 @@ export function crops(p:Brush,farm:Farm,field:Field,area:number,ox:number,oy:num
             anchored(p,crop.ripe,x,y,crop.width,1,sway,!!(col%2));
         }
     }
+    // At map scale don't allocate a sprite and shadow per loose item.
+    if(overview)return;
     // Draw after the whole canopy, including four-plant strips. Group shadows
     // separately so a full field does not swap sprite sheets at every plant.
-    const last = end * plot.cols;
-    for(const shadows of [true,false])for(let i=start*plot.cols;i<last;i++) {
-        const plant=plants[i];
+    for(const shadows of [true,false])for(let i=start;i<end;i++) {
+        const plant=plants[order[i]];
         if(!plant.ground)continue;
         const x=plant.x+ox,y=plant.y+oy;
         if(x < -90 || x>width+34 || y>bottom+104)continue;
@@ -138,6 +168,17 @@ export function crops(p:Brush,farm:Farm,field:Field,area:number,ox:number,oy:num
             const hop=age<.23?4*u*(1-u)*(sparse?12:22):7*Math.sin(Math.PI*(age-.23)/.15);
             produce(p,area,x+(milk?milkOffset.x:0)*(1-u),base+(y+from-base)*(1-u*u)-hop,size);
         } else produce(p,area,x,base,size);
+    }
+    // Draw bars above the whole canopy, including plants batched into one strip.
+    const bar=sparse?60:Math.min(38,(plot.vertical?plot.dy:plot.dx)-6);
+    for(let i=start;i<end;i++) {
+        const plant=plants[order[i]],x=plant.x+ox;
+        if(plant.readyAt>clock || x < -bar || x>width+bar)continue;
+        const health=farm.durability(plant);
+        if(health<=0 || health>=1)continue;
+        const y=plant.y+oy-(sparse ? crop.width*.9 : crop.width*.77);
+        p.box(x-bar/2-2,y-2,bar+4,10,5,'#573829');
+        p.box(x-bar/2,y,bar*health,6,3,health<.34?'#ff9951':'#ffea69');
     }
 }
 
@@ -157,7 +198,7 @@ export function drawTool(p: Brush, farm: Farm, x: number, y: number) {
     const reach = farm.reach, d = reach*.59;
     const speed = Math.abs(Math.cos(farm.swing));
     const size = reach*2.15;
-    if (speed>.1 && farm.moving) {
+    if (speed>.1) {
         sprite(p,slash,x,y,size,size*depth,(.39+.6*speed)*fade,angle+(forward?-.39:.39));
     }
     // Mirror across the shaft at the end of each stroke so the cutting edge leads.
@@ -183,11 +224,11 @@ function collect(p:Brush,r:Reward,bag:Spot,x:number,y:number,delay:number,size:n
 }
 
 function stalks(p:Brush,r:Reward,x:number,y:number,bag:Spot,seed:number) {
-    const scene=terrain.fields[r.area], {crop,plot}=scene, kind=harvestKinds[r.area];
+    const {crop}=terrain.fields[r.area], kind=harvestKinds[r.area];
     const cane=kind==='cane', wheat=kind==='wheat';
     const dir=Math.cos(r.angle)>=0?1:-1;
     // Give adjacent cane stems a staggered hinge even when cut in one slow frame.
-    const col=Math.round((r.x-plot.left)/plot.dx);
+    const {col}=gridIndex(r.area,r.x,r.y);
     const delay=cane ? .016*(col%5) : 0;
     const age=r.age-delay;
     const fall=cane ? .29 : wheat ? .15 : .19;
@@ -229,14 +270,15 @@ function milk(p:Brush,r:Reward,x:number,y:number,bag:Spot) {
 
 function orchard(p:Brush,r:Reward,x:number,y:number,bag:Spot,seed:number) {
     const nut=harvestKinds[r.area]==='nut';
-    const {plot,crop}=terrain.fields[r.area];
-    const mix=variation(Math.round((r.y-plot.top)/plot.dy),Math.round((r.x-plot.left)/plot.dx));
+    const {crop}=terrain.fields[r.area];
+    const {row,col}=gridIndex(r.area,r.x,r.y);
+    const mix=variation(row,col);
     const side=mix<0?-1:1;
     const [width,height]=cropSizes[crop.ripe];
     const scale=crop.width*(1+mix*.052)/width;
     const fruit=nut?nutClusters:cocoaPods, jointY=nut?123:118;
     // Vary the attachment point across trees, but drop only one fruit.
-    const index=(Math.round((r.y-plot.top)/plot.dy)+Math.round((r.x-plot.left)/plot.dx))%fruit.length;
+    const index=(row+col)%fruit.length;
     const [cx,cy]=fruit[index];
     const dir=index===2?seed*.5:side*Math.sign(cx-80);
     const delay=nut ? 0 : .085;

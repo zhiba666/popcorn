@@ -17,18 +17,17 @@ import type { OrderPlan } from './orders/OrderPlan';
 import { drawOrderTickets, ticketPlans } from './orders/OrderTickets';
 import { OrderStrip } from './orders/OrderStrip';
 import { cream } from './Ui';
-import { dockRoom, drawGold, drawHeader, drawTabs, drawDepotShortcut, drawDispenserShortcut, type MainPage } from './ui/Navigation';
+import { dockRoom, drawGold, drawHeader, drawTabs, type MainPage } from './ui/Navigation';
 import { confirmDiscard } from './ui/Dialog';
 import type { Dialog } from './ui/Dialog';
 import { confirmRestart, drawSettings } from './ui/SettingsDialog';
-import { drawMaterials } from './ui/MaterialsDialog';
 import type { Viewport } from './Viewport';
 
 import { drawDispensers } from './ui/BoardDialogs';
 import { drawWarehouse } from './ui/WarehouseDialog';
 import { ProcessingDialog } from './ui/ProcessingDialog';
 
-type Modal = 'dispensers' | 'warehouse' | 'processing' | 'depot' | 'config' | 'restart' | 'trash' | '';
+type Modal = 'dispensers' | 'warehouse' | 'processing' | 'config' | 'restart' | 'trash' | '';
 type Rect = { x: number; y: number; w: number; h: number };
 type Area = Rect & { run: () => void };
 type Touch = {
@@ -279,10 +278,6 @@ export class Play {
     }
     get workshopVisible() { return this.page === 'factory'; }
     get headerVisible() { return !this.loading && !this.modal; }
-    get needsCollection() {
-        return this.page === 'board' || (this.modal !== '' && this.modal !== 'config' &&
-            this.modal !== 'restart' && this.modal !== 'depot');
-    }
     get inWorkshop() { return !this.loading && !this.background && !this.modal && this.workshopVisible; }
     private get floorBottom() { return 1081 + this.extraHeight() - this.dockRoom; }
     private sceneY(y: number) { return y * (1334 + this.extraHeight()) / 1334; }
@@ -423,13 +418,7 @@ export class Play {
                 this.lastTap = undefined;
                 this.sound('click');
                 this.open(item.kind === 'warehouse' ? 'warehouse' : 'processing');
-            }
-            else if(item.kind==='building') {
-                this.g.stow(i);
-                this.motion.stop(item);
-                this.persist();
-            }
-            else if (item.kind === 'goods' || item.kind === 'souvenir') {
+            } else if (item.kind === 'goods') {
                 if (this.lastTap?.item === item && this.time - this.lastTap.time <= .45) {
                     this.lastTap = undefined;
                     const partner = quickPartner(this.g, i);
@@ -441,10 +430,8 @@ export class Play {
                         return;
                     }
                 } else this.lastTap = { item, time: this.time };
-                if (item.kind === 'goods') {
-                    this.selected = this.selected === i ? -1 : i;
-                    this.sound('click');
-                }
+                this.selected = this.selected === i ? -1 : i;
+                this.sound('click');
             } else {
                 this.selected = -1;
             }
@@ -455,8 +442,6 @@ export class Play {
         const target = this.g.board[j];
         const hidden = target?.kind === 'seal'
             ? this.g.board.flatMap((_, cell) => !this.g.visible(cell) ? [cell] : []) : [];
-        const product = item.product as Product;
-        const first = item.kind === 'souvenir' && item.level >= 4 && item.level - 3 > this.g.factory.stars(product);
         const action = this.g.drag(i, j);
         if (!action) {
             this.motion.land(item, start, i, this.time, 'return');
@@ -470,24 +455,8 @@ export class Play {
             this.motion.merge(target!, j, this.time);
             this.sound('click');
         } else if (action === 'merge' || action === 'unseal') {
-            const collected = item.kind === 'souvenir' && this.g.factory.stars(product) === 3;
-            this.host.vibrate?.(collected ? 'long' : 'short');
+            this.host.vibrate?.('short');
             this.motion.stop(target!);
-            if(item.kind==='building') {
-                this.motion.merge(this.g.board[j]!,j,this.time,2);
-                this.sound('merge',2);
-                this.save();
-                return;
-            }
-            if (item.kind === 'souvenir') {
-                const level = item.level + 1;
-                const tier = first ? 4 : Math.min(3, level - 1);
-                if (level < 7) this.motion.merge(this.g.board[j]!, j, this.time, tier);
-                this.bursts.push({ i: j, start: this.time, tier });
-                this.sound(first ? 'debut' : 'merge', tier);
-                this.save();
-                return;
-            }
             const result = this.g.board[j]!;
             const tier = this.feedback.merge(this.time);
             const credited = this.feedback.pickup(this.g, j, this.time);
@@ -508,9 +477,7 @@ export class Play {
         this.save();
     }
     private fire(i: number, hold?: Touch) {
-        const j = this.g.fire(i, (bonus, cell) => {
-            this.motion.fire(this.g.board[i]!, i, bonus, cell, this.time);
-        });
+        const j = this.g.fire(i);
         this.selected = -1;
         if (j < 0) {
             this.dirty = true;
@@ -579,17 +546,11 @@ export class Play {
         else this.factory();
         drawHeader(this.p, this.g, this.page, this.menuRow, this.hit, {
             notify: message => this.notify(message),
-            settings: () => this.open('config'), depot: () => this.open('depot'),
+            settings: () => this.open('config'),
         }, p);
         // Keep the tabs usable under a dialog, but discard all other background hits.
         if (this.modal) this.areas = [];
         this.drawNavigation(p);
-        if (this.page === 'board' && !this.modal) {
-            this.translated(this.boardInset, () => {
-                if (this.menuRow) drawDepotShortcut(p, this.hit, this.g.storedMaterials, () => this.open('depot'));
-                drawDispenserShortcut(p, this.hit, () => this.open('dispensers'));
-            });
-        }
         this.p = p;
         if (this.modal) {
             p.box(0, -bleed, 750, 1334 + this.extraHeight() + bleed, 0, '#2816099e');
@@ -715,16 +676,6 @@ export class Play {
         return { p: this.p, hit: this.hit, close: () => this.open(back) };
     }
 
-    private withdraw(row: number, level: number) {
-        const g = this.g;
-        if (g.withdraw(row, level) < 0) return;
-        this.page = 'board';
-        this.floor.leave();
-        this.selected = -1;
-        this.persist();
-        if (!g.storedMaterials || !g.board.includes(null)) this.open('');
-    }
-
     private dialog() {
         const g = this.g;
         switch (this.modal) {
@@ -749,16 +700,10 @@ export class Play {
                     const origin = g.warehouseIndex;
                     const item = g.board[index]!;
                     this.motion.fire(g.board[origin]!, origin, item, index, this.time);
-                    if (item.kind === 'goods') this.feedback.pickup(g, index, this.time);
+                    this.feedback.pickup(g, index, this.time);
                     this.persist();
                     this.toBoard();
                 });
-            case 'depot':
-                return drawMaterials(this.dialogControls(), g.depot, g.board.some(a => a?.kind === 'building'),
-                    (row, level) => this.withdraw(row, level), () => this.toBoard(), () => {
-                        g.board.forEach((_, i) => g.stow(i));
-                        this.persist();
-                    });
             case 'trash': {
                 const item = g.board[this.selected];
                 if (!item) return this.open('');

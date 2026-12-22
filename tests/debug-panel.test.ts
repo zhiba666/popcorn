@@ -1,6 +1,7 @@
 import { test } from 'node:test';
 import { deepStrictEqual, equal, ok } from 'node:assert/strict';
 import { Game } from '../assets/scripts/Game';
+import { startingCoins } from '../assets/scripts/farm/FarmGrowth';
 import { Play } from '../assets/scripts/Play';
 import { DebugPanel } from '../assets/scripts/ui/DebugPanel';
 import { H, Viewport, W } from '../assets/scripts/Viewport';
@@ -45,12 +46,12 @@ test('debug entry respects the header, consumes modal touches and cancels drags 
     ok(panel.down(...add));
     panel.move(0, 0);
     panel.up(...add);
-    equal(play.game.coins, 0);
+    equal(play.game.coins, startingCoins);
     equal(saves.length, 0);
     tap('+1万');
     tap('清零');
     tap('取消');
-    equal(play.game.coins, 10000);
+    equal(play.game.coins, startingCoins + 10000);
     tap('清零');
     tap('确认清零');
     equal(play.game.coins, 0);
@@ -65,7 +66,7 @@ test('the keypad, supply selector and time buttons affect and persist only the s
         const { play, tap, labels, saves } = screen(extra);
         const g = play.game, before = g.factory.state.supplies.slice();
         for (const key of ['调试', '自定义', '确认增加', '3', '重输', '9', '0', '退格', '7', '确认增加']) tap(key);
-        equal(g.coins, 97);
+        equal(g.coins, startingCoins + 97);
         tap('可可');
         tap('+10');
         deepStrictEqual(g.factory.state.supplies, before.map((n, i) => n + (i === 6 ? 10 : 0)));
@@ -78,7 +79,7 @@ test('the keypad, supply selector and time buttons affect and persist only the s
         const restored = new Game(saves[3]);
         ok(!restored.loadFailed);
         equal(restored.farm.clock, 600);
-        equal(restored.farm.coins, 97);
+        equal(restored.farm.coins, startingCoins + 97);
         deepStrictEqual(restored.factory.state, g.factory.state);
     }
 });
@@ -115,7 +116,8 @@ test('each page operates on a single world and presets replace all modules toget
     play.startFarm(() => {});
     draw();
     tap('调试');
-    tap('建材各 +10');
+    tap('补至 512');
+    tap('各消耗 64');
     equal(play.game, replacement);
-    equal(new Game(saves[saves.length - 1]).storedMaterials, replacement.storedMaterials);
+    deepStrictEqual(new Game(saves[saves.length - 1]).supplies, replacement.supplies);
 });

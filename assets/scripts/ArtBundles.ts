@@ -7,7 +7,7 @@ export const grids = {
     resources: ['icons'],
     board: ['stockDigits', 'stockPlate'],
     production: ['harvest', 'dispensers', 'shop'],
-    collection: ['customers', 'materials', 'keepsakes'],
+    collection: ['customers'],
     workshop: [],
     farm: [],
     'farm-extra': [],
@@ -62,18 +62,15 @@ export function waitForArt(tasks: readonly ArtTask[]) {
 export class PageArt {
     private readonly board: ArtTask[];
     private readonly factory: ArtTask[];
-    private readonly factoryWithCollection: ArtTask[];
 
     constructor(load: (name: ArtName) => Promise<void>, changed: () => void) {
         const task = (name: ArtName) => new ArtTask(() => load(name), changed);
         const production = task('production'), collection = task('collection');
         this.board = [production, task('board'), collection];
         this.factory = [production, task('workshop')];
-        this.factoryWithCollection = [...this.factory, collection];
     }
 
-    waitFor(page: { workshopVisible: boolean; needsCollection: boolean }) {
-        return waitForArt(!page.workshopVisible ? this.board :
-            page.needsCollection ? this.factoryWithCollection : this.factory);
+    waitFor(page: { workshopVisible: boolean }) {
+        return waitForArt(page.workshopVisible ? this.factory : this.board);
     }
 }
