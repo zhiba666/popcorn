@@ -1,10 +1,20 @@
 import { clamp, distance, Farm, gateRadius, playerStation, ringDepth, stationVisible } from './Farm';
+import { workerValues } from './FarmGrowth';
 import { layout } from './FarmMap';
-import { valley, plotGround } from './FarmValley';
-import { packet, machines, drawTransfers, truck } from './FarmMachines';
-import { construction } from './FarmGrowth';
+import { valley, plotGround, revealPlot, valleyArt } from './FarmValley';
+import { machineArt, machineIcon, packet, machines } from './FarmMachines';
+import { truckArt } from './FarmTruck';
+import { FarmMotion } from './FarmMotion';
+import { glints, buildSeconds } from './FarmConstruction';
+import { panoramaArt } from './FarmPanorama';
 import { farmArt as terrainArt } from './FarmData';
-import { farmBrush, fieldArt, stationArt } from './FarmFieldArt';
+import { farmBrush, fieldArt } from './FarmFieldArt';
+import { raccoonArt } from './FarmRaccoon';
+import { crewArt, drawWorker } from './FarmCrew';
+import { cargoTop, drawCargo } from './FarmCargo';
+import { cashIcon } from '../Ui';
+import { controlArt, sign } from './FarmControls';
+import { panelArt } from './FarmPanel';
 import type { Game } from '../Game';
 import type { FarmStation, Field, Spot, Worker } from './Farm';
 import { anchored, produce, shadow, spark, sprite } from './FarmSprites';
@@ -14,14 +24,16 @@ import { goldRight, tabTop } from '../ui/Navigation';
 import { H, headerY, W, type Viewport } from '../Viewport';
 
 export type Stick = Spot & { dx: number; dy: number };
-export const farmArt = { ...terrainArt, ...fieldArt };
+export const farmArt = { ...terrainArt, ...fieldArt, ...machineArt, ...valleyArt,
+    ...raccoonArt, ...crewArt, ...controlArt, ...panelArt, ...truckArt, ...panoramaArt };
 const paper = '#fff2d2';
 const pad = 34, knob = 35, ring = 36;
 const basket = 'rgBasket', cloud = 44;
+const maxLayers = 6;
 const stickY = (bottom: number) => bottom - 136;
 const feedbackY = (bottom: number) => stickY(bottom) - 143;
 
-type Prop=Spot & {id:number|string;size:number;flip?:boolean;job?:Worker;area?:number};
+type Prop=Spot & {id:number|string;size:number;flip?:boolean;job?:Worker;area?:number;depth?:number};
 
 function backpack(p: Brush, game: Game, row?: Viewport['menuRow']) {
     const farm = game.farm, left = goldRight(game,row) + 16;
@@ -33,15 +45,15 @@ function backpack(p: Brush, game: Game, row?: Viewport['menuRow']) {
     const w = long ? 172 : below ? 156 : Math.min(172, space);
     const h = row && !below ? 2 * row.radius : 64;
     const x = below ? 24 : left, y = below ? 122 : headerY;
-    sprite(p, 'farmWood', x + w / 2, y, w, h);
+    sign(p, 'packLeather', x + w / 2, y, w, h);
     const contents: number[] = [];
-    const draw=(kind:number,x:number,y:number,w:number)=>kind<7?produce(p,kind,x,y,w):packet(p,kind-7,x,y,w);
+    const draw=(kind:number,x:number,y:number,w:number)=>kind<farm.bags.length?produce(p,kind,x,y,w):packet(p,kind-farm.bags.length,x,y,w);
     for (let i = 0; i < farm.bags.length; i++) {
         if (farm.bags[i]) contents.push(i);
-        if (farm.goods[i]) contents.push(i+7);
+        if (farm.goods[i]) contents.push(i+farm.bags.length);
     }
     const size = Math.min(long ? 35 : 45, h - 10, w * .28);
-    const start = x + size + 13, bar = x + w - 15 - start;
+    const start = x + size + 15, bar = x + w - 19 - start;
     if (contents.length === 1) draw(contents[0], x + size / 2 + 10, y - 2, size);
     else sprite(p, basket, x + size / 2 + 10, y - 2, size);
     p.text(total + '/' + capacity, start + bar / 2, y - 6, long ? 24 : 25,
@@ -51,7 +63,8 @@ function backpack(p: Brush, game: Game, row?: Viewport['menuRow']) {
     if (fill) p.box(start, y + 9, fill, 6, Math.min(3, fill / 2), full ? '#ffb12d' : '#72e8b1');
 
     if (contents.length < 2) return;
-    // Stack mixed cargo below the basket, clear of the cash receipt.
+    // The receipt appears under the cash balance, and debug can move down
+    // on narrow displays. A short second row keeps both controls clear.
     const cols = Math.min(4, contents.length), rows = Math.ceil(contents.length / cols);
     const step = 38, cx = x + w / 2, top = y + h / 2;
     sprite(p, 'farmToast', cx, top + rows * step / 2 + 5, cols * step + 20, rows * step + 14);
@@ -61,18 +74,8 @@ function backpack(p: Brush, game: Game, row?: Viewport['menuRow']) {
     });
 }
 
-function upgradeArrow(p:Brush,x:number,y:number,k=1) {
-    // A beveled arrow in the same green as the progress ring.
-    const layer=(tip:number,base:number,half:number,stem:number,end:number,color:string)=>{
-        p.path?.([[x-half*k,y+base*k],[x,y+tip*k],[x+half*k,y+base*k]],color,0);
-        p.box(x-stem*k,y+(base-4)*k,stem*2*k,(end-base+4)*k,4*k,color);
-    };
-    layer(-36,5,37,17,27,'#24523a');
-    layer(-31,1,30,13,22,'#0e9360');
-    layer(-29,-5,25,12,16,'#48dd83');
-    p.path?.([[x-22*k,y-7*k],[x,y-29*k],[x+22*k,y-7*k]],'#90f77d',0);
-    p.path?.([[x-19*k,y-8*k],[x,y-27*k],[x+4*k,y-23*k]],'#e5ffb1',0);
-    p.box(x-9*k,y-4*k,4*k,16*k,2*k,'#abffab');
+function upgradeArrow(p: Brush, x: number, y: number, k: number, opacity = 1) {
+    sprite(p, 'upgradeArrow', x, y, 76 * k, 76 * k, opacity);
 }
 
 const actions={worker:'工人',unlock:'开放',mill:'加工机',packer:'装箱机',belt:'传送带',
@@ -82,50 +85,38 @@ function stationRing(p:Brush,farm:Farm,s:FarmStation,x:number,y:number,inside:bo
     const field=farm.fields[s.area],a=s.action,cost=farm.price(s);
     const width=s.radius*2.23;
     const pulse=.87+.12*Math.sin(farm.visualClock*4);
-    sprite(p,inside ? stationArt.active : ring,x,y,width,width*ringDepth,inside?1:pulse);
+    sprite(p,inside ? 'stationActive' : ring,x,y,width,width*ringDepth,inside?1:pulse);
     if(!inside) {
         if(a==='player') {
-            p.box(x-46,y-39,77,77,38,'#71411d');
-            p.box(x-44,y-40,73,73,36,'#ffca65');
-            p.box(x-40,y-36,65,65,32,'#226751');
-            p.image('farm16',x-9,y-5,76,60,1,0,false,undefined,[2,0,156,123]);
-            upgradeArrow(p,x+26,y+9,.62);
+            // The hat can cover the portrait before the boots reach the station.
+            const gap = Math.hypot(farm.player.x - s.x + 8, farm.player.y - s.y - 55);
+            const alpha = clamp((gap - 17) / 36, 0, 1);
+            sprite(p, 'areaMedal', x - 8, y - 3, 75, 75, alpha);
+            sprite(p, 'raccoonPortrait', x - 8, y - 5, 75, 61, alpha);
+            upgradeArrow(p,x+26,y+9,.62,alpha);
         }else if(a==='worker'){
             sprite(p,'farmWorker0',x-4,y-5,74);
             if(field.workers.length)upgradeArrow(p,x+27,y+8,.55);
         }else if(a==='unlock')produce(p,s.area,x,y,78);
-        else if(cost!==undefined){
-            p.box(x-27,y-8,54,16,6,'#21633c');
-            p.box(x-8,y-27,16,54,6,'#21633c');
-        }else upgradeArrow(p,x,y);
+        else {
+            machineIcon(p,s.area,a,x,y-4,88);
+            if(cost===undefined)upgradeArrow(p,x+33,y+15,.53);
+        }
     }
-    const title=a==='unlock'?field.plot.name:a==='worker'?'工人 '+field.workers.length+'/'+construction.worker.length:actions[a];
-    const text=title.length*23+22, price=cost===undefined?0:38+String(cost).length*13;
-    const w=text+price;
-    let top=y+(a==='unlock'?65:-121);
-    // On the vertical lines the belt controls occupy the narrow gap between
-    // machines. Move the label into the gap as well, leaving the hit area fixed.
-    const {area}=s;
-    if(a==='belt'&&(area===0||area===2||area===4||area===6)){
-        x+=area===0||area===6?-151:151;
-        top=y-20;
-    }else if(a==='packer'&&(area===2||area===4)){
-        x+=148;
-        top=y-20;
-    }else if(a==='packer'&&area===0)top=y+58;
-    else if(area===3&&a==='worker'){
-        // Keep the price between the two rows, clear of the dairy's packer.
-        x-=194;
-        top=y-53;
-    }else if(area===3&&a==='mill')x+=55;
-    else if(area===3&&a==='belt')x-=65;
-    const fill=cost===undefined?'#215779':'#79501e';
-    p.box(x-w/2-2,top-2,w+4,44,15,'#fff2c6');
-    p.box(x-w/2,top,w,40,13,fill);
-    p.text(title,x-price/2,top+20,22,'#fff6d9');
+    const title=a==='worker'?'工人 '+field.workers.length+'/3':actions[a];
+    const text=actions[a].length*22+(a==='worker'?46:0);
+    const price=cost===undefined?0:38+String(cost).length*13;
+    const w=text+price+44;
+    // Leave the packing lane and the farmer's hat clear. The signs have no touch target.
+    const distance=Math.hypot(farm.player.x-s.x,(farm.player.y-s.y)/ringDepth);
+    const near=clamp(1-(distance-s.radius)/64,0,1);
+    const clearance=near*(Math.max(0,s.y-farm.player.y)+4*Math.ceil(maxLayers*farm.pack/farm.capacity));
+    const cy=y+(a==='unlock'?101:-108-clearance);
+    sign(p, cost===undefined?'signTeal':'signTimber', x, cy, w, 46);
+    p.text(title,x-price/2,cy,22,'#fff6d9');
     if(cost!==undefined) {
-        p.art('icons',0,x+w/2-price+13,top+19,31);
-        p.text(String(cost),x+w/2-price/2+12,top+20,22,'#ffec84');
+        cashIcon(p,x+w/2-price-4,cy,30);
+        p.text(String(cost),x+w/2-price/2-3,cy,22,'#ffec84');
     }
 }
 
@@ -143,40 +134,46 @@ function progressRing(p:Brush,s:FarmStation,x:number,y:number,ratio:number) {
     return arc[steps];
 }
 
-function farmer(p: Brush, farm: Farm, x: number, y: number, height: number, width: number) {
-    const {moving,steps,facing,visualClock:clock} = farm;
+const farmerSize = 84;
+// All directional frames share one foot anchor, 184 px down the 192 px sprite.
+const farmerFoot = 38.5;
+function farmer(p: Brush, farm: Farm, motion: FarmMotion, x: number, y: number,
+                height: number, width: number, overview: boolean) {
+    const { moving, steps, facing, visualClock: clock } = farm;
     const dx = Math.cos(farm.heading), dy = Math.sin(farm.heading);
     const diagonal = Math.abs(dx) > .38 && Math.abs(dy) > .22;
-    const side = facing==='left' || facing==='right';
-    const left = diagonal ? dx<0 : facing==='left';
-    const back = diagonal ? dy<0 : facing==='back';
+    const side = facing === 'left' || facing === 'right';
+    const left = diagonal ? dx < 0 : facing === 'left';
+    const back = diagonal ? dy < 0 : facing === 'back';
     const frame = diagonal ? (back ? 62 : 58) : side ? 20 : back ? 24 : 16;
-    const foot = moving ? Math.floor(steps/18)%4 : 0;
-    const bounce = moving ? Math.abs(Math.sin(steps*Math.PI/36))*3.5 : Math.sin(clock*3)*.8;
-    const handY = y-18-bounce;
-    const inFront = Math.sin(farm.bladeAngle)>=-.12;
-    const bag=farm.bagTop;
-    const bagX=x+bag.x-farm.player.x,bagY=y+bag.y-farm.player.y;
-    const age = clock-farm.lastPickup;
-    const layers=bag.layers;
-    const top = bagY-9-11*layers;
-    sprite(p,shadow,x,y,85,28);
-
-    harvestEffects(p,farm,x-farm.player.x,y-farm.player.y,{x:bagX,y:top},height,width);
-    if (!inFront) drawTool(p,farm,x,handY);
-    const drawBag = () => {
-        for (let i=layers-1; i>=0; i--) {
-            const lean = Math.sin(steps/21+i*.33)*i*.82;
-            (farm.packProcessed?packet:produce)(p,farm.packArea,bagX+lean,bagY-5-(i+1)*11,31);
-        }
-        const size = 35+(age<.1 ? (1-age*10)*3 : 0);
-        sprite(p,basket,bagX,bagY,size,size,1,Math.sin(steps/18)*.055);
-    };
+    const foot = moving ? Math.floor(steps / 18) % 4 : 0;
+    const stride = moving ? Math.sin(steps * Math.PI / 36) : 0;
+    const load = Math.min(1, motion.carried(farm) / farm.capacity);
+    const layers = Math.ceil(load * maxLayers);
+    const age = motion.catchAge(farm);
+    const catchDip = age >= 0 && age < .24 ? Math.sin(age * Math.PI / .24) : 0;
+    const swing = farm.toolTime ? Math.min(1, farm.toolTime * 8) * Math.cos(farm.swing) : 0;
+    const bounce = moving ? stride ** 2 * (3.9 - 1.75 * load) : Math.sin(clock * 3) * .8;
+    const lean = .1 * swing * Math.cos(farm.bladeAngle) + dx * load * .062 + stride * .029;
+    const bodyX = x + Math.sin(lean) * farmerFoot;
+    const bodyY = y - farmerFoot - bounce + catchDip * 2 + Math.abs(swing) * 1.6;
+    const handY = bodyY + 16;
+    const inFront = Math.sin(farm.bladeAngle) >= -.12;
+    const bagSize = 41 + catchDip * 2;
+    const tilt = lean + stride * .055;
+    const bagX = bodyX + (left ? 1 : -1) * (back ? 21 : side ? 32 : 30);
+    const bagY = bodyY + 10 + load * 4 + catchDip * 3.5;
+    const top = cargoTop(bagX, bagY, bagSize, layers, tilt);
+    const drawBag = () => drawCargo(p, farm.packArea, farm.packProcessed, bagX, bagY, bagSize, layers, tilt);
+    sprite(p, shadow, x, y, 88 - bounce, 27);
+    harvestEffects(p, farm, x - farm.player.x, y - farm.player.y, top, height, width, overview);
+    if (!inFront) drawTool(p, farm, bodyX, handY);
     if (!back) drawBag();
-    sprite(p,frame+foot,x,y-32-bounce,71,71,1,0,left);
+    sprite(p, frame + foot, bodyX, bodyY, farmerSize, farmerSize, 1, lean, left);
     if (back) drawBag();
-    if (inFront) drawTool(p,farm,x,handY);
-    if (age<.115) sprite(p,spark,bagX+12,top-2,17,17,1-age/.115,age*8);
+    if (inFront) drawTool(p, farm, bodyX, handY);
+    if (!overview) motion.handoffs(p, clock, x - farm.player.x, y - farm.player.y, top);
+    if (!overview && age >= 0 && age < .16) sprite(p, spark, top.x + 12, top.y - 2, 17, 17, 1 - age / .16, age * 8);
 }
 
 // Point to carried cargo first. Once both machines exist, keep the next unlock
@@ -195,7 +192,7 @@ function destination(farm:Farm) {
         if(!action)continue;
         const {intake,mill,packer}=layout.fields[i];
         const goal=action==='unload'?intake:action==='pack'?packer:
-            action==='pickup'?{x:mill.x,y:mill.y+mill.h/2}:
+            action==='pickup'?mill:
             field.stations.find(s=>s.action===action)!;
         const d=Math.hypot(goal.x-player.x,goal.y-player.y);
         const weight=action==='unlock'?12000:action==='unload'||action==='pack'?0:9000;
@@ -212,16 +209,12 @@ function direction(p:Brush,farm:Farm,ox:number,oy:number,scale:number,h:number) 
     const tx=(target.x+ox)*scale,ty=(target.y+oy)*scale;
     if(tx>45 && tx<W-45 && ty>157 && ty<feedbackY(h))return;
     const x=(farm.player.x+ox)*scale,y=(farm.player.y+oy)*scale;
-    const label=target.action==='unlock'?farm.fields[target.area].plot.name:actions[target.action];
+    const label=target.action==='unlock'?'下一区':actions[target.action];
     const cx=W-113,cy=h-81;
-    const a=Math.atan2(ty-y,tx-x),u=Math.cos(a),v=Math.sin(a);
-    p.box(cx-91,cy-29,182,58,29,'#6e4420');
-    p.box(cx-88,cy-27,176,52,26,'#fff1bd');
-    p.box(cx-82,cy-22,42,42,21,'#176749');
-    const ax=cx-61,ay=cy-1;
-    p.path?.([[ax+15*u,ay+15*v],[ax-11*u-12*v,ay-11*v+12*u],
-        [ax-6*u,ay-6*v],[ax-11*u+12*v,ay-11*v-12*u]],'#fff5bb',0);
-    p.text(label,cx+21,cy-1,24,'#6c3518',true,'center',119);
+    const a=Math.atan2(ty-y,tx-x);
+    sign(p, 'signCream', cx, cy, 190, 60);
+    sprite(p, 'compassArrow', cx-55, cy, 44, 44, 1, a);
+    p.text(label,cx+19,cy-1,24,'#6c3518',true,'center',111);
 }
 
 // Keep the entire playable rectangle inside the HUD at maximum altitude.
@@ -236,97 +229,78 @@ function overviewLabels(p:Brush,farm:Farm,ox:number,oy:number,scale:number,heigh
     const px=(farm.player.x+ox)*scale,py=(farm.player.y+oy)*scale;
     for(const field of farm.fields) {
         const {plot,open}=field;
-        const x=(plot.x+ox)*scale,half=plot.name.length*11+26;
-        let y=(plot.y+oy)*scale;
-        if(Math.abs(px-x)<half+16 && Math.abs(py-y-13)<46)y-=62;
+        const x=(plot.x+ox)*scale,half=plot.name.length*11+29;
+        const y=(plot.top+oy)*scale-10;
         if(x<half+2||x>W-half-2||y<116||y>feedbackY(height)-28)continue;
-        p.box(x-half-2,y-19,half*2+4,40,20,'#fff1bf');
-        p.box(x-half,y-17,half*2,36,18,open?'#155c45':'#775431');
-        produce(p,plot.area,x-half+19,y,32);
-        p.text(plot.name,x+16,y,21,'#fff7de');
+        const next=!open && field.canUnlock();
+        const board=open?(plot.area===0?'signTimber':'signTeal'):next?'signGold':'signFaded';
+        sign(p, board, x+6, y, half*2-6, 40, open||next?1:.89);
+        sprite(p, 'areaMedal', x-half+13, y, 35, 35, open||next?1:.81);
+        p.text(String(plot.area+1),x-half+13,y,20,'#563218');
+        p.text(plot.name,x+11,y,20,'#fff7de',true,'center',half*2-42);
     }
-    // A fixed-size pointer stays legible when the character is only a few pixels tall.
-    const tip = py - 71 * scale - 3;
-    p.path?.([[px-19,tip-25],[px+19,tip-25],[px,tip+4]],'#512410',0);
-    p.path?.([[px-15,tip-23],[px+15,tip-23],[px,tip+1]],'#fffcd4',0);
-    p.path?.([[px-11,tip-21],[px+11,tip-21],[px,tip-4]],'#ff811e',0);
-}
-
-export function usesExtraArt({plot}: Field) {
-    return plot.kind === 'milk' || plot.kind === 'berry' || plot.kind === 'nut' || plot.kind === 'cocoa';
+    // Keep the player pointer legible at minimum zoom.
+    sprite(p, 'compassArrow', px, py-farmerSize*scale-18, 36, 36, 1, Math.PI/2);
 }
 
 const actor = -1;
+export function usesExtraArt({plot}: Field) {
+    return plot.area !== 0;
+}
+
 export class FarmView {
     private owner?: Farm;
     private camera = { x: 0, y: 0 };
-    private zoom=1;
+    private zoom=overviewScale;
+    private opening=true;
     private objects: Prop[] = [];
     private dust: (Spot & { at: number })[] = [];
     private step = 0;
-    private positions=new WeakMap<Worker,Spot>();
-
-    private counts:number[]=[];
-    private shipped:number[]=[];
-    private departures:number[]=[];
-    private lastFrame=0;
-    private phase=1;
+    private positions=new WeakMap<Worker, Spot & { steps: number; moving: boolean }>();
+    private motion = new FarmMotion();
 
     magnify(factor: number) {
+        this.opening=false;
         this.zoom = clamp(this.zoom * factor, overviewScale, 1.9);
     }
 
     relocate(farm: Farm) {
+        if(this.opening){this.zoom=1;this.opening=false;}
         this.dust.length = 0;
         this.step = farm.steps;
         this.follow(farm, 0);
     }
 
-    follow(farm: Farm, dt: number) {
-        const { player, visualClock:clock } = farm;
+    follow(farm: Farm, dt: number, extraReady=true) {
+        const { player, visualClock: clock } = farm;
         if (this.owner !== farm) {
             this.owner = farm;
-            this.zoom = 1;
+            this.opening=true;
+            this.zoom=overviewScale;
             this.dust.length = 0;
             this.step = 0;
             dt = 0;
         }
-        if(!dt || dt>1.8 || clock-this.lastFrame>dt+.01){
-            // A page switch or a background replay can advance the farm without
-            // rendering. Never line up the trucks for those old deliveries.
-            this.counts=farm.fields.map(f=>f.line.boxes);
-            this.shipped=farm.fields.map(()=>-Infinity);
-            this.departures=[];
-            this.phase=1;
+        // Show the whole estate before the first step, then follow the player.
+        // An explicit pinch or wheel movement always wins.
+        if(this.opening && farm.moving){
+            this.opening=false;
+            this.zoom=.64;
         }
-        this.lastFrame=clock;
         const k = dt>0 ? 1-Math.exp(-16*dt) : 1;
         this.camera.x += (player.x-this.camera.x)*k;
         this.camera.y += (player.y-this.camera.y)*k;
         for(const f of farm.fields)for(const w of f.workers) {
-            const a=this.positions.get(w) ?? {x:w.x,y:w.y};
-            a.x+=(w.x-a.x)*k;a.y+=(w.y-a.y)*k;
+            const a=this.positions.get(w) ?? {x:w.x,y:w.y,steps:0,moving:false};
+            const dx=(w.x-a.x)*k,dy=(w.y-a.y)*k;
+            const travel=Math.hypot(dx,dy);
+            a.x+=dx;
+            a.y+=dy;
+            a.moving=dt>0 && travel>dt*5;
+            if(a.moving)a.steps+=travel;
             this.positions.set(w,a);
         }
-        if(this.departures.length) {
-            // Acceleration can complete several trips in one frame. Preserve
-            // fractional progress so a slow display doesn't accumulate a backlog.
-            const n=this.departures.length;
-            this.phase+=dt/1.8*Math.max(1,n*.78,n*n/10);
-            if(this.phase>=1) {
-                this.departures.splice(0,Math.floor(this.phase));
-                this.phase=this.departures.length?this.phase%1:1;
-            }
-        }
-        for(let i=0;i<farm.fields.length;i++){
-            const n=farm.fields[i].line.boxes;
-            if(n>this.counts[i]) {
-                this.shipped[i]=clock;
-                if(!this.departures.length)this.phase=0;
-                for(let j=this.counts[i];j<n;j++)this.departures.push(i);
-            }
-            this.counts[i]=n;
-        }
+        this.motion.follow(farm,dt,extraReady);
         if (farm.moving && farm.steps-this.step>=27) {
             this.step = farm.steps;
             this.dust.push({x:player.x, y:player.y, at:clock});
@@ -334,8 +308,7 @@ export class FarmView {
         while (this.dust.length && clock-this.dust[0].at>.32) this.dust.shift();
     }
 
-    // Only block for the extra bundle at an open field's gate or within
-    // reach of its plants. The adjacent corn line stays usable while it loads.
+    // Continue running the corn line while distant crop sheets are in flight.
     needsExtraArt({player, fields}: Farm) {
         return fields.some(field => {
             if (!field.open || !usesExtraArt(field)) return false;
@@ -357,14 +330,14 @@ export class FarmView {
         const focusY=Math.max(height*.4,Math.min(height*.52,stickY(height)-112-395*scale));
         const ox=frameOffset(W/2-this.camera.x*scale,W-layout.width*scale-side,side)/scale;
         const oy=frameOffset(focusY-this.camera.y*scale,height-layout.height*scale-bottom,top)/scale;
-        const world=farmBrush(p,scale,ox,oy);
+        const world=farmBrush(p,scale,ox,oy,{height,bleed});
         // Tiny world-space prices and stock counters give way to screen-space field signs.
         if(overview)world.text=()=>{};
         this.drawWorld(world,game.farm,W/scale,height/scale,ox,oy,bleed/scale,overview,extraReady);
         const controls=farmBrush(p);
-        if(overview)overviewLabels(controls,game.farm,ox,oy,scale,height);
+        if(scale<=overviewScale+1e-6)overviewLabels(controls,game.farm,ox,oy,scale,height);
         this.hud(controls,game,height,stick,row);
-        if(scale>overviewScale)direction(controls,game.farm,ox,oy,scale,height);
+        if(!overview)direction(controls,game.farm,ox,oy,scale,height);
     }
 
     private drawWorld(p:Brush,farm:Farm,viewWidth:number,height:number,ox:number,oy:number,bleed:number,overview:boolean,extraReady:boolean) {
@@ -380,40 +353,46 @@ export class FarmView {
         const showStation=(s:FarmStation)=>{
             if(!visible(s.x,s.y,220))return;
             const x=s.x+ox,y=s.y+oy;
-            if(!overview||s===station)stationRing(p,farm,s,x,y,station===s);
-            else if(Math.hypot(s.x-player.x,s.y-player.y)<520){
+            if(!overview||s===station) {
+                stationRing(p,farm,s,x,y,station===s);
+                const key=s.action;
+                if(key==='mill'||key==='packer'||key==='belt') {
+                    const age=this.motion.lines[s.area].build[key];
+                    if(age<buildSeconds)glints(p,x,y+42,115,age/buildSeconds,overview);
+                }
+            }
+            else if(s.action==='unlock'||Math.hypot(s.x-player.x,s.y-player.y)<520){
                 // Keep the immediate interaction targets visible while walking in the overview.
                 sprite(p,ring,x,y,s.radius*2.23,s.radius*2.23*ringDepth,.92);
             }
         };
-        valley(p,ox,oy,viewWidth,height,bleed,t,visible,place,overview);
+        valley(p,ox,oy,viewWidth,height,bleed,t,fields,visible,place,overview);
         // Cull each field and its pair of machines independently.
         fields.forEach((field,i)=>{
             const {plot,workers,open}=field;
+            const fx=this.motion.lines[i];
             const {mill,packer}=layout.fields[i];
             if(plot.left+ox+plot.width>=-190 && plot.left+ox<=viewWidth+190 &&
                 plot.top+oy+plot.height>=-bleed-190 && plot.top+oy<=height+230){
                 const showCrops=open && (extraReady || !usesExtraArt(field));
-                plotGround(p,field,i,ox,oy,place,showCrops);
-                if(showCrops)crops(p,farm,field,i,ox,oy,-bleed,height,viewWidth,overview);
-                else if(!open&&!overview&&visible(plot.x,plot.y,300)) {
-                    const x=plot.x+ox,y=plot.y+oy;
-                    sprite(p,'farmWood',x,y,254,82);
-                    produce(p,i,x-80,y-4,64);
-                    p.text((i+1)+'  '+plot.name,x+31,y-4,27,paper,true,'center',156);
+                plotGround(p,field,i,ox,oy,place,overview,t,fx.opened,showCrops);
+                if(showCrops) {
+                    crops(p,farm,field,i,ox,oy,-bleed,height,viewWidth,overview,this.zoom<.3);
+                    const age=fx.opened;
+                    if(age<1)revealPlot(p,field,ox,oy,overview,age);
                 }
             }
             if(open&&(visible(mill.x,mill.y,700)||visible(packer.x,packer.y,700)))
-                machines(p,field,i,ox,oy,t,t-this.shipped[i],overview);
+                machines(p,field,i,ox,oy,t,overview,fx,fx.build);
             for(const w of workers) {
-                const spot=this.positions.get(w)??w;
-                if(visible(spot.x,spot.y,94))objects.push({...spot,id:-2,area:i,job:w,size:82});
+                const {x,y}=this.positions.get(w)??w;
+                if(!visible(x,y,94))continue;
+                // Keep the farmer's face visible where workers converge on a delivery point.
+                const overlap=y>player.y && y-player.y<45 && Math.abs(x-player.x)<58;
+                objects.push({x,y,id:-2,area:i,job:w,size:73,depth:overlap?player.y:y});
             }
         });
-        drawTransfers(p,ox,oy,t,this.shipped,overview);
-        const dispatch=layout.dispatch;
-        if(dispatch.x+ox>=-175&&ox<viewWidth+500&&dispatch.y+oy>=-bleed-170&&dispatch.y+oy<height+240)
-            truck(p,dispatch.x+ox,dispatch.y+oy,this.departures[0]??0,this.phase);
+        this.motion.dispatch.draw(p,ox,oy,t,overview,viewWidth,height,bleed);
         for(const field of fields)for(const s of field.stations)if(stationVisible(field,s.action))showStation(s);
         showStation(playerStation);
         for (const dot of this.dust) {
@@ -426,29 +405,18 @@ export class FarmView {
             const ratio=Math.min(1,elapsed/seconds);
             if(elapsed<seconds+.16)tip=progressRing(p,s,s.x+ox,s.y+oy,ratio);
         }
-        place(actor,player.x,player.y,71);
-        objects.sort((a,b)=>a.y-b.y);
+        place(actor,player.x,player.y,farmerSize);
+        objects.sort((a,b)=>(a.depth??a.y)-(b.depth??b.y));
         for (const {id,x,y,size,flip,job,area} of objects) {
             const X=x+ox,Y=y+oy;
             if (id===actor) {
-                farmer(p,farm,X,Y,height,viewWidth);
+                farmer(p,farm,this.motion,X,Y,height,viewWidth,overview);
                 continue;
             }
             if(job && area!==undefined) {
-                if(overview) {
-                    sprite(p,'farmWorker0',X,Y-37,size,size,1,0,!job.right);
-                    continue;
-                }
-                const bend=job.actionTime>0 ? .18 : 0;
-                const tilt=job.right?bend:-bend;
-                const bounce=bend ? 25*bend : 2.5*Math.sin(t*10+area);
-                sprite(p,shadow,X,Y,86,26);
-                sprite(p,'farmWorker'+Number(!bend&&bounce>0),X+tilt*35,Y-37+bounce,size,size,1,tilt,!job.right);
-                if(job.bag) {
-                    const dx=(job.right?-30:30)+tilt*35;
-                    sprite(p,basket,X+dx,Y-25+bounce,38);
-                    produce(p,area,X+dx,Y-43+bounce,33);
-                }
+                const motion=this.positions.get(job);
+                drawWorker(p,job,area,X,Y,farm.clock,overview,motion?.steps??0,!!motion?.moving,
+                    workerValues.bag[fields[area].training.bag]);
                 continue;
             }
             const fade=y>player.y && y-player.y<size && Math.abs(player.x-x)<size*.55+34;
@@ -465,17 +433,10 @@ export class FarmView {
 
     private hud(p:Brush,game:Game,h:number,stick:Stick|undefined,
                 row?: Viewport['menuRow']) {
-        const farm=game.farm;
         sprite(p,'farmVignette',W/2,h/2,W,h);
         backpack(p,game,row);
-        const message=farm.messageUntil>farm.visualClock?farm.message:'';
-        if(message) {
-            const wide=clamp(message.length*25+60,272,691);
-            sprite(p,'farmToast',375,feedbackY(h),wide,62,.95);
-            p.text(message,375,feedbackY(h)-1,24,paper,true,'center',wide-25);
-        }
         const x=stick?.x??W/2,y=stick?.y??stickY(h);
-        sprite(p,pad,x,y,186,186,stick ? .96 : .84);
-        sprite(p,knob,x+(stick?.dx||0)*62,y+(stick?.dy||0)*62,89,89,.93);
+        sprite(p,pad,x,y,186,186,stick ? .78 : .49);
+        sprite(p,knob,x+(stick?.dx||0)*62,y+(stick?.dy||0)*62,89,89,stick ? .91 : .68);
     }
 }

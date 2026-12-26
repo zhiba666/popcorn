@@ -1,6 +1,7 @@
 import { test } from 'node:test';
 import { deepStrictEqual, equal, ok, throws } from 'node:assert/strict';
 import { FarmLine, linePrices, lineValues, recipe } from '../assets/scripts/farm/FarmLine';
+import { construction, spendableCash, startingCash } from '../assets/scripts/farm/FarmGrowth';
 
 function automated() {
     const line = new FarmLine();
@@ -137,4 +138,79 @@ test('a saved moving line owns its slots and detects invalid stock, timings and 
         { phase: 1 }, { slots: [false] }, { slots: [0, true] },
     ];
     for (const patch of bad) throws(() => FarmLine.load({ ...line.snapshot(), ...patch } as typeof saved));
+});
+
+test('the starting wallet pays for the two corn machines and cannot be diverted to another project', () => {
+    const first = new FarmLine(), { mill, packer, worker, unlock } = construction;
+    equal(startingCash, mill + packer);
+    equal(spendableCash(startingCash, first), 0);
+    equal(spendableCash(startingCash, first, { area: 1, action: 'mill' }), 0);
+    equal(spendableCash(startingCash, first, { area: 0, action: 'mill' }), mill);
+    first.mill = true;
+    equal(spendableCash(packer, first, { area: 0, action: 'worker' }), 0);
+    equal(spendableCash(packer, first, { area: 0, action: 'packer' }), packer);
+    first.packer = true;
+    const box = recipe.box * first.unitPrice;
+    equal(spendableCash(box, first), box);
+    equal(Math.ceil(first.option('millLevel').cost / box), 2);
+    equal(Math.ceil(worker[0] / box), 3);
+    equal(Math.ceil((unlock[1] + mill + packer) / box), 4);
+    equal(worker.length, 3);
+});
+
+test('a permanent upgrade changes the next recipe and price, keeping the active input cost across saves', () => {
+    const line = new FarmLine();
+    line.mill = true;
+    equal(line.unitPrice, 2);
+    line.input = 24;
+    line.advance(.5);
+    line.priceLevel++;
+    equal(line.unitPrice, 5);
+    equal(line.raw, 5);
+    equal(line.millSeconds, 1);
+    const saved = line.snapshot();
+    throws(() => FarmLine.load({ ...saved, activeRaw: 20 }));
+    throws(() => FarmLine.load({ ...saved, input: 4 }));
+    throws(() => FarmLine.load({ ...saved, activeRaw: 0 }));
+    const copy = FarmLine.load(saved);
+    copy.advance(60);
+    equal(copy.output, 2);
+    equal(copy.input, 9);
+    equal(copy.raw, 10);
+    equal(copy.millProgress, 0);
+    ++copy.input;
+    copy.advance(copy.millSeconds);
+    equal(copy.input, 0);
+    equal(copy.output, 3);
+    line.advance(.5);
+    line.advance(59.5);
+    equal(line.input, 9);
+    equal(line.raw, 10);
+});
+
+test('eight distinct lines increase in value, with faster final tiers only on the two large fields', () => {
+    equal(construction.unlock.length, 8);
+    let lastPrice = 0;
+    for (let area = 0; area < 8; ++area) {
+        const line = new FarmLine(area);
+        ok(line.unitPrice > lastPrice);
+        lastPrice = line.unitPrice;
+        if (area) ok(construction.unlock[area] > construction.unlock[area - 1]);
+        line.mill = line.packer = line.belt = true;
+        for (const key of ['millLevel', 'beltLevel', 'packLevel'] as const) {
+            line[key] = line.option(key).max;
+            equal(line.option(key).cost, 0);
+            throws(() => FarmLine.load({ ...line.snapshot(), [key]: line[key] + 1 }));
+        }
+        const saved = line.snapshot();
+        throws(() => FarmLine.load(saved, (area + 1) % 8));
+        deepStrictEqual(FarmLine.load(saved).snapshot(), saved);
+        if (area === 0 || area === 4) {
+            line.input = 5 * 600;
+            equal(line.advance(60), 58);
+            equal(line.advance(2), 2);
+            equal(line.input, 0);
+            equal(line.output + line.packing + line.beltProgress.length, 0);
+        } else ok(line.millSeconds > .1);
+    }
 });

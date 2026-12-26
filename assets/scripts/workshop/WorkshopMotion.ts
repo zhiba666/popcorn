@@ -1,0 +1,76 @@
+import type { Factory, Upgrade } from './Factory';
+import { machineModel } from './WorkshopLayout';
+
+export const clamp01 = (t: number) => Math.max(0, Math.min(1, t));
+export function ease(t: number) {
+    t = clamp01(t);
+    return t * t * (3 - 2 * t);
+}
+
+type Change = { age: number; kind: 'build' | Upgrade; previous: number };
+
+// The floor and the portrait share a single installation, even if the player
+// closes the console before the new machine touches down.
+export class WorkshopMotion {
+    private readonly changes: (Change | undefined)[] = [];
+    private readonly taps: (number | undefined)[] = [];
+    private readonly cycles: (number | undefined)[] = [];
+    readonly turns = Array<number>(16).fill(0);
+
+    clear() {
+        this.changes.length = this.taps.length = this.cycles.length = 0;
+        this.turns.fill(0);
+    }
+
+    install(id: number, kind: Change['kind'], previous = 0, delay = 0) {
+        this.changes[id] = { age: -delay, kind, previous };
+    }
+
+    tap(id: number) { this.taps[id] = 0; }
+    impulse(id: number) { return 1 - clamp01((this.taps[id] ?? .26) / .26); }
+    cycle(id: number, progress: number) { return this.cycles[id] ?? progress; }
+
+    advance(factory: Factory, dt: number, speed: number) {
+        const units = factory.state.units;
+        for (let id = 0; id < units.length; ++id) {
+            const change = this.changes[id];
+            if (change && (change.age += dt) >= .86) this.changes[id] = undefined;
+            const tap = this.taps[id];
+            if (tap !== undefined) this.taps[id] = tap + dt < .26 ? tap + dt : undefined;
+            const { job, speed: motor } = units[id];
+            if (!job || job.progress >= 1) {
+                this.cycles[id] = undefined;
+                continue;
+            }
+            const spin = tap === undefined ? 0 : 1.65 * Math.min(dt, .26 - tap);
+            this.turns[id] = (this.turns[id] + spin + dt * Math.min(1.6, (.54 + motor * .08) * speed)) % 1;
+            // Normally a stroke follows the actual job. Merge very short jobs
+            // into one legible stroke instead of flashing at the debug rate.
+            this.cycles[id] = speed / factory.rate(id) > 1.6 ?
+                ((this.cycles[id] ?? job.progress) + dt * 1.6) % 1 : undefined;
+        }
+    }
+
+    pose(id: number, speed: number) {
+        const change = this.changes[id];
+        if (!change) return;
+        const { age, previous, kind } = change;
+        const swap = kind === 'speed' && id < 16 && machineModel(id, previous) !== machineModel(id, speed);
+        if (swap && age < .2) {
+            const t = ease(age / .2);
+            return { speed: previous, scale: 1 - .82*t, lift: 0, shine: 0, landing: 0 };
+        }
+        const drop = swap || kind === 'build';
+        const start = swap ? .2 : 0;
+        const t = clamp01((age - start) / .30);
+        const since = age - start - (drop ? .3 : .10);
+        const rebound = Math.sin(Math.PI * clamp01(since / .15));
+        return {
+            speed,
+            scale: drop ? .18 + .82 * ease(t * 1.5) : 1 + .09 * Math.sin(Math.PI * clamp01(age / .3)),
+            lift: drop ? 55 * (1 - t*t) + 7 * rebound : 0,
+            shine: Math.sin(Math.PI * clamp01((since + .06) / .39)),
+            landing: drop ? clamp01(since / .32) : 0,
+        };
+    }
+}

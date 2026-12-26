@@ -1,6 +1,7 @@
-import type { FactorySurface, Paint, Sheet, ShopPart, Surface } from './Paint';
+import type { Paint, Sheet, ShopPart, Surface } from './Paint';
 import type { Point } from './workshop/FactoryMap';
-import { drawWorkshop, previewChamber } from './workshop/WorkshopView';
+import { drawWorkshop } from './workshop/WorkshopView';
+import { basketFrame } from './Paint';
 
 type Rect = [number, number, number, number];
 export type AtlasEntry = { page: string; rect: Rect; world?: Rect; corner?: number };
@@ -44,7 +45,7 @@ function market(p: Drawing, kind: Surface, x: number, y: number, w: number, h: n
         case 'paper': return panel(p, 'shop7', x - 4, y - 5, w + 8, h + 15, 34, 35);
         case 'ledger': return w <= h * 1.22 ? art(p, 'round', x, y, w, h) :
             button(p, 'shop6', x - 2, y - 3, w + 4, h + 6, 51);
-        case 'rail': return panel(p, 'wood4', x - 7, y - 1, w + 14, h + 5, 48, Math.min(49, h * .45));
+        case 'rail': return button(p, 'wood4', x - 7, y - 1, w + 14, h + 5, 48);
         case 'slot': return panel(p, 'wood5', x, y, w, h, 39, Math.min(26, h * .32));
         default: {
             const corner = Math.min(r, h * .43);
@@ -54,24 +55,33 @@ function market(p: Drawing, kind: Surface, x: number, y: number, w: number, h: n
     }
 }
 
-function hardware(p: Drawing, k: FactorySurface, x: number, y: number, w: number, h: number, r: number, tint?: string) {
-    switch (k) {
-        case 'stock': case 'locked': case 'ready':
-            art(p, k === 'locked' ? 'fit1' : 'fit0', x, y, w, h);
-            if (k === 'ready') p.box(x + 10, y + 10, w - 20, h - 20, 16, '#ffc0305e');
-            if (k === 'stock' && tint) p.box(x + 10, y + 10, w - 20, h - 20, 16, tint + '38');
-            return;
-        case 'rail': return panel(p, 'fit8', x - 6, y - 1, w + 12, h + 2, 68, 19);
-        case 'slot': return panel(p, 'fit1', x, y, w, h, 94, 24);
-        case 'ledger': case 'disabled':
-            panel(p, 'fit7', x, y, w, h, 78, Math.min(21, h * .35));
-            if (k === 'disabled') p.box(x + 5, y + 5, w - 10, h - 10, r * .7, '#9065492b');
-            return;
-        case 'paper': return panel(p, 'fit2', x, y, w, h, 65, 33);
-        case 'mint': case 'gold': case 'berry': case 'seal':
-            return button(p, k === 'mint' ? 'fit3' : k === 'gold' ? 'fit4' : 'fit5', x, y, w, h);
-        default: return market(p, k, x, y, w, h, r);
+function sprite(p: Drawing, key: string, x: number, y: number, w: number, h: number, contain = false) {
+    const id = 'works/' + key;
+    const { corner, rect } = p.entry(id);
+    if (contain) {
+        const ratio = Math.min(w / rect[2], h / rect[3]);
+        p.image(id, x, y, rect[2] * ratio, rect[3] * ratio);
+    } else if (corner) {
+        p.image(id, x, y, w, h, 1, 0, false,
+            [corner, corner, Math.min(w / 2 - 1, h / 2 - 1, corner * .65)]);
+    } else p.image(id, x, y, w, h);
+}
+
+// Reuse the workshop's own controls, including inside clipped layers.
+const controls: Partial<Record<Surface, string>> = {
+    paper: 'card', ledger: 'card', gold: 'gold', mint: 'green', disabled: 'maxed',
+    rail: 'wooden', slot: 'socket',
+};
+
+function hardware(p: Drawing, kind: Surface, x: number, y: number, w: number, h: number, r: number) {
+    const key = controls[kind];
+    if (!key) {
+        p.box(x - 2, y - 1, w + 4, h + 4, r + 2, '#703314');
+        p.box(x, y, w, h, r, '#ffda86');
+        p.box(x + 2, y + 2, w - 4, h - 4, r, '#ac442a');
+        return;
     }
+    sprite(p, key, x + w / 2, y + h / 2, w, h);
 }
 
 function part(p: Drawing, k: ShopPart, x: number, y: number, w: number, h: number) {
@@ -108,16 +118,17 @@ function glints(p: Drawing, x: number, y: number, radius: number, phase: number)
 export function decorated(p: Drawing): Paint {
     return {
         box: p.box.bind(p), path: p.path!.bind(p), clip: p.clip.bind(p), translated: p.translated!.bind(p),
+        mask: (points, draw) => p.reveal(points, 0, inner => draw(decorated(inner))),
         art(sheet, i, x, y, w, h = w, opacity = 1) {
             if (sheet === 'tiles') return p.image('tile' + i, x, y, w, h, opacity);
             // The farm tab and loading screens share one icon with the production grid.
-            if (sheet === 'harvest' && i === 79) return p.image('harvest79', x, y, w, h, opacity);
+            if (sheet === 'harvest' && i === basketFrame) return p.image('harvest79', x, y, w, h, opacity);
             p.art(sheet, i, x, y, w, h, opacity);
         },
         text(s, x, y, size, color, bold, align, maxWidth) {
             if (s === '✦') return star(p, x, y, size, color);
-            if (s === '✓') return p.path!([[x - size * .33, y], [x - size * .09, y + size * .23],
-                [x + size * .35, y - size * .28]], color, size * .15);
+            if (s === '✓') return p.path!([[x - size * .32, y], [x - size * .09, y + size * .23],
+                [x + size * .32, y - size * .26]], color, size * .22);
             p.text(s, x, y, size, color, bold, align, maxWidth);
         },
         shop: (...args) => part(p, ...args),
@@ -125,11 +136,15 @@ export function decorated(p: Drawing): Paint {
         factorySurface: (...args) => hardware(p, ...args),
         glints: (...args) => glints(p, ...args),
         workshop: scene => drawWorkshop(p, scene),
-        workshopArt(key, x, y, w, h) {
-            const id = 'works/' + key, { corner } = p.entry(id);
-            if (corner) panel(p, id, x - w / 2, y - h / 2, w, h, corner, corner * .65);
-            else p.image(id, x, y, w, h);
-        },
-        mergerPreview: (...args) => previewChamber(p, ...args),
+        workshopArt: (key, x, y, w, h, contain) => sprite(p, key, x, y, w, h, contain),
+    };
+}
+
+// Masks create a new painter. Keep factory controls on the workshop skin inside it too.
+export function factoryPaint(p: Paint): Paint {
+    if (!p.factorySurface) return p;
+    return {
+        ...p, surface: p.factorySurface, shop: undefined,
+        clip: (x, y, w, h, draw) => p.clip(x, y, w, h, inside => draw(factoryPaint(inside))),
     };
 }

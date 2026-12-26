@@ -1,10 +1,11 @@
-import { PRODUCTS } from './workshop/Factory';
-import { crops } from './Config';
+import { rawNames } from './BoardSupply';
+
+export const rawMaterials = rawNames.slice(0, 8);
 import type { Game } from './Game';
 import { numberText } from './Paint';
 
 export type DebugAction =
-    | { kind: 'coins' | 'cash'; amount: number }
+    | { kind: 'coins' | 'cash' | 'genes'; amount: number }
     | { kind: 'supplies'; crop: number | 'all'; amount: number }
     | { kind: 'time'; seconds: number }
     | { kind: 'speed'; rate: 1 | 4 | 16 }
@@ -38,46 +39,38 @@ export function applyDebugAction(g: Game, action: DebugAction): string {
             if (!g.canSupply(order)) return '产线未解锁';
             return g.prepareTicket(order) ? '已备齐 ' + order.id : '棋盘空格不足';
         }
-        case 'dispatch': {
-            let total = 0;
-            for (const p of PRODUCTS) while (g.factory.take(p)) total++;
-            return '出库 ' + total + ' 件';
-        }
+        case 'dispatch':
+            return '出库 ' + g.factory.dispatch() + ' 件';
         case 'refill':
-            for (const i of PRODUCTS) {
-                const line = g.factory.state.products[i];
-                if (!line.open) continue;
-                const { capacity, reserved } = g.factory.info(i);
-                line.stock = capacity - reserved;
-            }
-            return '已补满可用仓位';
+            g.factory.seed(32);
+            return '已建产线各补充 32 件';
         case 'consume':
-            g.supplies.forEach((stock, i) => g.supplies[i] = Math.max(0, stock - 64));
+            rawMaterials.forEach((_, i) => g.supplies[i] = Math.max(0, g.supplies[i] - 64));
             return '原料各扣除至多 64 份';
         case 'restock':
-            g.factory.deliverSupplies(g.supplies.map(q => Math.max(0, 512 - q)));
+            g.factory.deliverSupplies(rawMaterials.map((_, i) => Math.max(0, 512 - g.supplies[i])));
             return '原料已补至 512';
     }
     const { amount } = action;
     if (!Number.isSafeInteger(amount) || amount < 0) return '数量无效';
     if (action.kind !== 'supplies') {
-        const key = action.kind, name = key === 'coins' ? '金币' : '钞票';
+        const key = action.kind, name = key === 'coins' ? '金币' : key === 'genes' ? '基因道具' : '钞票';
         if (!Number.isSafeInteger(g[key] + amount)) return name + '数量超限';
         g[key] = amount ? g[key] + amount : 0;
         return amount ? name + ' +' + numberText(amount) : name + '已清零';
     }
 
     const { crop } = action;
-    if (crop !== 'all' && (!Number.isInteger(crop) || !crops[crop])) return '原料无效';
+    if (crop !== 'all' && (!Number.isInteger(crop) || !rawMaterials[crop])) return '原料无效';
     const stock = g.factory.state.supplies;
-    const name = crop === 'all' ? '全部原料' : crops[crop];
+    const name = crop === 'all' ? '全部原料' : rawMaterials[crop];
     if (!amount) {
         // Paid batches and shipments in transit still arrive normally.
-        if (crop === 'all') stock.fill(0);
+        if (crop === 'all') stock.fill(0, 0, rawMaterials.length);
         else stock[crop] = 0;
         return name + '已清零';
     }
-    const load = crops.map((_, i) => crop === 'all' || crop === i ? amount : 0);
+    const load = rawMaterials.map((_, i) => crop === 'all' || crop === i ? amount : 0);
     const incoming = g.farm.incoming;
     if (load.some((n, i) => !Number.isSafeInteger(stock[i] + n + incoming[i]))) return '原料数量超限';
     g.factory.deliverSupplies(load);

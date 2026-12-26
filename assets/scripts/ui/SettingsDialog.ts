@@ -23,7 +23,7 @@ export function confirmRestart(dialog: Dialog, completed: number, total: number,
     const { p, hit, close } = dialog;
     const y = frame(dialog, '确认删档重开？', 420);
     p.text('已完成 ' + completed + ' / ' + total + ' 单', 375, y + 115, 28, green);
-    p.text('将清空棋盘、订单、工坊、农庄进度和全部资源', 375, y + 165, 24, ink);
+    p.text('将清空棋盘、订单、工厂、农庄进度和全部资源', 375, y + 165, 24, ink);
     p.text('删除后无法恢复，音乐和音效设置会保留', 375, y + 210, 25, '#a0392c');
     button(p, hit, '取消', 116, y + 248, 236, 74, close);
     button(p, hit, '确认重开', 392, y + 248, 236, 74, confirm, true, 26, 'danger');

@@ -1,679 +1,394 @@
-import { crops } from '../Config';
-import { migrateFactory } from './FactoryLegacy';
-import type { LegacyFactory } from './FactoryLegacy';
+import { flavour, lineLayout, seriesOf } from './WorkshopLayout';
 
-export type Product = 0 | 1 | 2 | 3 | 4 | 5;
-export type Upgrade = 'repair' | 'speed' | 'merge' | 'feed' | 'pack' | 'rank' | 'capacity';
-export type Motor = 'speed' | 'merge' | 'feed' | 'pack';
-export type Device = 'machine' | 'merger' | 'feed' | 'pack' | 'store' | 'repair';
-
-export const PRODUCTS: Product[] = [0, 1, 2, 3, 4, 5];
-export const startingStock = 8;
-export const regularRank = 6;
-export const maxRank = regularRank + 1;
-export const RAW_SLOTS = 16;
-export const OUTPUT_SLOTS = 4;
-export const SPINE_SLOTS = [2, 8, 8] as const;  // near the packer first
-// Each junction merges its two local outputs with the upstream collector.
-// Give every active flavour a turn when all three approaches are saturated.
-const ROTATION = [[0, 2, 2, 1, 2, 2], [0, 2, 1, 2], [0, 1]];
-const EPS = 1e-8;
-// Even if every position belonged to one flavour, the next raw piece
-// cannot overbook a warehouse with more than this many remaining slots.
-const MAX_OUTPUT = OUTPUT_SLOTS + SPINE_SLOTS.reduce<number>((a, b) => a + b, 0) + 2; // chamber + packer
-const MAX_WIP = RAW_SLOTS + MAX_OUTPUT + 3; // feeding, fed, cooking
-
-export function ingredients(rank: number) { return 2 ** (rank - 1); }
-export function displaySeconds(n: number) { return Math.round(n * 100) / 100; }
-
-// Feed and cook one base piece. A single chamber cycle consumes 2^(rank-1)
-// pieces and produces one item. The packer works on one such item per turn.
-// Old motor ratings are only used to recover elapsed work in version 5 saves.
-const V5_RATES = {
-    speed: [30, 54, 76, 105, 144, 195, 260, 340, 440, 565, 720, 900],
-    merge: [34, 84, 116, 160, 220, 300, 415, 565, 760, 960],
-    feed: [120, 168, 234, 324, 444, 600, 810, 1080, 1440, 1920, 2550, 3400, 4600],
-    pack: [30, 90, 108, 130, 156, 190, 240, 308, 396, 510, 660, 856, 1110, 1440],
+export type Upgrade = 'speed' | 'click';
+export type Job = { id: number; rank: number; progress: number };
+export type Unit = { speed: number; click: number; queued: number; job?: Job };
+export type Parcel = { id: number; rank: number; distance: number };
+// Only live simulation calls attach observers. A producer waiting for space
+// has not released a parcel, and a packer taking in a parcel has not deposited it.
+export type FactoryEvents = {
+    release(item: Parcel): void;
+    deposit(source: number): void;
 };
-// Whole units per minute. A new line starts below its merger so its first speedup helps.
-const RATES = {
-    speed: [5, 10, 15, 20, 25, 35, 50, 65, 85, 110, 140, 180],
-    merge: [6, 16, 22, 30, 40, 60, 80, 110, 150, 190],
-    feed: [24, 30, 45, 60, 80, 120, 160, 210, 280, 380, 500, 660, 900],
-    pack: [6, 15, 20, 25, 30, 35, 45, 60, 75, 100, 130, 170, 220, 280],
-    rawBelt: 1, outputBelt: 1, spine: 1,
-};
-const CAPACITY = [64, 128, 256, 512, 1024];
-const REPAIR = [0, 1000, 12000, 42000, 105000, 220000];
-const RANK_PRICES = [1000, 3000, 8000, 16000, 32000, 64000];
-const PRICES: Record<Exclude<Upgrade, 'repair' | 'rank'>, number[]> = {
-    speed: [1000, 1600, 2400, 3800, 6000, 9500, 15000, 22000, 33000, 48000, 72000],
-    merge: [1200, 2500, 4500, 7800, 13000, 20000, 32000, 51000, 80000],
-    feed: [3000, 4800, 7200, 10500, 16000, 24000, 36000, 54000, 80000, 120000, 180000, 270000],
-    pack: [3000, 3600, 5500, 8000, 12000, 18000, 27000, 40000, 60000, 90000, 135000, 200000, 300000],
-    capacity: [3500, 14000, 45000, 120000],
-};
-
-export interface Timer { left: number; duration: number }
-export interface Piece extends Timer { product: Product; rank: number }
-export type PackedItem = { job: Piece; added: number; secondsAgo: number };
-export interface ProductionLine {
-    open: boolean;
-    stock: number;
-    rank: number;
-    speed: number;
-    mergeSpeed: number;
-    capacityLevel: number;
-    // A single input position lets the shared feeder work in parallel.
-    fed: boolean;
-    cooking?: Timer;
-    // Conveyor coordinates count slots remaining, front first. Downstream
-    // pieces may stop at zero, those behind keep a one-slot gap.
-    raw: number[];
-    stored: number;
-    merging?: Piece;
-    output: Piece[];
-    // First-grade units held for the last old item, including any unpaired stock.
-    settled: number;
-}
-export interface FactoryState {
-    version: 6;
-    // On-hand supplies at the farm dock, in region order. A dispatched pair has already been paid for.
+export type FactorySave = {
+    stage: number;
+    open: boolean[];
     supplies: number[];
-    products: ProductionLine[];
-    feed: number;
-    pack: number;
-    nextFeed: Product;
-    spine: Piece[][];
-    turns: number[];
-    feeding?: Piece;
-    packing?: Piece;
-}
-type FactoryV5 = Omit<FactoryState, 'version'> & { version: 5; freePlay?: true };
-export type FactorySave = FactoryState | FactoryV5 | LegacyFactory;
+    genes: number[];
+    stock: number[][];
+    units: Unit[];
+    lanes: Parcel[][];
+    // Next turn in each junction's rotation, for each series.
+    turns: number[][];
+};
 
-function line(p: Product): ProductionLine {
-    return { open: p === 0, stock: !p ? startingStock : 0, rank: 1, speed: 0,
-        mergeSpeed: 0, capacityLevel: 0, fed: false, cooking: undefined, merging: undefined,
-        raw: [], stored: 0, output: [], settled: 0 };
-}
+export const spacing = 48;
+export const capacity = 100;
+export const maxSpeed = 10;
+export const maxClick = 8;
+export const maxGene = 6;
 
-function integer(n: number, min: number, max: number) {
-    return Number.isInteger(n) && n >= min && n <= max;
-}
+const EPS = 1e-8;
+const machines = 14;
+const pack = 14;
+const belt = 16;
+const devices = 18;
+const flavours = 6;
+const seriesIds = [0, 1];
+// Price tiers in machine-id order. The second base machine unlocks
+// between the third popcorn flavour and the first rice cake.
+const openingOrder = [0, 2.5, 0, 1, 2, 4, 7, 10, 3, 5, 6, 8, 9, 11, 0, 3, 0, 3];
 
-function isFull(w: ProductionLine) { return w.stock >= CAPACITY[w.capacityLevel]; }
+const count = (n: number, max = Number.MAX_SAFE_INTEGER) => Number.isSafeInteger(n) && n >= 0 && n <= max;
+const list = (arr: unknown, n: number) => Array.isArray(arr) && arr.length === n;
+const zeros = (n: number): number[] => Array(n).fill(0);
 
-function piece(product: Product, rank: number, duration: number): Piece {
-    return { product, rank, duration, left: duration };
-}
-
-// An upgrade can happen mid-cycle. Accept any previously purchased motor tier.
-function cycleSetting(t: Timer, rates: number[], level: number, stopped = false) {
-    if (!t || !Number.isFinite(t.duration) || !Number.isFinite(t.left) || t.left > t.duration + EPS ||
-        (stopped ? t.left < 0 : t.left <= 0)) return;
-    for (let tier = 0; tier <= level; tier++) {
-        if (Math.abs(t.duration - 60 / rates[tier]) < EPS) return { tier };
-    }
+export function recipe(id: number): number[] {
+    if (!count(id, machines - 1)) return [];
+    return id < 2 ? [id] : [8 + seriesOf(id), 2 + flavour(id)];
 }
 
-function conveyor(slots: number, queue: number[]) {
-    return queue.length <= slots && queue.every((n, i) => Number.isFinite(n) &&
-        n >= 0 && n >= i - EPS && n <= slots + EPS && (!i || n >= queue[i - 1] + 1 - EPS));
+function fresh(): FactorySave {
+    return {
+        stage: 0, open: Array(devices).fill(false), supplies: zeros(10), genes: Array(flavours).fill(1),
+        stock: Array.from({ length: machines }, () => zeros(maxGene)),
+        units: Array.from({ length: devices }, () => ({ speed: 0, click: 0, queued: 0 })),
+        lanes: [[], []], turns: [zeros(flavours), zeros(flavours)],
+    };
 }
 
-/** The same event clock is used for live play, offline time, delivery rewards and forecasts. */
+type Junction = { distance: number; key: number; cycle: number[] };
+
+// Opposite machines can have the same port. Each local machine gets a turn,
+// and the upstream queue gets one turn for each flavour it carries.
+function route(stage: number, series: number) {
+    const { length, ports } = lineLayout(stage, series);
+    // Creator's array-spread transform treats Set as a single item, so dedupe
+    // the six physical ports directly, without an iterable conversion.
+    const distances = ports.filter((d, i) => d >= 0 && ports.indexOf(d) === i).sort((a, b) => a - b);
+    const junctions: Junction[] = distances.map(distance => {
+        const first = 2 + series * flavours;
+        const locals = ports.map((d, i) => d === distance ? first + i : -1).filter(id => id >= 0);
+        const through = ports.filter(d => d > distance).length;
+        const cycle: number[] = [];
+        for (let i = 0; i < locals.length; ++i) {
+            cycle.push(locals[i]);
+            const n = Math.floor((i + 1) * through / locals.length) - Math.floor(i * through / locals.length);
+            for (let j = 0; j < n; ++j) cycle.push(-1);
+        }
+        return { distance, key: flavour(locals[0]), cycle };
+    });
+    return { length, ports, junctions };
+}
+const routes = (stage: number) => seriesIds.map(series => route(stage, series));
+
 export class Factory {
-    readonly state: FactoryState;
-    readonly lineRefund: number = 0;
-    // Session-only FIFO counters let the view follow the original backlog
-    // without tagging or persisting every individual raw ingredient.
-    readonly intakes = PRODUCTS.map(() => 0);
-    onPacked?: (product: Product, rank: number) => void;
+    readonly state: FactorySave;
+    private paths: ReturnType<typeof routes>;
 
-    constructor(saved?: FactorySave | null) {
-        if (saved?.version === 5 || saved?.version === 6) {
-            const { freePlay, souvenirs, ...state } = JSON.parse(JSON.stringify(saved));
-            this.state = { ...state, version: 6,
-                supplies: state.supplies === undefined ? this.openingSupplies() : state.supplies };
-            for (const w of state.products) {
-                delete w.originalParts;
-                delete w.chanceLevel;
-                delete w.materials;
-                delete w.legacyOverflow;
-            }
-            const savedRates = saved.version === 5 && freePlay === undefined ? V5_RATES : RATES;
-            if ((freePlay !== undefined && freePlay !== true) || !this.isValid(savedRates))
-                throw new Error('工坊存档无效');
-            if (savedRates !== RATES) this.restoreTimers(savedRates);
-            // Restore a stable shape for hot scheduler fields that JSON omits.
-            this.state.feeding ??= undefined;
-            this.state.packing ??= undefined;
-            for (const w of this.state.products) {
-                w.cooking ??= undefined;
-                w.merging ??= undefined;
-            }
-            return;
-        }
-        this.state = {
-            version: 6, supplies: this.openingSupplies(), products: PRODUCTS.map(line), feed: 0, pack: 0, nextFeed: 0, feeding: undefined, packing: undefined,
-            spine: SPINE_SLOTS.map(() => []), turns: SPINE_SLOTS.map(() => 0),
-        };
-        if (saved != null) {
-            const old = migrateFactory(saved);
-            this.lineRefund = old.refund;
-            this.state.feed = old.feed;
-            this.state.pack = old.pack;
-            this.state.nextFeed = saved.nextFeed;
-            this.state.turns[Math.floor(saved.nextPack / 2)] = ROTATION[Math.floor(saved.nextPack / 2)].indexOf(saved.nextPack % 2);
-            old.products.forEach((w, p) => {
-                Object.assign(this.state.products[p], w);
-                delete (this.state.products[p] as {originalParts?: boolean}).originalParts;
-            });
-        }
-        this.schedule();
+    constructor(saved?: FactorySave) {
+        const s = this.state = saved === undefined ? fresh() : JSON.parse(JSON.stringify(saved)) as FactorySave;
+        if (!s || !count(s.stage, 3)) throw Error('工厂阶段无效');
+        this.paths = routes(s.stage);
+        if (saved && !this.valid()) throw Error('工厂存档无效');
+        if (saved) this.schedule();
     }
 
-    private openingSupplies() { return crops.map(() => 0); }
-
-    deliverSupplies(load: readonly number[]) {
-        const stock = this.state.supplies;
-        if (load.length !== crops.length || !crops.every((_, i) => integer(load[i], 0, Number.MAX_SAFE_INTEGER - stock[i])))
-            throw Error('原料交接数量无效');
-        load.forEach((n, i) => stock[i] += n);
-        this.feed();
-    }
-
-    shortage(p: Product) {
-        const {supplies, products} = this.state;
-        if (!products[p].open || isFull(products[p])) return '';
-        return [0, p+1].filter(i => !supplies[i]).map(i => crops[i]).join('、');
-    }
-
-    // Preserve elapsed progress across changes to the motor ratings.
-    private restoreTimers(savedRates: Record<Motor, number[]>) {
+    build(id: number) {
         const s = this.state;
-        const retime = (job: Timer | undefined, device: Motor, level: number) => {
-            if (!job) return;
-            const setting = cycleSetting(job, savedRates[device], level, device === 'merge');
-            if (!setting) throw new Error('工坊存档无效');
-            const duration = 60 / RATES[device][setting.tier];
-            job.left = Math.min(1, job.left / job.duration) * duration;
-            job.duration = duration;
-        };
-        retime(s.feeding, 'feed', s.feed);
-        retime(s.packing, 'pack', s.pack);
-        for (const w of s.products) {
-            retime(w.cooking, 'speed', w.speed);
-            retime(w.merging, 'merge', w.mergeSpeed);
+        if (!count(id, machines - 1) || s.open[id]) return false;
+        if (id >= 2) {
+            const series = seriesOf(id);
+            if (!(this.paths[series].ports[flavour(id)] >= 0)) return false;
+            s.open[pack + series] = s.open[belt + series] = true;
         }
-    }
-
-    rate(p: Product, device: Motor, plus = 0) {
-        const s = this.state, w = s.products[p];
-        const rates = RATES;
-        switch (device) {
-            case 'speed': return rates.speed[w.speed + plus];
-            case 'merge': return rates.merge[w.mergeSpeed + plus];
-            case 'feed': return rates.feed[s.feed + plus];
-            case 'pack': return rates.pack[s.pack + plus];
-        }
-    }
-
-    // Belts are geared to their upstream motor. Changing the gearing changes
-    // velocity, not position, and never adds items or queue slots.
-    private rawVelocity(w: ProductionLine) {
-        return Math.max(RATES.rawBelt, RATES.speed[w.speed] / 30);
-    }
-    private outputVelocity(w: ProductionLine) {
-        return Math.max(RATES.outputBelt, RATES.merge[w.mergeSpeed] / 30);
-    }
-
-    private spineVelocity() { return Math.max(RATES.spine, this.rate(0, 'pack') / 30); }
-
-    hasOldOutput(p: Product) {
-        const { products, packing } = this.state, w = products[p];
-        return !!(packing?.product === p && packing.rank < w.rank ||
-            this.state.spine.some(belt => belt.some(a => a.product === p && a.rank < w.rank)) ||
-            w.merging && w.merging.rank < w.rank || w.output.length && w.output[0].rank < w.rank);
-    }
-
-    // An item has a fixed grade from the start of its chamber cycle.
-    private outputUnits(p: Product) {
-        const { products, packing } = this.state, w = products[p];
-        let made = w.settled;
-        if (packing?.product === p) made += ingredients(packing.rank);
-        for (const belt of this.state.spine)
-            for (const item of belt) if (item.product === p) made += ingredients(item.rank);
-        if (w.merging) made += ingredients(w.merging.rank);
-        for (const item of w.output) made += ingredients(item.rank);
-        return made;
-    }
-
-    // Whole pairs are available immediately. Until the last old item arrives,
-    // keep the odd unit at its original value even across further promotions.
-    promotion(p: Product) {
-        const w = this.state.products[p], made = this.outputUnits(p);
-        if (!made) return { stock: Math.ceil(w.stock / 2), settled: 0, pending: 0 };
-        const remainder = (w.stock % 2) * ingredients(w.rank);
-        return {
-            stock: Math.floor(w.stock / 2),
-            settled: w.settled + remainder,
-            pending: Math.ceil((made + remainder) / ingredients(w.rank + 1)),
-        };
-    }
-
-    // Reserve one finished slot as soon as the first ingredient is fed.
-    // A partial recipe can ALWAYS request its remaining ingredients, even
-    // when that slot is the last one. Old output rounds together only once.
-    private reserved(p: Product, extra = 0) {
-        const { products, feeding } = this.state, w = products[p];
-        const recipe = ingredients(w.rank);
-        const raw = w.raw.length + w.stored + Number(w.fed) + Number(!!w.cooking)
-            + Number(feeding?.product === p) + extra;
-        return Math.ceil(this.outputUnits(p) / recipe) + Math.ceil(raw / recipe);
-    }
-
-    private wantsFeed(p: Product) {
-        const w = this.state.products[p];
-        if (!this.state.supplies[0] || !this.state.supplies[p+1] || !w.open || w.fed || this.state.feeding?.product === p || w.raw.length >= RAW_SLOTS) return false;
-        const left = CAPACITY[w.capacityLevel] - w.stock;
-        return (!w.settled && left >= MAX_WIP) || (left > 0 && this.reserved(p, 1) <= left);
-    }
-
-    private isValid(rates: Record<Motor, number[]>) {
-        const s = this.state;
-        if (!Array.isArray(s.supplies) || s.supplies.length !== crops.length || !crops.every((_, i) => integer(s.supplies[i], 0, Number.MAX_SAFE_INTEGER)) ||
-            !Array.isArray(s.products) || s.products.length !== PRODUCTS.length ||
-            !integer(s.feed, 0, rates.feed.length - 1) || !integer(s.pack, 0, rates.pack.length - 1) ||
-            !PRODUCTS.includes(s.nextFeed) ||
-            !Array.isArray(s.spine) || s.spine.length !== SPINE_SLOTS.length ||
-            !Array.isArray(s.turns) || s.turns.length !== SPINE_SLOTS.length) return false;
-        const validShared = (job: Piece | undefined, device: 'feed' | 'pack') => job === undefined ||
-            !!job && PRODUCTS.includes(job.product) && s.products[job.product]?.open &&
-            integer(job.rank, 1, device === 'feed' ? 1 : s.products[job.product].rank) &&
-            cycleSetting(job, rates[device], s[device]);
-        if (!validShared(s.feeding, 'feed') || !validShared(s.packing, 'pack')) return false;
-
-        for (const [i, slots] of SPINE_SLOTS.entries()) {
-            const belt = s.spine[i];
-            if (!Array.isArray(belt) || !conveyor(slots, belt.map(j => j?.left)) ||
-                !integer(s.turns[i], 0, ROTATION[i].length - 1)) return false;
-            if (i > 0 && belt[0]?.left <= EPS && this.canJoin(i - 1)) return false;
-            for (const j of belt) if (!PRODUCTS.includes(j.product) || j.product < i * 2 ||
-                !s.products[j.product]?.open || j.duration !== slots || !integer(j.rank, 1, s.products[j.product].rank)) return false;
-        }
-        if (!s.packing && s.spine[0][0]?.left <= EPS) return false;
-        for (const p of PRODUCTS) {
-            const w = s.products[p];
-            if (!w || typeof w.open !== 'boolean' || (p === 0 && !w.open) ||
-                p && w.open && !s.products[p - 1].open ||
-                !integer(w.rank, 1, maxRank) || !integer(w.speed, 0, rates.speed.length - 1) ||
-                !integer(w.mergeSpeed, 0, rates.merge.length - 1) ||
-                !integer(w.capacityLevel, 0, CAPACITY.length - 1) ||
-                !integer(w.stock, 0, CAPACITY[w.capacityLevel]) ||
-                typeof w.fed !== 'boolean' || w.fed && s.feeding?.product === p ||
-                !Array.isArray(w.raw) || !conveyor(RAW_SLOTS, w.raw) ||
-                !Array.isArray(w.output) || !conveyor(OUTPUT_SLOTS, w.output.map(a => a?.left)) ||
-                !integer(w.stored, 0, ingredients(w.rank) - 1) ||
-                !integer(w.settled, 0, MAX_OUTPUT * ingredients(w.rank))) return false;
-            if (!w.open && (w.rank !== 1 || w.stock || w.capacityLevel || w.speed || w.mergeSpeed ||
-                w.fed || w.cooking || w.merging || w.raw.length || w.output.length || w.settled)) return false;
-            if (w.cooking !== undefined && (!cycleSetting(w.cooking, rates.speed, w.speed) || w.raw.length >= RAW_SLOTS)) return false;
-            if (w.merging !== undefined && (!cycleSetting(w.merging, rates.merge, w.mergeSpeed, true) ||
-                w.merging.product !== p || !integer(w.merging.rank, 1, w.rank) || w.stored ||
-                (!w.merging.left && w.output.length < OUTPUT_SLOTS))) return false;
-            let rank = s.packing?.product === p ? s.packing.rank : 1;
-            for (const belt of s.spine) for (const item of belt) if (item.product === p) {
-                if (item.rank < rank) return false;
-                rank = item.rank;
-            }
-            for (const item of w.output) {
-                if (item.product !== p || !integer(item.rank, rank, w.rank) || item.duration !== OUTPUT_SLOTS) return false;
-                rank = item.rank;
-            }
-            if (w.merging && w.merging.rank < rank) return false;
-            const left = CAPACITY[w.capacityLevel] - w.stock - this.reserved(p);
-            if (w.settled && !this.hasOldOutput(p) || left < 0) return false;
-            if (!s.feeding && this.wantsFeed(p) || this.canJoin(Math.floor(p / 2)) && w.output[0]?.left <= EPS ||
-                w.fed && !w.cooking && w.raw.length < RAW_SLOTS || !w.merging && w.raw[0] <= EPS) return false;
-        }
+        s.open[id] = true;
         return true;
     }
 
-    private feed() {
+    expand(stage: number) {
         const s = this.state;
-        if (s.feeding) return;
-        for (let n = 0; n < PRODUCTS.length; n++) {
-            const p = PRODUCTS[(s.nextFeed + n) % PRODUCTS.length];
-            if (!this.wantsFeed(p)) continue;
-            // Reserve both inputs together. A stalled flavour cannot hold up the shared corn queue.
-            s.supplies[0]--;
-            s.supplies[p+1]--;
-            s.feeding = piece(p, 1, 60 / this.rate(p, 'feed'));
-            s.nextFeed = PRODUCTS[(p + 1) % PRODUCTS.length];
-            return;
+        if (!count(stage, 3) || stage <= s.stage) return;
+        const next = routes(stage);
+        for (const series of seriesIds) {
+            const path = next[series], old = this.paths[series], lane = s.lanes[series];
+            if ((lane.length - 1) * spacing > path.length + EPS) throw Error('新传送带空间不足');
+            // Reproject individual journeys first. A short new route can no longer
+            // fit all its cargo, so let that queue back up along the common belt.
+            for (const parcel of lane) {
+                const i = flavour(parcel.id);
+                parcel.distance *= path.ports[i] / old.ports[i];
+            }
+            lane.sort((a, b) => a.distance - b.distance);
+            let min = 0;
+            for (let i = 0; i < lane.length; ++i) {
+                const max = path.length - (lane.length - i - 1) * spacing;
+                lane[i].distance = Math.max(min, Math.min(lane[i].distance, max));
+                min = lane[i].distance + spacing;
+            }
+            s.turns[series].fill(0);
         }
-    }
-
-    private canJoin(i: number) {
-        const belt = this.state.spine[i], slots = SPINE_SLOTS[i];
-        return belt.length < slots && (!belt.length || belt[belt.length - 1].left <= slots - 1 + EPS);
-    }
-
-    private collectOutput() {
-        const { spine, turns, products } = this.state;
-        if (!this.state.packing && spine[0][0]?.left <= EPS) {
-            const item = spine[0].shift()!;
-            item.left = item.duration = 60 / this.rate(item.product, 'pack');
-            this.state.packing = item;
-        }
-        for (let i = 0; i < spine.length; ++i) {
-            if (!this.canJoin(i)) continue;
-            const cycle = ROTATION[i];
-            if (!(products[2 * i].output[0]?.left <= EPS || products[2 * i + 1].output[0]?.left <= EPS ||
-                spine[i + 1]?.[0]?.left <= EPS)) continue;
-            for (let n = 0; n < cycle.length; ++n) {
-                const j = (turns[i] + n) % cycle.length, src = cycle[j];
-                const queue = src === 2 ? spine[i + 1] : products[2 * i + src].output;
-                if (!queue.length || queue[0].left > EPS) continue;
-                const item = queue.shift()!;
-                item.left = item.duration = SPINE_SLOTS[i];
-                spine[i].push(item);
-                turns[i] = (j + 1) % cycle.length;
-                break;
-            }
-        }
-    }
-
-    // Work backwards from the outlet so a single event can release a blocked
-    // merger, let it accept one ingredient and restart the cooker immediately.
-    private schedule() {
-        this.collectOutput();
-        for (const p of PRODUCTS) {
-            const w = this.state.products[p];
-            if (!w.open) break;
-            if (w.merging && w.merging.left <= EPS && w.output.length < OUTPUT_SLOTS) {
-                const item = w.merging;
-                item.duration = item.left = OUTPUT_SLOTS;
-                w.output.push(item);
-                w.merging = undefined;
-            }
-            if (!w.merging && w.raw[0] <= EPS) {
-                w.raw.shift();
-                ++this.intakes[p];
-                if (++w.stored === ingredients(w.rank)) {
-                    w.merging = piece(p, w.rank, 60 / this.rate(p, 'merge'));
-                    w.stored = 0;
-                }
-            }
-            if (w.fed && !w.cooking && w.raw.length < RAW_SLOTS) {
-                w.fed = false;
-                const duration = 60 / this.rate(p, 'speed');
-                w.cooking = { left: duration, duration };
-            }
-        }
-        if (!this.state.feeding) this.feed();
-    }
-
-    get idle() { return this.nextEvent() === Infinity; }
-
-    private nextEvent() {
-        const s = this.state;
-        let dt = Math.min(s.feeding?.left ?? Infinity, s.packing?.left ?? Infinity);
-        const velocity = this.spineVelocity();
-        for (let i = 0; i < s.spine.length; ++i) {
-            const belt = s.spine[i];
-            if (belt[0]?.left > EPS) dt = Math.min(dt, belt[0].left / velocity);
-            if (belt.length && belt.length < SPINE_SLOTS[i]) {
-                const clearance = belt[belt.length - 1].left - SPINE_SLOTS[i] + 1;
-                if (clearance > EPS) dt = Math.min(dt, clearance / velocity);
-            }
-        }
-        for (const w of s.products) {
-            if (!w.open) break;
-            if (w.cooking) dt = Math.min(dt, w.cooking.left);
-            if (w.merging) {
-                if (w.merging.left) dt = Math.min(dt, w.merging.left);
-            } else if (w.raw.length) dt = Math.min(dt, w.raw[0] / this.rawVelocity(w));
-            if (w.output[0]?.left > EPS) dt = Math.min(dt, w.output[0].left / this.outputVelocity(w));
-        }
-        return dt;
-    }
-
-    private deposit(item: Piece) {
-        const p = item.product, w = this.state.products[p];
-        let added = 1;
-        if (item.rank < w.rank) {
-            w.settled += ingredients(item.rank);
-            added = 0;
-            if (!this.hasOldOutput(p)) {
-                added = Math.ceil(w.settled / ingredients(w.rank));
-                w.settled = 0;
-            }
-        }
-        w.stock += added;
-        this.onPacked?.(p, item.rank);
-        return added;
-    }
-
-    advance(seconds: number, packed?: PackedItem[]): void {
-        if (!Number.isFinite(seconds) || seconds <= 0) return;
-        const s = this.state;
-        while (seconds > 0) {
-            const next = this.nextEvent();
-            if (next === Infinity) return;
-            const dt = Math.min(next, seconds);
-            seconds -= dt;
-            const travel = dt * this.spineVelocity();
-            for (const belt of s.spine) {
-                for (let i = 0; i < belt.length; i++) belt[i].left = Math.max(i, belt[i].left - travel);
-            }
-            for (const w of s.products) {
-                if (!w.open) break;
-                if (w.raw.length) {
-                    const distance = dt * this.rawVelocity(w);
-                    for (let i = 0; i < w.raw.length; ++i) w.raw[i] = Math.max(i, w.raw[i] - distance);
-                }
-                if (w.output.length) {
-                    const distance = dt * this.outputVelocity(w);
-                    for (let i = 0; i < w.output.length; ++i)
-                        w.output[i].left = Math.max(i, w.output[i].left - distance);
-                }
-                if (w.cooking && (w.cooking.left -= dt) <= EPS) {
-                    w.raw.push(RAW_SLOTS);
-                    w.cooking = undefined;
-                }
-                if (w.merging && (w.merging.left -= dt) <= EPS) w.merging.left = 0;
-            }
-            if (s.feeding && (s.feeding.left -= dt) <= EPS) {
-                s.products[s.feeding.product].fed = true;
-                s.feeding = undefined;
-            }
-            if (s.packing && (s.packing.left -= dt) <= EPS) {
-                const job = s.packing;
-                s.packing = undefined;
-                job.left = 0;
-                const added = this.deposit(job);
-                packed?.push({ job, added, secondsAgo: seconds });
-            }
-            this.schedule();
-        }
+        this.paths = next;
+        s.stage = stage;
+        this.schedule();
     }
 
     get totalStock(): number {
-        return this.state.products.reduce((sum, w) => sum + w.stock, 0);
+        return this.state.stock.reduce((sum, row) => row.reduce((n, qty) => n + qty, sum), 0);
     }
 
-    // A last pair can be in transit even though the farm bins already read zero.
-    // Count the whole in-flight batch before telling the player to leave the board.
-    private mayFinish(p: Product) {
-        const s=this.state, w=s.products[p];
-        if (!w.open || isFull(w)) return false;
-        if (w.merging || w.output.length || s.packing?.product===p ||
-            s.spine.some(belt=>belt.some(a=>a.product===p))) return true;
-        const pieces = w.stored + w.raw.length + Number(w.fed) + Number(!!w.cooking) +
-            Number(s.feeding?.product===p) + Math.min(s.supplies[0],s.supplies[p+1]);
-        return pieces >= ingredients(w.rank);
+    dispatch(id?: number) {
+        let sent = 0;
+        this.state.stock.forEach((row, i) => {
+            if (id !== undefined && i !== id) return;
+            for (const qty of row) sent += qty;
+            row.fill(0);
+        });
+        return sent;
     }
 
-    nextArrival(product?: Product): number | null {
-        if (product !== undefined ? !this.mayFinish(product) : !PRODUCTS.some(p=>this.mayFinish(p))) return null;
-        const preview = new Factory(this.state);
-        const stock = () => product === undefined ? preview.totalStock : preview.state.products[product].stock;
-        const initial = stock();
-        let seconds = 0;
-        while (stock() === initial) {
-            if (product !== undefined && !preview.mayFinish(product)) return null;
-            const dt = preview.nextEvent();
-            if (dt === Infinity) return null;
-            preview.advance(dt);
-            seconds += dt;
-        }
-        return seconds;
+    maxFill(id: number) {
+        const s = this.state;
+        if (!count(id, machines - 1) || !s.open[id]) return 0;
+        const unit = s.units[id];
+        const space = capacity - unit.queued - Number(!!unit.job);
+        return Math.min(space, ...recipe(id).map(i => s.supplies[i]));
     }
 
-    take(p: Product): boolean {
-        const w = this.state.products[p];
-        if (!w.stock) return false;
-        --w.stock;
-        this.schedule();
+    fill(id: number, n: number) {
+        if (!count(n, this.maxFill(id)) || !n) return false;
+        for (const i of recipe(id)) this.state.supplies[i] -= n;
+        this.state.units[id].queued += n;
+        this.start(id);
         return true;
     }
 
-    // A queue remains a queue while its packed-together pieces move one
-    // position forward. Ignore isolated items passing the end of a belt.
-    private queued(belt: number[] | Piece[]) {
-        const left = (i: number) => {
-            const value = belt[i];
-            return typeof value === 'number' ? value : value.left;
-        };
-        if (!belt.length || left(0) > 1 + EPS) return 0;
-        const head = left(0);
-        let n = 1;
-        while (n < belt.length && left(n) <= head + n + EPS) ++n;
-        return n === 1 && head > EPS ? 0 : n;
+    refund(id: number, n: number) {
+        const s = this.state;
+        if (!count(id, machines - 1) || !s.open[id] || !count(n, s.units[id].queued) || !n) return false;
+        for (const i of recipe(id)) s.supplies[i] += n;
+        s.units[id].queued -= n;
+        return true;
     }
 
-    /** Actual queues, including the occupied chamber at a blocked outlet. */
-    queuedForPack() {
-        const waiting: Piece[] = [];
-        for (const belt of this.state.spine) waiting.push(...belt.slice(0, this.queued(belt)));
-        for (const w of this.state.products) {
-            if (!w.open) break;
-            waiting.push(...w.output.slice(0, this.queued(w.output)));
-            if (w.merging?.left === 0) waiting.push(w.merging);
+    // Seconds per job, except belt speed in world units per second.
+    // Upgrades preserve both a job's completed fraction and a parcel's position.
+    rate(id: number, plus = 0) {
+        const factor = 1.25 ** Math.min(maxSpeed, this.state.units[id].speed + plus);
+        if (id >= belt) return 90 * factor;
+        const period = id >= pack ? 1.2 : id < 2 ? 1.5 + .3 * id : 5 + .5 * openingOrder[id];
+        return period / factor;
+    }
+
+    clickRate(id: number, plus = 0) {
+        if (id >= belt) return 0;
+        return (10 + 5 * Math.min(maxClick, this.state.units[id].click + plus)) / 100;
+    }
+
+    cost(id: number, k: Upgrade) {
+        if (!count(id, devices - 1) || k !== 'speed' && k !== 'click' || id >= belt && k === 'click')
+            return Infinity;
+        const level = this.state.units[id][k];
+        if (level >= (k === 'speed' ? maxSpeed : maxClick)) return Infinity;
+        const base = 100 + openingOrder[id] * 30;
+        return Math.round(base * 1.3 ** level * 1.08 ** (level * (level - 1) / 2) / 10) * 10;
+    }
+
+    apply(id: number, k: Upgrade) {
+        if (!this.state.open[id] || !Number.isFinite(this.cost(id, k))) return false;
+        ++this.state.units[id][k];
+        return true;
+    }
+
+    boost(id: number, events?: FactoryEvents) {
+        const job = this.state.units[id]?.job;
+        if (!job || job.progress >= 1) return false;
+        job.progress += this.clickRate(id);
+        this.schedule(events);
+        return true;
+    }
+
+    private start(id: number) {
+        const s = this.state, unit = s.units[id];
+        if (unit.job || !unit.queued) return;
+        --unit.queued;
+        unit.job = { id, rank: id < 2 ? 1 : s.genes[flavour(id)], progress: 0 };
+    }
+
+    private choice(series: number, junction: Junction, incoming: boolean) {
+        const { cycle, key } = junction, { turns, units } = this.state;
+        for (let i = 0; i < cycle.length; ++i) {
+            const index = (turns[series][key] + i) % cycle.length;
+            const id = cycle[index];
+            if (id < 0 ? incoming : units[id].job?.progress === 1) return index;
         }
-        return waiting;
+        return -1;
     }
 
-    sharedStatus(device: 'feed' | 'pack') {
-        const current = device === 'feed' ? this.state.feeding : this.state.packing;
-        if (device === 'pack') return { current, waiting: this.queuedForPack().length };
-        let waiting = 0;
-        for (const p of PRODUCTS) {
-            const w = this.state.products[p];
-            if (!w.open) break;
-            waiting += Number(!w.cooking && this.wantsFeed(p));
+    private release(series: number, junction: Junction, events?: FactoryEvents) {
+        const { lanes, units, turns } = this.state, lane = lanes[series];
+        const { distance, cycle, key } = junction;
+        let index = 0;
+        while (index < lane.length && lane[index].distance <= distance + EPS) ++index;
+        if (index && distance - lane[index - 1].distance < spacing - EPS) return;
+        const gap = index < lane.length ? lane[index].distance - distance : Infinity;
+        if (gap < spacing - EPS) return;
+        const turn = this.choice(series, junction, gap <= spacing + EPS);
+        if (turn < 0 || cycle[turn] < 0) return;
+        const id = cycle[turn], unit = units[id];
+        const item = { id, rank: unit.job!.rank, distance };
+        lane.splice(index, 0, item);
+        turns[series][key] = (turn + 1) % cycle.length;
+        unit.job = undefined;
+        this.start(id);
+        events?.release(item);
+    }
+
+    private schedule(events?: FactoryEvents) {
+        const { lanes, stock, units, supplies } = this.state;
+        for (let id = 0; id < belt; ++id) {
+            const unit = units[id], job = unit.job;
+            if (!job || job.progress < 1 - EPS) continue;
+            if (id >= 2 && id < pack) {
+                // A full exit holds the finished item and stops this producer.
+                job.progress = 1;
+                continue;
+            }
+            if (id < 2) ++supplies[8 + id];
+            else ++stock[job.id][job.rank - 1];
+            unit.job = undefined;
+            if (id < 2) this.start(id);
+            events?.deposit(id);
         }
-        return { current, waiting };
+        for (const series of seriesIds) {
+            const wrapper = units[pack + series], lane = lanes[series];
+            if (!wrapper.job && lane[0]?.distance <= EPS) {
+                const { id, rank } = lane.shift()!;
+                wrapper.job = { id, rank, progress: 0 };
+            }
+            for (const junction of this.paths[series].junctions) this.release(series, junction, events);
+        }
     }
 
-    // Throughput when the raw belt is continuously backed up. The first
-    // ingredient can enter immediately, the rest travel one slot each.
-    private mergeLimitsThroughput(p: Product) {
-        const w = this.state.products[p], n = ingredients(w.rank);
-        const speed = this.rate(p, 'speed');
-        const velocity = this.rawVelocity(w);
-        // Large recipes cannot all be waiting on the 16-slot belt. The tail
-        // has to be cooked and travel the whole length after intake resumes.
-        const refill = n <= RAW_SLOTS ? (n - 1) / velocity :
-            (n - RAW_SLOTS) * 60 / speed + RAW_SLOTS / velocity;
-        const merge = 60 * n / (60 / this.rate(p, 'merge') + refill);
-        return merge < speed;
+    // A passing parcel already inside the clearance zone owns that crossing.
+    // Otherwise, if a local machine is due a turn, stop incoming traffic one
+    // parcel short of the port until the local item can enter safely.
+    private stop(series: number, distance: number, floor: number) {
+        for (const j of this.paths[series].junctions) {
+            const hold = j.distance + spacing;
+            if (hold > distance + EPS) break;
+            if (hold <= floor) continue;
+            const turn = this.choice(series, j, true);
+            if (turn >= 0 && j.cycle[turn] >= 0) floor = hold;
+        }
+        return floor;
     }
 
-    private mergeJam(p: Product, queued: number) {
-        const w = this.state.products[p];
-        if (queued < 3 || w.merging?.left === 0) return false;
-        // Goods already on the belt compress while the door is closed.
-        // Their count can exceed one cycle's output without starving the line.
-        return queued >= RAW_SLOTS || this.mergeLimitsThroughput(p);
-    }
-
-    info(p: Product) {
-        const s = this.state, w = s.products[p], capacity = CAPACITY[w.capacityLevel];
-        const motor = this.rate(p, 'speed'), mergeRate = this.rate(p, 'merge');
-        const full = isFull(w);
-        const rawBlocked = w.raw.length === RAW_SLOTS, rawWaiting = this.queued(w.raw);
-        const packBlocked = w.merging?.left === 0;
-        const phase = !w.open ? '待修复' : full ? '库存已满' : rawBlocked ? '前带已满' :
-            w.cooking ? '加工中' : w.fed ? '已上料' : s.feeding?.product === p ? '供料中' :
-            this.shortage(p) ? '缺' + this.shortage(p) : this.wantsFeed(p) ? '等待供料' : '等待入库';
-        const mergePhase = !w.open ? '待修复' : full ? '库存已满' : packBlocked ? '包装堵塞' :
-            w.merging ? '合成中' : '集料中';
-        return {
-            open: w.open, stock: w.stock, capacity, reserved: this.reserved(p), rank: w.rank,
-            speed: w.speed, motor, processSeconds: 60 / motor, phase, mergePhase,
-            mergeSpeed: w.mergeSpeed, mergeRate, mergeSeconds: 60 / mergeRate,
-            stored: w.merging ? ingredients(w.merging.rank) : w.stored,
-            required: ingredients(w.merging?.rank ?? w.rank),
-            rawWaiting, mergeJam: this.mergeJam(p, rawWaiting), packWaiting: this.queued(w.output),
-            rawBlocked, packBlocked, full,
-            capacityLevel: w.capacityLevel, feed: s.feed, pack: s.pack,
-            feedRate: this.rate(p, 'feed'), packRate: this.rate(p, 'pack'),
-        };
-    }
-
-    quote(p: Product, k: Upgrade) {
-        const s = this.state, w = s.products[p];
-        const levels = { repair: Number(w.open), speed: w.speed, merge: w.mergeSpeed,
-            feed: s.feed, pack: s.pack, rank: w.rank - 1, capacity: w.capacityLevel };
-        const step = levels[k];
-        const curve = k === 'repair' ? undefined : k === 'rank' ? RANK_PRICES : PRICES[k];
-        const max = k === 'repair' ? w.open : !curve || step >= curve.length;
-        const cost = max ? 0 : k === 'repair' ? REPAIR[p] : curve![step];
-        let detail = k === 'repair' ? '已投产' : '已满级';
-        if (!max) {
-            switch (k) {
-                case 'repair': detail = '开工现货 ' + startingStock + ' 件'; break;
-                case 'speed':
-                case 'merge':
-                case 'feed':
-                case 'pack': detail = this.rate(p, k) + ' → ' + this.rate(p, k, 1) + (k === 'merge' ? ' 次/分' : ' 件/分'); break;
-                case 'rank': detail = w.rank + ' → ' + (w.rank + 1) + ' 级'; break;
-                case 'capacity': detail = CAPACITY[step] + ' → ' + CAPACITY[step + 1] + ' 件'; break;
+    // Split only at a real production event or a crossing/clearance boundary.
+    // A jammed queue can sleep until the packer or another machine finishes.
+    private nextEvent() {
+        const { units, lanes } = this.state;
+        let next = Infinity;
+        for (let id = 0; id < belt; ++id) {
+            const job = units[id].job;
+            if (job && job.progress < 1) next = Math.min(next, (1 - job.progress) * this.rate(id));
+        }
+        for (const series of seriesIds) {
+            const speed = this.rate(belt + series);
+            let floor = 0;
+            for (const { distance } of lanes[series]) {
+                floor = this.stop(series, distance, floor);
+                if (distance > floor + EPS) {
+                    let target = floor;
+                    for (const j of this.paths[series].junctions) {
+                        if (distance > j.distance + spacing + EPS) target = Math.max(target, j.distance + spacing);
+                        else if (distance > j.distance + EPS) target = Math.max(target, j.distance);
+                        else if (distance > j.distance - spacing + EPS) target = Math.max(target, j.distance - spacing);
+                        else break;
+                    }
+                    next = Math.min(next, (distance - target) / speed);
+                }
+                floor += spacing;
             }
         }
-        return { cost, max, detail };
+        return next;
     }
 
-    /** The game checks the wallet, seals and board before committing. */
-    apply(p: Product, k: Upgrade): boolean {
-        const w = this.state.products[p];
-        if (!w || this.quote(p, k).max) return false;
-        if (k === 'repair' && !this.state.products[p - 1]?.open) return false;
-        if (!w.open && k !== 'repair' && k !== 'feed' && k !== 'pack') return false;
-        switch (k) {
-            case 'repair':
-                w.open = true;
-                w.stock = startingStock;
-                break;
-            case 'speed': ++w.speed; break;
-            case 'merge': ++w.mergeSpeed; break;
-            case 'feed': ++this.state.feed; break;
-            case 'pack': ++this.state.pack; break;
-            case 'rank': {
-                const projected = this.promotion(p);
-                w.stock = projected.stock;
-                w.settled = projected.settled;
-                ++w.rank;
-                break;
+    private move(series: number, seconds: number) {
+        const { lanes, turns } = this.state;
+        const travel = this.rate(belt + series) * seconds;
+        let floor = 0;
+        for (const parcel of lanes[series]) {
+            const before = parcel.distance;
+            const limit = this.stop(series, before, floor);
+            const after = parcel.distance = Math.min(before, Math.max(limit, before - travel));
+            for (const j of this.paths[series].junctions) {
+                if (before <= j.distance + EPS || after > j.distance + EPS) continue;
+                const turn = this.choice(series, j, true);
+                if (turn >= 0 && j.cycle[turn] < 0)
+                    turns[series][j.key] = (turn + 1) % j.cycle.length;
             }
-            case 'capacity': ++w.capacityLevel; break;
-            default: return false;
+            floor = after + spacing;
         }
-        this.schedule();
+    }
+
+    advance(seconds: number, events?: FactoryEvents) {
+        if (!Number.isFinite(seconds) || seconds <= 0) return;
+        while (seconds > 0) {
+            const next = this.nextEvent();
+            if (!Number.isFinite(next)) break;
+            const dt = Math.min(seconds, next);
+            for (const series of seriesIds) this.move(series, dt);
+            for (let id = 0; id < belt; ++id) {
+                const job = this.state.units[id].job;
+                if (job && job.progress < 1) job.progress += dt / this.rate(id);
+            }
+            seconds -= dt;
+            this.schedule(events);
+        }
+    }
+
+    private valid() {
+        const s = this.state;
+        if (!list(s.open, devices) || !s.open.every(value => typeof value === 'boolean') ||
+            !list(s.units, devices) || !list(s.supplies, 10) || !s.supplies.every(n => count(n)) ||
+            !list(s.genes, flavours) || !s.genes.every(n => count(n, maxGene) && n >= 1) ||
+            !list(s.stock, machines) || !list(s.lanes, 2) || !list(s.turns, 2)) return false;
+        const cargo = (item: Job | Parcel, series: number) => item && count(item.id, machines - 1)
+            && item.id >= 2 && seriesOf(item.id) === series && s.open[item.id]
+            && count(item.rank, s.genes[flavour(item.id)]) && item.rank >= 1;
+        for (let id = 0; id < devices; ++id) {
+            const unit = s.units[id], open = s.open[id];
+            if (!unit || !count(unit.speed, maxSpeed) || !count(unit.click, id < belt ? maxClick : 0) ||
+                !count(unit.queued, id < machines && unit.job ? capacity - 1 : 0) ||
+                !open && (unit.speed || unit.click || unit.queued || unit.job)) return false;
+            if (id < machines) {
+                const row = s.stock[id];
+                if (!list(row, maxGene) || !row.every(n => count(n, id >= 2 && open ? Number.MAX_SAFE_INTEGER : 0)))
+                    return false;
+                if (open && id >= 2 && !(this.paths[seriesOf(id)].ports[flavour(id)] >= 0)) return false;
+            }
+            const job = unit.job;
+            if (job === undefined) continue;
+            if (!job || id >= belt || !Number.isFinite(job.progress) || job.progress < 0 ||
+                job.progress > 1 || job.progress === 1 && (id < 2 || id >= pack)) return false;
+            if (id < machines && job.id !== id) return false;
+            if (id < 2 ? job.rank !== 1 : !cargo(job, seriesOf(id))) return false;
+        }
+        for (const series of seriesIds) {
+            const path = this.paths[series], lane = s.lanes[series], turns = s.turns[series];
+            const start = 2 + series * flavours;
+            const built = s.open.slice(start, start + flavours).some(Boolean);
+            if (s.open[pack + series] !== built || s.open[belt + series] !== built ||
+                !Array.isArray(lane) || !list(turns, flavours) || !turns.every(n => count(n, flavours - 1)) ||
+                path.junctions.some(j => turns[j.key] >= j.cycle.length)) return false;
+            let previous = -spacing;
+            for (const item of lane) {
+                if (!cargo(item, series) || !Number.isFinite(item.distance) || item.distance < 0 ||
+                    item.distance > path.length + EPS || item.distance - previous < spacing - EPS) return false;
+                previous = item.distance;
+            }
+        }
         return true;
     }
 }

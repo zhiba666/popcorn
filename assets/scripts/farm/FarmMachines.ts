@@ -1,230 +1,254 @@
+import type { SkinAtlas } from '../Decor';
 import type { Field } from './Farm';
 import { layout } from './FarmMap';
+import { assemble, type BuildTimes } from './FarmConstruction';
+import { sign } from './FarmControls';
 import { recipe } from './FarmLine';
 import { produce, shadow, spark, sprite } from './FarmSprites';
 import type { Brush } from './FarmSprites';
 
-// Keep the ingredient visible after milling, with a tied cream packet to mark the stage.
-export function packet(p:Brush,i:number,x:number,y:number,w:number) {
-    const left=x-w*.43,top=y-w*.35;
-    p.box(left-2,top-2,w*.86+4,w*.84+4,w*.22,'#86461d');
-    p.box(left,top,w*.86,w*.84,w*.21,'#ffe6a4');
-    p.box(x-w*.31,y-w*.56,w*.62,w*.21,w*.08,'#edb95a');
-    p.box(x-w*.27,y-w*.4,w*.54,w*.12,2,'#b24828');
-    produce(p,i,x,y+w*.06,.72*w);
-}
-function parcel(p:Brush,x:number,y:number) {
-    p.box(x-33,y-52,66,54,6,'#813e18');
-    p.box(x-29,y-48,58,46,3,'#df8439');
-    p.box(x-29,y-48,58,19,3,'#ffcc74');
-    p.box(x-7,y-48,14,32,2,'#fff1c9');
-    p.box(x+9,y-13,14,5,2,'#9c5223');
+const page = 'production-line';
+export const machineArt: SkinAtlas = {
+    cropMill: { page, rect: [84, 15, 468, 489] },
+    boxPress: { page, rect: [603, 6, 489, 492] },
+    conveyor: { page, rect: [21, 576, 597, 165] },
+    linenBag: { page, rect: [630, 510, 234, 243] },
+    carton: { page, rect: [885, 540, 246, 207] },
+    // Fixed cuts keep the sprite cache bounded at every production speed.
+    hopperRim: { page, rect: [193, 74, 254, 73] },
+    beltSlats: { page, rect: [112, 598, 412, 51] },
+    pressBay: { page, rect: [730, 251, 234, 73] },
+    pressShaft: { page, rect: [810, 179, 77, 12] },
+    pressJaw: { page, rect: [739, 175, 219, 75] },
+    cartonTray: { page, rect: [885, 646, 246, 101] },
+    cartonFlap: { page, rect: [885, 540, 94, 106] },
+    cartonSeal: { page, rect: [979, 540, 56, 106] },
+};
+
+export type MachineMotion = { milled: number; fed: number; packed: number };
+const still: MachineMotion = { milled: Infinity, fed: Infinity, packed: Infinity };
+
+function ease(t: number, start: number, end: number) {
+    const u = Math.min(1, Math.max(0, (t - start) / (end - start)));
+    return u * u * (3 - 2 * u);
 }
 
-function meter(p:Brush,x:number,y:number,label:string,progress:number,full=false) {
-    p.box(x-95,y-23,190,48,15,'#552f1d');
-    p.box(x-92,y-20,184,42,12,full?'#a53c1a':'#164e46');
-    p.text(label,x,y-3,21,'#fff6ce',true,'center',168);
-    p.box(x-83,y+10,166,8,4,'#092e2c');
-    if(progress>0)p.box(x-83,y+10,166*progress,8,4,'#a6ef6a');
+// Carried goods, belt cargo and machine stock use the same ingredient as the original pickup.
+export function packet(p: Brush, i: number, x: number, y: number, w: number) {
+    sprite(p, 'linenBag', x, y, w, w * 1.04);
+    produce(p, i, x, y + w * .21, w * .5);
 }
 
-// Machine positions are centres, including their stock meters. Keep the
-// facades upright regardless of which edge feeds the next machine.
-function mill(p:Brush,x:number,y:number,i:number,{line}:Field,t:number) {
-    const working=line.millProgress>0;
-    sprite(p,shadow,x,y+115,258,48,.65);
-    p.box(x-111,y+26,222,102,16,'#623e23');
-    for(const a of [-101,-10,81])p.box(x+a,y+57,20,64,5,'#c17a3a');
-    const shake=working?Math.sin(t*25)*2:0;
-    p.box(x-110,y-73+shake,48,73,9,'#364249');
-    p.box(x-106,y-70+shake,40,68,6,'#788991');
-    p.box(x-118,y-80+shake,62,21,7,'#47545b');
-    p.box(x-113,y-77+shake,52,11,5,'#d5ebed');
-    if(working) {
-        const q=t*1.6%1;
-        sprite(p,44,x-97-13*q,y-82-34*q,23+12*q,27+16*q,1-q);
-    }
-    p.path?.([[x-58,y-65],[x+111,y-65],[x+78,y-8],[x-28,y-8]],'#914722',0);
-    p.path?.([[x-50,y-62],[x+103,y-62],[x+73,y-15],[x-22,y-15]],'#ffbc4f',0);
-    p.box(x-63,y-71,176,26,13,'#ffdb84');
-    p.box(x-56,y-67,162,17,8,'#894318');
-    for(let n=0;n<Math.min(4,line.input);n++)
-        produce(p,i,x-28+n*36,y-60-(n%2)*4+(working?4*Math.cos(t*9+n):0),46);
-    p.box(x-114,y-29,228,118,22,'#16453f');
-    p.box(x-108,y-23,216,106,17,'#2b917e');
-    p.box(x-105,y-17,210,63,16,'#5ccbb1');
-    p.box(x-121,y+60,242,25,9,'#834926');
-    p.box(x-116,y+64,232,14,5,'#ffce63');
-    p.box(x-123,y-32,246,26,10,'#915421');
-    p.box(x-118,y-28,236,15,6,'#ffdd89');
-    p.box(x-44,y+84,88,39,7,'#502d1a');
-    p.box(x-34,y+91,68,11,5,'#ab703e');
-    p.box(x-42,y-10,84,84,42,'#194842');
-    p.box(x-36,y-4,72,72,36,'#fff5d5');
-    produce(p,i,x,y+32,65);
-    for(const s of [-1,1])for(let j=0;j<3;j++)
-        p.box(x+s*75-14,y+13+j*14,28,8,4,working&&j===Math.floor(t*7)%3?'#f6fa64':'#1d6458');
-    const full=line.output===recipe.capacity;
-    const stock='原料 '+line.input+(line.input<recipe.raw?' / '+recipe.raw:'');
-    meter(p,x,y-115,full?'出料已满':stock,line.millProgress,full);
-    const packets=Math.min(5,line.output);
-    if(packets){
-        for(let j=0;j<packets;j++)packet(p,i,x-35+(j-(packets-1)/2)*26,y+106,44);
-        p.box(x+41,y+89,74,34,10,full?'#a53c1a':'#502d1a');
-        p.text(line.output+'/'+recipe.capacity,x+78,y+106,21,'#fff6ce',true,'center',68);
+export function parcel(p: Brush, i: number, x: number, y: number, w = 70) {
+    sprite(p, 'carton', x, y, w, w * .84);
+    produce(p, i, x, y + w * .15, w * .28);
+}
+
+type Equipment = 'mill' | 'packer' | 'belt';
+
+// Keep the round badge centred on the enamel body at both HUD and world sizes.
+function millBody(p: Brush, i: number, x: number, y: number, w: number, h: number, alpha = 1) {
+    sprite(p, 'cropMill', x, y, w, h, alpha);
+    produce(p, i, x - w * .006, y + h * .026, w * .226, alpha);
+}
+
+export function machineIcon(p: Brush, i: number, kind: Equipment, x: number, y: number, size: number) {
+    if (kind === 'mill') millBody(p, i, x, y, size, size);
+    else if (kind === 'packer') {
+        sprite(p, 'boxPress', x, y, size);
+        parcel(p, i, x, y + size * .18, size * .36);
+    } else {
+        sprite(p, 'conveyor', x, y + size * .19, size * 1.15, size * .37);
+        packet(p, i, x, y - size * .11, size * .57);
     }
 }
 
-function packer(p:Brush,x:number,y:number,{line}:Field) {
-    const press=Math.sin(line.packProgress*Math.PI)*16;
-    sprite(p,shadow,x,y+112,238,36,.64);
-    p.box(x-111,y-68,222,186,20,'#783923');
-    p.box(x-104,y-60,208,170,15,'#ef8d3b');
-    p.box(x-88,y-30,176,126,8,'#a8542b');
-    p.box(x-83,y-24,166,113,6,'#633827');
-    p.box(x-23,y-43,46,34+press,6,'#b0c8ce');
-    p.box(x-70,y-14+press,140,21,8,'#773c27');
-    p.box(x-66,y-10+press,132,13,6,'#fbc149');
-    p.box(x-118,y-72,236,45,16,'#883e20');
-    p.box(x-111,y-67,222,33,13,'#ffd36b');
-    p.box(x-101,y-64,202,9,4,'#fff5be');
-    for(const s of [-1,1])p.box(x+s*88-7,y-54,14,14,7,'#bd6626');
-    if(line.packing)parcel(p,x,y+78);
-    p.box(x-120,y+78,240,40,16,'#35444e');
-    for(let k=-3;k<=3;k++) {
-        p.box(x+32*k-13,y+84,26,26,13,'#95afb8');
-        p.box(x+32*k-6,y+91,12,12,6,'#445367');
-    }
-    const stock=line.packing<recipe.box?'装箱 '+line.packing+' / '+recipe.box:'待装 '+line.packing;
-    meter(p,x,y-105,stock,line.packProgress);
-}
-
-function ghost(p:Brush,x:number,y:number,wide:boolean,label:string) {
-    const w=wide?236:214;
-    p.box(x-w/2-4,y-90,w+8,209,22,'#66442470');
-    p.box(x-w/2,y-86,w,201,20,'#fff2c38a');
-    if(wide) {
-        p.box(x-98,y-136,43,69,7,'#77523872');
-        p.path?.([[x-42,y-125],[x+95,y-125],[x+75,y-78],[x-23,y-78]],'#bf8423ac',0);
-    }
-    p.box(x-w/2-7,y-81,w+14,28,11,'#fff4bbae');
-    p.box(x-49,y+61,98,57,10,'#7e492660');
-    p.text(label,x,y+1,30,'#77421e');
-}
-
-function conveyor(p:Brush,field:Field,i:number,ox:number,oy:number,overview:boolean) {
-    const {mill:a,packer:b}=layout.fields[i];
-    const dx=Math.sign(b.x-a.x),dy=Math.sign(b.y-a.y);
-    const start=(dx?a.w:a.h)/2, end=(dx?b.w:b.h)/2;
-    const length=Math.hypot(b.x-a.x,b.y-a.y)-start-end;
-    const x=ox+a.x+dx*start,y=oy+a.y+dy*start;
-    // Along-track distances always increase from mill to packer. Extend the
-    // frame under the two housings, but draw moving packets only in the gap.
-    function strip(at:number,len:number,width:number,r:number,color:string) {
-        const w=dx?len:width,h=dx?width:len;
-        p.box(x+dx*at-w/2,y+dy*at-h/2,w,h,r,color);
-    }
-    strip(length/2,length+70,66,12,'#273844');
-    if(!overview) {
-        strip(length/2,length+60,56,8,'#f5c65d');
-        strip(length/2,length+56,43,7,'#576c75');
-        for(let at=-10;at<length+24;at+=22)strip(at,12,38,5,'#91a4ae');
-    }
-    for(const u of field.line.beltProgress) {
-        const at=22+u*(length-44);
-        if(overview)strip(at,44,44,7,'#ffe5a5');
-        else packet(p,i,x+dx*at,y+dy*at,45);
+function meter(p: Brush, x: number, y: number, label: string, progress: number, full = false) {
+    sprite(p, full ? 'farmWood' : 'farmToast', x, y, 220, 62);
+    p.text(label, x, y - 7, 26, full ? '#ffe38c' : '#fff9de', true, 'center', 184);
+    p.box(x - 90, y + 9, 180, 10, 5, '#30190e');
+    if (full || progress > 0) {
+        const w = 178 * (full ? 1 : progress);
+        p.box(x - 89, y + 10, w, 8, Math.min(4, w / 2), full ? '#ff9942' : '#8bec82');
     }
 }
 
-export function machines(p:Brush,field:Field,i:number,ox:number,oy:number,t:number,_shipped:number,overview=false) {
-    const {mill:a,packer:b}=layout.fields[i];
-    const {line}=field;
-    if(line.belt)conveyor(p,field,i,ox,oy,overview);
-    if(overview) {
-        for(const pack of [false,true]){
-            const machine=pack?b:a, built=pack?line.packer:line.mill;
-            const u=machine.x+ox,v=machine.y+oy;
-            p.box(u-116,v-98,232,210,25,built?'#623d1b':'#73562a70');
-            p.box(u-102,v-76,204,161,18,!built?'#ffe8b898':pack?'#e88134':'#258a78');
-            if(!built)continue;
-            p.box(u-120,v-109,240,59,18,'#ffcd62');
-            p.box(u-56,v+54,112,49,6,'#552d19');
-            if(pack)parcel(p,u,v+35);
-            else produce(p,i,u,v+3,99);
+function hopper(p: Brush, x: number, y: number, i: number, {line}: Field, fed: number) {
+    // The simulation keeps the active batch in input until the mill finishes.
+    // Refill a visible slot only from stock in excess of that batch.
+    const count = Math.min(4, line.input);
+    if (!count) return;
+    for (let n = 0; n < count; n++) {
+        const start = .08 + n * .12;
+        const fall = ease(line.millProgress, start, start + .29);
+        const refill = n < line.input - line.raw && fall === 1;
+        if (fall === 1 && !refill) continue;
+        // Continuous unloading can refresh fed on every frame. Keep stock visible.
+        const entry = refill ? ease(line.millProgress, start + .29, start + .50)
+            : n === count - 1 ? .72 + .28 * ease(fed, 0, .16) : 1;
+        const drop = refill ? 0 : fall;
+        const dx = (n - (count - 1) / 2) * 30;
+        const cy = y - 83 - n % 2 * 3 + 28 * drop - 12 * (1 - entry);
+        produce(p, i, x + dx * (1 - drop * .34), cy, (31 + 11 * entry) * (1 - .42 * drop), entry);
+    }
+    sprite(p, 'hopperRim', x + 1, y - 55, 135, 33.3);
+}
+
+function mill(p: Brush, x: number, y: number, i: number, field: Field, t: number,
+              motion: MachineMotion, dir: number) {
+    const {line} = field;
+    const full = line.output === recipe.capacity;
+    const working = !full && line.millProgress > 0;
+    const lift = working ? Math.sin(t * 24) * 1.5 : 0;
+    sprite(p, shadow, x, y + 115, 266, 47, .74);
+    millBody(p, i, x, y + 13 + lift, 249, 223);
+    if (working) {
+        // The light travels through the three ventilation slots on each side.
+        for (let n = 0; n < 3; n++) {
+            const heat = Math.sin(t * 12 - n * 2);
+            if (heat <= 0) continue;
+            const width = 9 + heat * 13;
+            for (const side of [-1, 1])
+                p.box(x - 1 + side * 57 - width / 2, y + 23 + n * 8.7 + lift,
+                    width, 4, 2, heat > .65 ? '#fff69e' : '#e38c35');
         }
+        const q = t * 1.6 % 1;
+        sprite(p, 44, x - 102 - 11 * q, y - 54 - 44 * q, 21 + 18 * q, 26 + 18 * q, 1 - q);
+    }
+    hopper(p, x, y + lift, i, field, motion.fed);
+    const stock = '原料 ' + line.input + (line.input < line.raw ? ' / ' + line.raw : '');
+    meter(p, x, y - 149, full ? '出料已满' : stock, line.millProgress, full);
+    if (!line.output) return;
+    // Pop the newest real bag out of the hatch. If a belt took it immediately,
+    // only the occupied belt slot draws that bag.
+    const count = Math.min(3, line.output);
+    for (let n = 0; n < count; n++) {
+        const u = n === count - 1 ? ease(motion.milled, 0, Math.min(.24, line.millSeconds)) : 1;
+        const jump = 4 * u * (1 - u);
+        const dx = dir * (n - (count - 1) / 2) * 26;
+        packet(p, i, x - 1 + dx * u, y + 77 + 14 * u - 11 * jump, 25 + 24 * u + 7 * jump);
+    }
+    sprite(p, full ? 'farmWood' : 'farmToast', x - dir * 88, y + 101, 82, 44);
+    p.text(line.output + '/' + recipe.capacity, x - dir * 88, y + 99, 22, '#fff6ce', true, 'center', 68);
+}
+
+// A carton occupies the bay only during its own packing cycle. Before the
+// tape is applied, use the untaped left panel for both hinged sides.
+function fillBox(p: Brush, x: number, y: number, i: number, {line}: Field) {
+    const u = line.packProgress;
+    if (u >= .94) {
+        parcel(p, i, x, y, 62);
         return;
     }
-    if(line.mill)mill(p,a.x+ox,a.y+oy,i,field,t);
-    else ghost(p,a.x+ox,a.y+oy,true,'加工机');
-    if(line.packer)packer(p,b.x+ox,b.y+oy,field);
-    else ghost(p,b.x+ox,b.y+oy,false,line.mill?'装箱机':'装箱机 · 锁定');
+    if (u < .58) {
+        const count = Math.min(line.packing, 3), gather = ease(u, 0, .39);
+        const sink = 4 * gather + 11 * ease(u, .39, .58);
+        for (let n = 0; n < count; n++) {
+            const dx = (n - (count - 1) / 2) * (27 - 15 * gather);
+            packet(p, i, x + dx, y + sink, 44 - 16 * gather);
+        }
+    }
+    if (u <= .18) return;
+    const rise = ease(u, .18, .39);
+    const h = 25.4 * rise;
+    if (u < .5) sprite(p, 'cartonTray', x, y + 26 - h / 2, 62, h);
+    else p.image('carton', x, y + 13.3, 62, h, 1, 0, false, undefined, [0, 106, 246, 101]);
+    if (u < .39) return;
+    produce(p, i, x, y + 9.3, 17.4);
+    const fold = ease(u, .39, .62);
+    for (const side of [-1, 1]) {
+        const angle = side * (1 - fold) * .79;
+        const dx = side * (31 - 15.5 * Math.cos(angle) - 2 * (1 - fold)) + 13 * Math.sin(angle);
+        const dy = 3 * (1 - fold) - 13 * Math.cos(angle) - side * 15.5 * Math.sin(angle);
+        sprite(p, 'cartonFlap', x + dx, y + dy, 31, 26.6, 1, angle, side > 0);
+    }
+    const tape = ease(u, .78, .94);
+    if (tape > 0) sprite(p, 'cartonSeal', x - .25, y - 26 + 13.3 * tape, 14.1, 26.6 * tape);
 }
 
-// Drawing the routes together keeps boxes visible when their source field
-// has scrolled off-screen. Every line can send a box on the same frame.
-const routes=layout.fields.map(({transfer})=>{
-    let length=0;
-    const nodes=transfer.map(({x,y},k)=>{
-        if(k)length+=Math.hypot(x-transfer[k-1].x,y-transfer[k-1].y);
-        return {x,y,at:length};
-    });
-    return {nodes,length};
-});
+function packer(p: Brush, x: number, y: number, i: number, field: Field, packed: number) {
+    const {line} = field;
+    sprite(p, shadow, x, y + 112, 249, 44, .72);
+    sprite(p, 'boxPress', x, y + 12, 228, 219);
+    const progress = line.packProgress;
+    if (progress > 0) sprite(p, 'pressBay', x, y - 6, 107, 34);
+    if (line.packing) fillBox(p, x, y + 54, i, field);
+    if (progress > 0) {
+        const travel = 19 * (ease(progress, .13, .60) - ease(progress, .67, .87));
+        sprite(p, 'pressShaft', x, y - 18 + travel / 2, 36, 9 + travel);
+        sprite(p, 'pressJaw', x, y - 6 + travel, 102, 33);
+    }
+    if (line.boxes && packed < .26) {
+        const glow = 1 - ease(packed, 0, .26);
+        sprite(p, spark, x, y - 87, 34 + 32 * glow, 34 + 32 * glow, glow, packed * 4);
+    }
+    const stock = line.packing < recipe.box ? '待装 ' + line.packing + ' / ' + recipe.box
+        : '装箱 ' + recipe.box + (line.packing > recipe.box ? '  +' + (line.packing - recipe.box) : '');
+    meter(p, x, y - 149, stock, progress);
+}
 
-export function drawTransfers(p:Brush,ox:number,oy:number,t:number,shipped:readonly number[],overview:boolean) {
-    for(const [area,{nodes,length}] of routes.entries()){
-        const u=(t-shipped[area])/.56;
-        if(!(u>=0 && u<1))continue;
-        const d=u*length;
-        let k=1;
-        while(k<nodes.length-1 && d>nodes[k].at)k++;
-        const a=nodes[k-1],b=nodes[k],mix=(d-a.at)/(b.at-a.at);
-        const x=ox+a.x+(b.x-a.x)*mix,y=oy+a.y+(b.y-a.y)*mix;
-        if(!overview)sprite(p,shadow,x,y+21,71,23,.45);
-        parcel(p,x,y+24-Math.sin(u*Math.PI)*22);
-        if(!overview)sprite(p,spark,x+34,y-32,32,32,1-u,u*6);
+function ghost(p: Brush, area: number, x: number, y: number, kind: 'mill' | 'packer', locked: boolean, overview: boolean) {
+    const mill = kind === 'mill';
+    sprite(p, shadow, x, y + 115, 248, 43, .36);
+    if (mill) millBody(p, area, x, y + 12, 249, 222, .53);
+    else sprite(p, 'boxPress', x, y + 12, 228, 222, locked ? .32 : .53);
+    if (overview) return;
+    const label = locked ? '装箱机 · 锁定' : mill ? '加工机' : '装箱机';
+    sign(p, locked ? 'signFaded' : 'signTimber', x, y + 92, locked ? 208 : 130, 51);
+    p.text(label, x, y + 92, 25, locked ? '#ede2c9' : '#fff7c7');
+}
+
+function conveyor(p: Brush, slots: number[], i: number, ox: number, oy: number, overview: boolean) {
+    const {mill: a, packer: b} = layout.fields[i];
+    const dir = Math.sign(b.x - a.x);
+    const start = a.x + ox + dir * a.w / 2;
+    const gap = Math.abs(b.x - a.x) - (a.w + b.w) / 2;
+    const cx = start + dir * gap / 2, cy = a.y + oy;
+    if (!overview) sprite(p, shadow, cx, cy + 76, gap + 80, 36, .58);
+    sprite(p, 'conveyor', cx, cy + 39, gap + 88, 87);
+    if (slots.length && !overview) {
+        // Two slots share the same drive. Move four tread pitches per advance.
+        const offset = ((slots[0] * 8) % 1 - .5) * 26;
+        sprite(p, 'beltSlats', cx + dir * offset, cy + 20.5, 206, 27);
     }
 }
 
-// This queue only drives the animation; it never holds up another box.
-export function truck(p:Brush,x:number,y:number,area:number,phase:number) {
-    p.box(x-160,y-45,320,95,28,'#8047214d');
-    p.box(x-158,y-50,316,92,27,'#cf975c');
-    for(let i=-3;i<=3;i++)p.box(x+i*42-12,y+26,24,7,3,'#f8dfa5');
+function moveBags(p: Brush, slots: number[], i: number, ox: number, oy: number, overview: boolean) {
+    const {mill: a, packer: b} = layout.fields[i];
+    const dir = Math.sign(b.x - a.x);
+    const start = a.x + dir * (a.w / 2 + 9), end = b.x - dir * (b.w / 2 + 6);
+    for (const u of slots) {
+        if (overview) {
+            sprite(p, 'linenBag', ox + start + (end - start) * u, oy + a.y, 58);
+            continue;
+        }
+        // A single occupied slot follows the whole journey from hatch to rollers.
+        // The far end slips behind the side of the press before packing takes over.
+        const enter = ease(u, 0, .05), leave = ease(u, .81, 1);
+        const onBelt = Math.max(0, Math.min(1, (u - .05) / .76));
+        const hatch = a.x + dir * 21;
+        const x = hatch + (start - hatch) * enter + (end - start) * onBelt
+            + (b.x - dir * 82 - end) * leave;
+        const y = 91 * (1 - enter) - 92 * enter * (1 - enter) + 28 * leave;
+        packet(p, i, x + ox, a.y + oy + y, 46 + 7 * enter - 25 * leave);
+    }
+}
 
-    // The cab faces west. Wait for the incoming box, drive beyond the
-    // western camera margin, then reverse an empty truck back into the bay.
-    const loaded=phase>=.30 && phase<.69;
-    const offset=phase<.69?Math.max(0,(phase-.34)/.35)**2:((1-phase)/.31)**2;
-    x-=offset*(layout.dispatch.x+520);
-    y+=66;
-    sprite(p,shadow,x,y,287,48,.67);
-    p.box(x-122,y-62,248,55,16,'#3d3f44');
-    p.box(x-103,y-127,91,110,18,'#8d331e');
-    p.box(x-98,y-121,81,96,14,'#ed5736');
-    p.box(x-103,y-134,96,19,10,'#ff8561');
-    p.box(x-97,y-111,67,50,9,'#642b25');
-    p.box(x-92,y-106,57,40,7,'#6acee4');
-    p.path?.([[x-82,y-76],[x-65,y-99]],'#d2ffff',6);
-    p.box(x-67,y-110,6,49,2,'#803923');
-    p.box(x-128,y-71,36,47,11,'#ec4f32');
-    p.box(x-130,y-62,16,19,5,'#ffef90');
-    p.box(x-139,y-36,34,14,5,'#dfdbbd');
-    p.box(x-10,y-122,138,99,8,'#8d461e');
-    for(let j=0;j<3;j++) {
-        p.box(x-6,y-118+j*30,130,27,4,'#ec9f39');
-        p.box(x-5,y-117+j*30,128,8,3,'#ffde84');
+export function machines(p: Brush, field: Field, i: number, ox: number, oy: number, t: number,
+                         overview = false, motion: MachineMotion = still, build?: BuildTimes) {
+    const {mill: a, packer: b} = layout.fields[i];
+    const {line} = field;
+    const slots = line.belt && !assemble(p, 'belt', i, ox, oy, overview, build) ? line.beltProgress : undefined;
+    if (slots) conveyor(p, slots, i, ox, oy, overview);
+    if (!line.mill) ghost(p, i, a.x + ox, a.y + oy, 'mill', false, overview);
+    else if (!assemble(p, 'mill', i, ox, oy, overview, build)) {
+        if (overview) millBody(p, i, a.x + ox, a.y + oy + 13, 249, 223);
+        else mill(p, a.x + ox, a.y + oy, i, field, t, motion, Math.sign(b.x - a.x));
     }
-    for(const u of [2,105])p.box(x+u,y-124,11,94,3,'#a7602b');
-    if(loaded) {
-        parcel(p,x+59,y-111);
-        produce(p,area,x+59,y-78,59);
-    }
-    for(const u of [-74,78]) {
-        p.box(x+u-25,y-37,50,50,25,'#312a30');
-        p.box(x+u-15,y-27,30,30,15,'#d4d1c1');
-        p.box(x+u-8,y-20,16,16,8,'#655962');
+    if (slots?.length) moveBags(p, slots, i, ox, oy, overview);
+    if (!line.packer) ghost(p, i, b.x + ox, b.y + oy, 'packer', !line.mill, overview);
+    else if (!assemble(p, 'packer', i, ox, oy, overview, build)) {
+        if (overview) sprite(p, 'boxPress', b.x + ox, b.y + oy + 12, 228, 219);
+        else packer(p, b.x + ox, b.y + oy, i, field, motion.packed);
     }
 }

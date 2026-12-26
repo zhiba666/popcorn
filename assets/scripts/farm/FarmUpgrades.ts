@@ -1,15 +1,17 @@
-import type { Brush } from './FarmSprites';
+import type { Brush as Drawing } from './FarmSprites';
 import type { Game } from '../Game';
-import { cashIcon } from '../Ui';
 import { numberText } from '../Paint';
+import { cashIcon } from '../Ui';
 import { W } from '../Viewport';
 import type { FarmStation, Field } from './Farm';
 import { farmBrush } from './FarmFieldArt';
-import { construction, type Option } from './FarmGrowth';
-import { recipe } from './FarmLine';
-import { packet } from './FarmMachines';
+import { spendableCash } from './FarmGrowth';
+import type { Option } from './FarmGrowth';
+import { rawCosts, recipe } from './FarmLine';
+import { machineIcon } from './FarmMachines';
 import { produce, shadow, spark, sprite } from './FarmSprites';
 import { teamRow, trainingIcon } from './FarmTraining';
+import { plate } from './FarmPanel';
 
 const buttonX = 604, closeX = 652, closeY = 70, left = 28;
 const ink = '#542f1e', green = '#186447', cream = '#fff7df';
@@ -25,7 +27,8 @@ function panel(game: Game, station: FarmStation, height: number) {
     const purchase = !options.length;
     const offset = station.action === 'player' ? 0 : 1;
     const size = purchase ? 452 : 164 + (options.length + offset) * spacing;
-    return { options, price, purchase, offset, size, top: (height - size) / 2 };
+    const budget = spendableCash(game.cash, game.farm.fields[0].line, purchase ? station : undefined);
+    return { options, price, purchase, offset, budget, size, top: (height - size) / 2 };
 }
 type Panel = ReturnType<typeof panel>;
 
@@ -45,94 +48,74 @@ function hit(x: number, y: number, layout: Panel): Action | undefined {
     return layout.options[row - layout.offset];
 }
 
-function button(p: Brush, y: number, cost: number | undefined, coins: number,
+function button(p: Drawing, y: number, cost: number | undefined, budget: number,
                 label: string, pressed: boolean, wide = false) {
     const x = wide ? W / 2 : buttonX, w = wide ? 294 : 160;
-    const enabled = cost !== undefined && coins >= cost;
-    const color = enabled ? cream : '#69563d';
-    p.box(x - w / 2, y - 52, w, 108, 25, enabled ? '#155a3d' : '#9e8666');
-    if (enabled && pressed) y += 5;
-    p.box(x - w / 2 + 3, y - 49, w - 6, 96, 22, enabled ? '#7ce09a' : '#f7ebd0');
-    p.box(x - w / 2 + 3, y - 43, w - 6, 90, 20, enabled ? '#27855a' : '#d9ccaf');
+    const enabled = cost !== undefined && budget >= cost;
+    const complete = cost === undefined && !wide;
+    const down = enabled && pressed;
+    const face = complete ? 'upgradeComplete' : !enabled ? 'upgradeDisabled'
+        : down ? 'upgradePressed' : 'upgradeAction';
+    const color = enabled ? cream : complete ? '#692f0b' : '#5d4935';
+    plate(p, face, x, y + (down ? 5 : 0), w, down ? 100 : 112);
+    if (down) y += 6;
     if (cost === undefined) {
-        p.text(label, x, y, 31, color);
+        p.text(label, x, y, 31, color, true, 'center', w - 26);
         return;
     }
-    p.text(enabled ? label : '金币不足', wide ? x - 62 : x, wide ? y : y - 21, wide ? 32 : 30, color);
-    const price = numberText(cost), dx = Math.min(45, price.length * 8);
-    const cx = wide ? x + 75 : x, cy = wide ? y : y + 21;
-    p.art('icons', 0, cx - dx - 7, cy - 4, wide ? 45 : 40);
-    p.text(price, cx + 19, cy, wide ? 30 : 27, color, true, 'center', 90);
+    p.text(enabled ? label : '钞票不足', wide ? x - 65 : x, wide ? y : y - 16,
+        wide ? 30 : 29, color, true, 'center', wide ? 118 : 126);
+    const price = numberText(cost), dx = Math.min(42, price.length * 8);
+    const cx = wide ? x + 71 : x, cy = wide ? y : y + 18;
+    cashIcon(p, cx - dx - 10, cy, wide ? 38 : 33);
+    p.text(price, cx + 18, cy, wide ? 29 : 27, enabled ? '#ffed99' : color, true, 'center', 86);
 }
 
-function machine(p: Brush, area: number, action: FarmStation['action'], x: number, y: number) {
+function machine(p: Drawing, area: number, action: FarmStation['action'], x: number, y: number) {
     sprite(p, shadow, x, y + 42, 116, 20, .5);
     if (action === 'worker') return sprite(p, 'farmWorker0', x, y, 105);
     if (action === 'unlock') return produce(p, area, x, y, 99);
-    if (action === 'belt') {
-        packet(p, area, x, y - 18, 57);
-        p.box(x - 59, y + 10, 118, 38, 18, '#344b5d');
-        for (let i = -1; i <= 1; i++) {
-            p.box(x - 13 + i * 35, y + 15, 26, 26, 13, '#b4d6e4');
-            p.box(x - 6 + i * 35, y + 22, 12, 12, 6, '#537687');
-        }
-        return;
-    }
-    const mill = action === 'mill';
-    p.box(x - 47, y - 18, 94, 63, 11, mill ? '#185c46' : '#a44a28');
-    p.box(x - 43, y - 14, 86, 50, 8, mill ? '#39af7d' : '#ef8143');
-    p.box(x - 35, y + 4, 70, 25, 7, '#593623');
-    p.box(x - 26, y + 10, 52, 12, 5, '#ffe198');
-    if (mill) {
-        produce(p, area, x, y - 30, 62);
-        p.path?.([[x - 42,y - 31],[x + 42,y - 31],[x + 24,y - 9],[x - 24,y - 9]], '#dfa035', 0);
-        p.box(x - 46, y - 37, 92, 11, 5, '#ffdc6a');
-    } else {
-        p.box(x - 35, y - 53, 70, 46, 5, '#a56a31');
-        p.box(x - 32, y - 50, 64, 40, 3, '#f3bf79');
-        p.box(x - 7, y - 50, 14, 24, 1, '#ffe3ac');
-    }
+    if (action !== 'player') machineIcon(p, area, action, x, y - 3, 116);
 }
 
 function detail(field: Field, action: FarmStation['action'], buying: boolean) {
     const { plot, line } = field;
     switch (action) {
         case 'unlock': return '第 ' + (plot.area + 1) + ' 区 · ' + plot.crop;
-        case 'worker': return field.workers.length + ' / ' + construction.worker.length + ' 人';
-        case 'mill': return buying ? recipe.raw + ' 份' + plot.crop + ' → 1 份加工品'
+        case 'worker': return '收割、拾取和运送原料';
+        case 'mill': return buying ? line.raw + ' 份' + plot.crop + ' → 1 份加工品'
             : '原料 ' + numberText(line.input) + '　加工品 ' + line.output + ' / ' + recipe.capacity;
-        case 'packer': return buying ? recipe.box + ' 份加工品 → 1 箱'
+        case 'packer': return buying ? recipe.box + ' 份加工品装一箱，获得 ' + recipe.box * line.unitPrice + ' 钞票'
             : '待装 ' + numberText(line.packing) + ' 份　已发 ' + numberText(line.boxes) + ' 箱';
         case 'belt': return buying ? '加工机 → 装箱机' : '运输中 ' + line.beltProgress.length + ' 份';
         default: return '';
     }
 }
 
-function optionRow(p: Brush, cy: number, option: Option, coins: number, pressed: boolean, training: boolean) {
+function optionRow(p: Drawing, cy: number, option: Option, budget: number, pressed: boolean, training: boolean) {
     const { key, label, level, max, current, next, cost } = option;
     if (training) trainingIcon(p, key, 116, cy);
-    else {
-        const price = key === 'priceLevel';
-        p.box(63, cy - 53, 106, 106, 53, '#f8e8bd');
-        if (price) {
-            cashIcon(p, 116, cy, 87);
-            sprite(p, spark, 142, cy - 33, 34);
-        } else {
-            p.box(79, cy - 37, 74, 74, 37, green);
-            p.box(86, cy - 30, 60, 60, 30, cream);
-            p.path?.([[116,cy - 21],[116,cy],[132,cy + 9]], green, 6);
-        }
-    }
+    else if (key === 'priceLevel') {
+        cashIcon(p, 116, cy, 96);
+        sprite(p, spark, 149, cy - 37, 34);
+    } else sprite(p, 'skillTimer', 116, cy, 111);
     const full = level >= max;
     p.box(365, cy - 54, 130, 42, 21, full ? '#ffe096' : '#f2dfb6');
     p.text(label, 189, cy - 33, 32, ink, true, 'left', 168);
     p.text(level + ' / ' + max + ' 级', 430, cy - 33, 24, '#79491e');
-    p.text(current, 189, cy + 30, 26, full ? green : '#805b3c', true, 'left', full ? 310 : 133);
-    if (!full) {
-        p.text('→', 344, cy + 30, 32, '#aa8247');
-        p.text(next, 370, cy + 30, 27, green, true, 'left', 136);
+    if (key === 'priceLevel') {
+        const cost = rawCosts[level] + (full ? '' : ' → ' + rawCosts[level + 1]);
+        const price = full ? current : current + ' → ' + next;
+        p.text('每份耗料  ' + cost, 189, cy + 10, 25, ink, true, 'left', 313);
+        p.text('单价  ' + price, 189, cy + 47, 25, green, true, 'left', 313);
+    } else {
+        p.text(current, 189, cy + 30, 26, full ? green : '#805b3c', true, 'left', full ? 310 : 133);
+        if (!full) {
+            p.text('→', 344, cy + 30, 32, '#aa8247');
+            p.text(next, 370, cy + 30, 27, green, true, 'left', 136);
+        }
     }
-    button(p, cy, full ? undefined : cost, coins, full ? '满级' : '升级', pressed);
+    button(p, cy, full ? undefined : cost, budget, full ? '满级' : '升级', pressed);
 }
 
 export class FarmUpgrades {
@@ -154,60 +137,64 @@ export class FarmUpgrades {
         const target = hit(x, y, layout);
         if (typeof target === 'object') {
             if (typeof pressed !== 'object' || pressed.key !== target.key || target.level >= target.max) return;
-            if (target.cost <= game.coins && game.farm.upgrade(this.station, target.key)) return 'changed';
+            if (target.cost <= layout.budget && game.farm.upgrade(this.station, target.key)) return 'changed';
             return;
         }
         if (pressed !== target) return;
         if (target === 'close' || target === 'outside') return 'close';
-        if (layout.price === undefined || layout.price > game.coins || !game.farm.purchase(this.station)) return;
+        if (layout.price === undefined || layout.price > layout.budget || !game.farm.purchase(this.station)) return;
         return this.station.action === 'worker' ? 'changed' : 'built';
     }
 
-    render(drawing: Brush, game: Game, height: number, bleed: number) {
+    render(drawing: Drawing, game: Game, height: number, bleed: number) {
         const { area, action } = this.station;
-        const { options, price, purchase, offset, size: panelHeight, top } = panel(game, this.station, height);
+        const { options, price, purchase, offset, budget, size: panelHeight, top } = panel(game, this.station, height);
         const p = farmBrush(drawing), pressed = this.press;
         const field = game.farm.fields[area], player = action === 'player', worker = action === 'worker';
         const title = player || action === 'unlock' ? names[action] : field.plot.name;
         const w = W - 2 * left;
         p.box(0, -bleed, W, height + bleed, 0, '#092b23b8');
-        p.box(left, top + 9, w, panelHeight, 38, '#492414');
-        p.box(left, top, w, panelHeight, 38, '#904722');
-        p.box(left + 5, top + 5, w - 10, panelHeight - 10, 33, '#f6bb66');
-        p.box(left + 11, top + 11, w - 22, panelHeight - 22, 27, cream);
+        if (budget < game.cash) {
+            const first = game.farm.fields[0].line;
+            const reserve = first.mill || (area === 0 && action === 'mill') ? '玉米装箱机' : '玉米加工机和装箱机';
+            plate(p, 'upgradeWallet', W / 2, top - 50, W - 108, 68);
+            p.text('已为' + reserve + '预留 ' + (game.cash - budget) + ' 钞票', W / 2, top - 50, 27,
+                cream, true, 'center', W - 164);
+        }
+        p.box(left + 5, top + 10, w - 10, panelHeight - 1, 24, '#23130770');
+        plate(p, 'upgradePanel', W / 2, top + panelHeight / 2, w, panelHeight);
 
         const y = top + closeY;
-        p.box(49, y - 49, W - 98, 102, 22, '#134834');
-        p.box(49, y - 49, W - 98, 96, 22, green);
-        p.box(376, y - 29, 210, 58, 29, '#103f31');
-        p.box(closeX - 33, y - 34, 66, 69, 21, '#82341f');
-        p.box(closeX - 33, y - 34, 66, 63, 21, '#ffb06f');
-        p.box(closeX - 33, y - 30, 66, 60, 20, pressed === 'close' ? '#b64227' : '#d85833');
-        if (player) sprite(p, 16, 106, y - 1, 85);
-        else produce(p, area, 106, y - 1, 80);
+        plate(p, 'upgradeTitle', W / 2, y + 3, W - 104, 103);
+        plate(p, 'upgradeWallet', 486, y, 222, 68);
+        const closing = pressed === 'close';
+        sprite(p, 'upgradeClose', closeX, y + (closing ? 4 : 0), closing ? 61 : 71);
+        if (player) sprite(p, 16, 117, y, 81);
+        else produce(p, area, 117, y, 76);
         p.text(title, 166, y, 38, cream, true, 'left', 201);
-        p.art('icons', 0, 399, y - 6, 69);
-        p.text(numberText(game.coins), 499, y, 29, '#ffeb9a', true, 'center', 146);
-        p.text('×', closeX, y - 2, 47, cream);
+        const balance = numberText(game.cash);
+        cashIcon(p, 479 - Math.min(69, balance.length * 9), y, 46);
+        p.text(balance, 510, y, 29, '#ffeb9a', true, 'center', 142);
+        p.text('×', closeX, y + (closing ? 2 : -2), closing ? 42 : 48, cream);
 
         const cy = top + firstRow;
         if (worker && !purchase) {
             teamRow(p, field.workers.length, cy);
-            button(p, cy, price, game.coins, price === undefined ? '已满员' : '雇佣', pressed === 'purchase');
+            button(p, cy, price, budget, price === undefined ? '已满员' : '雇佣', pressed === 'purchase');
         } else if (!player) {
-            p.box(49, cy - 74, 652, 148, 22, '#e1eed0');
+            plate(p, 'upgradeInset', W / 2, cy, 644, 154);
             machine(p, area, action, 139, cy);
             p.text(action === 'unlock' ? field.plot.name : names[action], 231, cy - 29, 34, ink, true, 'left');
             p.text(detail(field, action, purchase), 231, cy + 28, 27, green, true, 'left', 450);
             if (purchase) {
                 const label = worker ? '确认雇佣' : action === 'unlock' ? '确认解锁' : '确认购买';
-                button(p, top + 355, price, game.coins, price === undefined ? '暂不可用' : label, pressed === 'purchase', true);
+                button(p, top + 355, price, budget, price === undefined ? '暂不可用' : label, pressed === 'purchase', true);
             }
         }
         options.forEach((option, i) => {
             const y = cy + (offset + i) * spacing;
             if (i) p.box(70, y - spacing / 2, W - 140, 3, 1, '#efd7a9');
-            optionRow(p, y, option, game.coins, typeof pressed === 'object' && pressed.key === option.key, player || worker);
+            optionRow(p, y, option, budget, typeof pressed === 'object' && pressed.key === option.key, player || worker);
         });
     }
 }

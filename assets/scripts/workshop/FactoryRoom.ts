@@ -1,258 +1,254 @@
-import { PRODUCTS } from './Factory';
-import type { Factory, Product, Upgrade } from './Factory';
-import { atStation, cargo, FactoryCamera, forUpgrade, installationAge, limit, same, screen, stations, workshopLayout } from './FactoryMap';
-import type { Moment, Scenery, Target, View } from './FactoryMap';
+import { badgeHeight, badgeTop, badgeWidth, buildAt, controlsAt, expansionSeconds, FactoryCamera, limit, ringBayReady, stations, storePlacement } from './FactoryMap';
+import type { Scenery, Station } from './FactoryMap';
 import { drawPanel } from './FactoryPanel';
-import type { Panel, PanelAction, PanelCommand } from './FactoryPanel';
+import type { Panel } from './FactoryPanel';
 import type { Game } from '../Game';
 import type { PackingFeedback } from './PackingFeedback';
-import { goodsArt, productTint } from '../Paint';
-import type { Paint } from '../Paint';
-import { cocoa, finish, ivory, leaf, meter } from '../Ui';
+import { recipe } from './Factory';
+import type { Factory } from './Factory';
+import { factoryGoodsArt as goodsArt, machineIcon, supplyIcon } from '../Paint';
+import { machineNames } from '../Config';
+import type { Effect, Paint } from '../Paint';
+import { finish, action, ivory, cocoa, leaf } from '../Ui';
+import type { Hit } from '../Ui';
 import { basicFloor } from './FactoryFloor';
+import { location, seriesOf, storeModel } from './WorkshopLayout';
+import { WorkshopMotion } from './WorkshopMotion';
 
-type Hit = (x: number, y: number, w: number, h: number, run: () => void) => void;
 type Controls = {
     hit: Hit;
-    act: (panel: Panel, action: PanelAction) => void;
+    construct: (id:number) => void;
+    feedback: (message:string,effect?:Effect) => void;
+    visitFarm?: () => void;
+    locate?: (product:number) => void;
 };
 
-function nearby(view: View, x: number, y: number, pad = 24) {
-    return x >= pad && x <= 750 - pad && y >= view.top + pad && y <= view.bottom - pad;
-}
-
-function deliveryFlag(p: Paint, x: number, y: number, text: string, color: string) {
-    const w = 28 + text.length * 20, h = 35;
-    if (x < w * .32 || x > 750 - w * .32) return;
-    x = limit(x, w / 2 + 5, 745 - w / 2);
-    const left = x - w / 2, top = y - h / 2;
-    if (p.workshopArt) p.workshopArt(color === leaf ? 'build' : 'pin', x, y, w + 7, h + 8);
+function drawStatus(p:Paint,factory:Factory,id:number,x:number,y:number,z:number) {
+    const {units,supplies}=factory.state;
+    const {job,queued}=units[id];
+    const packer=id>=14;
+    // An idle machine can be refilled if every ingredient is still in public stock.
+    const missing=!job&&!packer ? recipe(id).find(i=>supplies[i]===0) : undefined;
+    const blocked=job && job.progress>=1;
+    const active=blocked ? undefined : job;
+    const idle=!job && missing===undefined;
+    const skin=blocked?'badgeBlocked':missing!==undefined?'badgeMissing':idle?'badgeIdle':
+        seriesOf(id)?'badgeRice':'badgeCorn';
+    const label=blocked?'堵塞':missing!==undefined?'缺料':idle?(packer?'待机':'待填料'):
+        packer?'包装':String(queued);
+    const h=badgeHeight(z), w=badgeWidth(z);
+    const left=x-w/2, top=badgeTop(y,z), cy=top+h*.48;
+    // At overview scale, give the three-character refill state the entire plate.
+    const refill=idle && !packer;
+    const textOnly=refill && (w<96 || !p.workshopArt);
+    const ix=left+w*(refill ? .18 : .211);
+    if (p.workshopArt) p.workshopArt(skin,x,top+h/2,w,h);
     else {
-        p.box(left - 2, top, w + 5, h + 6, h / 2, '#4b200b66');
-        p.box(left - 2, top - 2, w + 4, h + 6, h / 2, '#6c371c');
-        p.box(left, top, w, h, h / 2, '#ffd988');
-        p.box(left + 1, top + 2, w - 2, h - 2, h / 2, color);
-        p.box(left + 9, top + 3, w - 18, h * .31, 6, '#fff5cd28');
+        p.box(left,top,w,h,h/2,cocoa);
+        p.box(left+2,top+2,w-4,h-4,h/2-2,blocked?'#b8291f':missing!==undefined?'#af4609':
+            idle?'#f6e2b9':seriesOf(id)?'#12544b':'#65341d');
+        if(blocked)p.text('!',ix,cy,h*.66,ivory);
     }
-    p.text(text, x, y + .5, 21, ivory, true, 'center', w - 16);
-}
+    if(active)goodsArt(p,active.id,active.rank,ix,cy,h*.76);
+    else if(missing!==undefined)supplyIcon(p,missing,ix,cy,h*.76);
+    else if(idle&&packer) {
+        if(p.workshopArt)p.workshopArt('idleParcel',ix,cy,h*.72,h*.72);
+        else p.art('icons',15,ix,cy,h*.75);
+    } else if(refill&&!textOnly)p.workshopArt?.('hopper',ix,cy,h*.65,h*.65);
 
-// An arrival forecast simulates the real belts. Compute it once per empty
-// bin, then count down against simulation time until stock or gearing changes.
-class Arrivals {
-    private source?: Factory;
-    private due: (number | undefined)[] = [];
-
-    clear() { this.due.length = 0; }
-
-    seconds(f: Factory, id: Product, now: number) {
-        if (this.source !== f) {
-            this.source = f;
-            this.clear();
-        }
-        const line = f.state.products[id];
-        if (line.stock || !line.open) {
-            this.due[id] = undefined;
-            return;
-        }
-        let due = this.due[id];
-        if (due === undefined || now >= due || due===Infinity && !f.shortage(id)) {
-            const wait = f.nextArrival(id);
-            this.due[id] = due = wait === null ? Infinity : now + wait;
-        }
-        return Number.isFinite(due) ? Math.max(1, Math.ceil(due - now)) : undefined;
-    }
-}
-
-function stockBar(p: Paint, g: Game, y: number, packing: PackingFeedback, time: number, arrivals: Arrivals,
-    select: (t: Target) => void, hit: Hit, changed?: Moment, selected?: Panel) {
-    finish(p, 'rail', 0, y - 3, 750, 133, 0);
-    for (const id of PRODUCTS) {
-        const a = g.factory.info(id), x = 75 + id * 120;
-        const inc = packing.deliveries[id];
-        const focus = selected?.product === id && (selected.device === 'store' || selected.fromStock);
-        const age = changed?.product === id ? time - changed.start : Infinity;
-        const expanding = changed?.upgrade === 'capacity' && age < .85;
-        const bounce = inc ? time - inc.start : age;
-        const raised = bounce < .36 ? Math.sin(bounce * Math.PI / .36) * 5 : 0;
-        const top = y + 10 - raised;
-        const seconds = arrivals.seconds(g.factory, id, g.elapsed);
-        if (focus || expanding) {
-            p.box(x - 59, top - 4, 118, 118, 22, focus ? '#95ffec' : '#ffdc54');
-        }
-        const next = id === g.nextProduct;
-        if (p.factorySurface) p.factorySurface(a.open ? 'stock' : next ? 'ready' : 'locked',
-            x - 56, top, 112, 110, 18, productTint[id]);
-        else finish(p, 'slot', x - 56, top, 112, 110, 18);
-        if (a.open) {
-            if (!p.factorySurface) {
-                p.box(x - 53, top + 2, 106, 104, 16, '#fff7dd');
-                p.box(x - 51, top + 6, 102, 99, 14, productTint[id]);
-                p.box(x - 50, top + 54, 100, 49, 12, '#fff9e785');
-            }
-            goodsArt(p, id, a.rank, x, top + 33, a.rank >= 5 ? 57 : 61);
-            if (a.full) {
-                finish(p, 'gold', x - 52, top + 34, 38, 31, 10);
-                p.text('满', x - 33, top + 49, 20, '#723a16');
-            }
-            const t = expanding ? 1 - (1 - age / .85) ** 3 : 1;
-            const capacity = Math.round(a.capacity * (.5 + .5 * t));
-            const label = !a.stock ? seconds ? '约' + seconds + '秒' : g.factory.shortage(id) ? '缺原料' : '补货中' : a.stock + '/' + capacity;
-            p.text(label, x, top + 74, 25, a.stock ? cocoa : leaf, true, 'center', 100);
-            if (a.full) {
-                p.box(x - 44, top + 90, 88, 10, 5, '#bd7010');
-                p.box(x - 42, top + 91, 84, 6, 3, '#ffd247');
-            } else meter(p, x - 44, top + 90, 88, a.stock / capacity, 10);
-            if (inc && age > 1) deliveryFlag(p, x, y - 21 - 20 * (time - inc.start), '+' + inc.count,
-                inc.tracked ? '#bc5a17' : leaf);
-        } else {
-            if (next) {
-                if (!p.factorySurface) p.box(x - 53, top + 3, 106, 103, 16, '#ffe2a0');
-                goodsArt(p, id, 1, x - 6, top + 53, 58, .8);
-                p.art('icons', g.upgradeBlock(id, 'repair') ? 8 : 1, x + 24, top + 57, 37);
-            } else {
-                if (!p.factorySurface) {
-                    p.box(x - 52, top + 6, 104, 98, 14, '#c685444f');
-                    p.box(x - 27, top + 31, 54, 48, 23, '#44220f52');
-                }
-                p.art('icons', 8, x, top + 55, 39, 39, .9);
-            }
-        }
-        hit(x - 58, y, 116, 128, () => select({ product: id, device: a.open ? 'store' : 'repair' }));
+    const tx=left+w*(textOnly ? .09 : refill ? .32 : idle ? .38 : .42);
+    const tw=left+w*(idle ? .85 : .93)-tx;
+    const size=active ? Math.max(15,h*.46) : Math.max(16,h*(refill&&!textOnly ? .42 : .5));
+    p.text(label,tx+tw/2,active ? top+h*.4 : cy,size,idle?cocoa:ivory,true,'center',tw);
+    if(active) {
+        // Keep the ends of the fill inside the recessed meter, even at overview scale.
+        const px=left+w*112/256, py=top+h*78/112, width=w*120/256, height=h*10/112;
+        const fill=width*active.progress, r=Math.min(fill,height)/2;
+        if(!p.workshopArt)p.box(px,py,width,height,height/2,'#241611');
+        if(fill>0)p.box(px,py,fill,height,r,'#53e89b');
+        if(fill>height)p.box(px+r,py,fill-height,height*.4,height*.2,'#d3ffb9');
     }
 }
 
 export class FactoryRoom {
-    readonly camera = new FactoryCamera();
-    private readonly arrivals = new Arrivals();
-    private first?: Upgrade;
-    private bottom = 1081;
-    private mergerEntry?: { panel: Panel; x: number; y: number; until: number };
-    panel?: Panel;
-    changed?: Moment;
+    readonly camera=new FactoryCamera();
+    panel?:Panel;
+    readonly motion=new WorkshopMotion();
+    private readonly beltTravel=[0,0];
+    private destination?:number;
+    private lastFactory?:Factory;
+    private lastStage=-1;
+    private entering=false;
 
-    leave() {
-        this.panel = this.changed = undefined;
-        this.mergerEntry = undefined;
-        this.arrivals.clear();
+    enter(_bottom:number) {
+        this.camera.enter();
+        this.entering=true;
+        this.destination=undefined;
+        this.panel=undefined;
+        this.motion.clear();
+        this.beltTravel.fill(0);
     }
 
-    // A shortcut can land directly over the paid upgrade on the new panel.
-    // Suppress only a repeat at that point, leaving the rest immediately live.
-    tap(x: number, y: number, time: number, run: () => void) {
-        const before = this.panel, entry = this.mergerEntry;
-        if (entry && before === entry.panel && time < entry.until && Math.hypot(x - entry.x, y - entry.y) < 24) return;
-        run();
-        if (this.panel !== before && this.panel?.device === 'merger')
-            this.mergerEntry = { panel: this.panel, x, y, until: time + .28 };
+    // An order may require two builds, e.g. the rice base and then the first rice cake.
+    // The last rectangular hall has no position for machine 7 until the player builds it.
+    focus(g:Game,id:number,bottom:number) {
+        if(!Number.isInteger(id)||id<0||id>=20)return false;
+        const {open,stage}=g.supply.state;
+        const built=id>=18||open[id];
+        const slot=built?id:g.blueprint;
+        if(slot===undefined)return false;
+        this.entering=false;
+        this.panel=built?{id}:undefined;
+        this.destination=built?undefined:id;
+        if(slot===7&&stage===2)this.camera.enter();
+        else this.camera.focus(bottom,stage,slot);
+        return true;
     }
 
-    enter(g: Game, bottom: number) {
-        this.leave();
-        this.bottom = bottom;
-        this.camera.enter(g.factory);
+    // Integrate distance, not time times the latest speed. Upgrades then
+    // leave the moving ribs in place and the pause menu stops them too.
+    advance(factory:Factory,dt:number,speed:number) {
+        this.camera.advance(dt);
+        this.motion.advance(factory,dt,speed);
+        for(let i=0;i<2;i++)if(factory.state.open[16+i])
+            this.beltTravel[i]+=factory.rate(16+i)*dt*speed;
     }
 
-    focus(g: Game, target: Target, first?: Upgrade) {
-        this.changed = undefined;
-        this.first = first;
-        this.panel = target;
-        const station = stations(g.factory).find(s => same(s, target));
-        if (station) this.camera.focus(station, this.bottom);
-    }
-
-    request(g: Game, id: Product, upgrade: Upgrade) {
-        this.focus(g, forUpgrade(id, upgrade), upgrade);
-    }
-
-    purchased(change: Moment) {
-        this.changed = change;
-        this.arrivals.clear();
-        this.panel = undefined;
-    }
-
-    private panelHit(g: Game, controls: Controls, panel: Panel) {
-        const rank = g.factory.state.products[panel.product].rank;
-        return (x: number, y: number, w: number, h: number, what: PanelCommand) =>
-            controls.hit(x, y, w, h, () => {
-                // A purchase closes its panel. A stale tap cannot buy the next grade.
-                if (this.panel !== panel || what === 'stay') return;
-                if (what === 'rank' && g.factory.state.products[panel.product].rank !== rank) return;
-                if (what === 'dismiss') this.panel = undefined;
-                else if (what === 'locateMachine') this.request(g, panel.product, 'speed');
-                else if (what === 'locateMerger') this.request(g, panel.product, 'rank');
-                else if (what === 'locate') {
-                    if (g.nextProduct !== undefined) this.request(g, g.nextProduct, 'repair');
-                }
-                else controls.act(panel, what);
-            });
-    }
-
-    draw(p: Paint, g: Game, time: number, bottom: number, packing: PackingFeedback, controls: Controls) {
-        this.bottom = bottom;
-        const { hit } = controls;
-        const { camera, panel, changed } = this;
-        camera.enter(g.factory, changed ? time - changed.start : Infinity);
-        const view = camera.view(bottom);
-        const f = g.factory, slots = stations(f), next = g.nextProduct;
-        const room: Scenery = { view, factory: f, stations: slots, cargo: cargo(f, packing),
-            target: panel, time, changed };
-        const select = (s: Target, fromStock = false) => {
-            this.changed = undefined;
-            this.first = s.device === 'merger' && f.info(s.product).mergeJam ? 'merge' : undefined;
-            if (s.device === 'repair' && next !== undefined && s.product !== next) {
-                this.panel = { device: s.device, product: s.product, prerequisite: next, fromStock };
-                return;
+    draw(p:Paint,g:Game,time:number,bottom:number,packing:PackingFeedback,controls:Controls) {
+        const factory=g.factory, {stage}=factory.state;
+        // The first two hall extensions unlock on the board at the start of a day.
+        // Don't replay them for a new save or override an order's camera target.
+        if(this.entering && this.lastFactory===factory && stage===this.lastStage+1)
+            this.camera.expand(bottom,this.lastStage,stage);
+        this.entering=false;
+        this.lastFactory=factory;
+        this.lastStage=stage;
+        const view=this.camera.view(bottom,stage);
+        const pending=g.blueprint;
+        const construct=()=>{
+            if(pending===undefined || pending!==g.blueprint)return;
+            const packer=pending<8?14:15, newLine=pending>=2 && !factory.state.open[packer];
+            controls.construct(pending);
+            if(!factory.state.open[pending])return;
+            const expanded=stage!==factory.state.stage;
+            if(expanded){
+                this.camera.expand(bottom,stage,factory.state.stage);
+                this.lastStage=factory.state.stage;
             }
-            if (fromStock && s.device === 'repair') return this.request(g, s.product, 'repair');
-            this.panel = { device: s.device, product: s.product, ...(fromStock && { fromStock }) };
+            this.motion.install(pending,'build',0,expanded ? ringBayReady*expansionSeconds : 0);
+            if(newLine)this.motion.install(packer,'build');
+            const goal=this.destination;
+            if(goal!==undefined && !expanded && this.focus(g,goal,bottom))return;
+            this.panel={id:pending};
+            this.destination=undefined;
         };
-        hit(0, 94, 750, bottom - 94, () => { this.panel = undefined; });
-        p.clip(0, 94, 750, bottom - 94, paint => {
-            if (paint.workshop) paint.workshop(room);
-            else basicFloor(paint, room);
-            // Secondary packers, carts and warehouses open the same live panel as the main station.
-            for (const t of workshopLayout(f).targets) {
-                if (t.id < 6 || t.primary) continue;
-                const [x, y] = screen(view, t.x, t.y - .4 * t.h);
-                const w = Math.max(62, t.w * view.scale), h = Math.max(62, t.h * view.scale);
-                hit(x - w / 2, y - h / 2, w, h, () => select({ product: 0, device: t.id === 6 ? 'pack' : 'store' }));
+        const boost=(id:number)=>{
+            if(!packing.boost(factory,id,time))return;
+            this.motion.tap(id);
+            controls.feedback('');
+        };
+        // No future sites on screen until their shape and construction rights are unlocked.
+        let slots=stations(factory,pending,view.expansion);
+        if(view.expansion?.to===3 && view.expansion.progress<ringBayReady)
+            slots=slots.filter(st=>st.id!==7 && st.id!==13);
+        const scene:Scenery={view,factory,time,stations:slots,motion:this.motion,packing,beltTravel:this.beltTravel};
+        p.clip(0,94,750,bottom-94,paint=>{
+            if (paint.workshop) paint.workshop(scene); else basicFloor(paint,scene);
+            // The mask clips pixels, but touch handlers also need the same bounds.
+            const hit:Hit=(x,y,w,h,run)=>{
+                const l=Math.max(0,x),t=Math.max(94,y);
+                const r=Math.min(750,x+w),b=Math.min(bottom,y+h);
+                if(!this.panel && r>l && b>t)controls.hit(l,t,r-l,b-t,run);
+            };
+            const z=view.scale;
+            const packer=slots.find(st=>st.id===14);
+            const [packerX,packerY]=packer?[packer.x,packer.y]:location(stage,14);
+            const inset=stage===3 && (view.expansion?.progress ?? 1)>=.30 ? 84*z : badgeWidth(z)/2;
+            const gears:{st:Station; control:ReturnType<typeof controlsAt>}[]=[];
+            let buildButton:(()=>void)|undefined;
+            for (const st of slots) {
+                const {id}=st;
+                const control=controlsAt(view,st);
+                const {x,y,w,cog,gx,gy}=control;
+                if(id>=18) {
+                    const {cy,top,height,signW,signH}=storePlacement(view,stage,id);
+                    const open=()=>{this.panel={id};};
+                    hit(x-height/2,top,height,height,open);
+                    if(x+signW/2<0 || x-signW/2>750 || cy+signH/2<94 || cy-signH/2>bottom)continue;
+                    if(paint.workshopArt)paint.workshopArt(storeModel(id)+'Sign',x,cy,signW,signH);
+                    else finish(paint,'rail',x-signW/2,cy-signH/2,signW,signH,10);
+                    paint.text(id===18?'公共库存':'成品库存',x,cy-signH*.035,limit(25*z,16,26),ivory,true,'center',signW*.76);
+                    hit(x-signW/2,cy-signH/2,signW,signH,open);
+                    continue;
+                }
+                if(st.pending) {
+                    if (id===0) {
+                        const bw=limit(200*z,98,192),bh=limit(64*z,40,62);
+                        hit(x-370*z,y-104*z,454*z,309*z,construct);
+                        const bx=x-130*z-bw/2,by=y+165*z-bh/2;
+                        if(bx+bw>0 && bx<750 && by+bh>94 && by<bottom)
+                            action(paint,'建造',bx,by,bw,bh,'mint',limit(32*z,20,32));
+                    } else {
+                        const b=buildAt(st,x,y,z);
+                        hit(x-w*.64,y-w*.55,w*1.28,w*1.24,construct);
+                        if(b.x+b.w>0 && b.x<750 && b.y+b.h>94 && b.y<bottom)
+                            buildButton=()=>{
+                                action(paint,'建造',b.x,b.y,b.w,b.h,'mint',limit(29*z,18,27));
+                                hit(b.x,b.y,b.w,b.h,construct);
+                            };
+                    }
+                    continue;
+                }
+                // At overview scale, lower-row labels flank the packers' labels
+                // in a rectangular hall and flank the packers themselves in the ring.
+                const nudge=st.y>packerY ? Math.max(0,badgeWidth(z)/2+inset+3-(Math.abs(st.x)+packerX)*z) : 0;
+                const bx=x+Math.sign(st.x)*nudge+control.signShift, by=badgeTop(y,z);
+                if(bx+badgeWidth(z)/2>0 && bx-badgeWidth(z)/2<750 && by+badgeHeight(z)>94 && by<bottom)
+                    drawStatus(paint,factory,id,bx,y,z);
+                hit(x-w/2,y-w*.52,w,w*1.03,()=>boost(id));
+                if(gx+cog/2<=0 || gx-cog/2>=750 || gy+cog/2<=94 || gy-cog/2>=bottom)continue;
+                gears.push({st,control});
             }
-            for (const station of slots) {
-                if (installationAge(room, station) < 0) continue;
-                const [x, y] = atStation(view, station);
-                const w = Math.max(78, station.size * view.scale), h = Math.max(78, station.height * view.scale);
-                const top = Math.max(94, y - h / 2), base = Math.min(bottom, y + h / 2 + 9);
-                if (base > top) hit(x - w / 2, top, w, base - top, () => select(station));
-                if (station.device === 'merger' && nearby(view, x, y, -station.size * view.scale) &&
-                    f.info(station.product).packBlocked) {
-                    const left = x + 47 * view.scale, cy = y + (station.lift - 68) * view.scale;
-                    paint.box(left - 14, cy - 14, 28, 28, 14, '#a53b1d');
-                    for (const dx of [-7, 2]) paint.box(left + dx, cy - 7, 5, 14, 1, '#fffad7');
+            // Keep the mounts in one graphics mesh and the enamel faces together.
+            if(paint.workshopArt && paint.path)for(const {st:{upperArc},control:{x,y,gx,gy,cog}} of gears){
+                const lug:[number,number][]=[
+                    [x+Math.sign(gx-x)*(upperArc?50:65)*z,y+(upperArc?12:54)*z],[gx,gy]
+                ];
+                paint.path(lug,'#723217',cog*.51);
+                paint.path(lug,'#f1af49',cog*.36);
+            }
+            for(const {st:{id},control:{gx:x,gy:y,cog:size,touch}} of gears) {
+                hit(x-touch/2,y-touch/2,touch,touch,()=>{this.panel={id};});
+                if(paint.workshopArt)paint.workshopArt(z<.65?'settingsSmall':'settings',x,y,size,size);
+                else {
+                    paint.box(x-size/2,y-size/2,size,size,size/2,'#fff1d2');
+                    paint.text('⚙',x,y,size*.8,'#254b45');
                 }
             }
+            buildButton?.();
+            packing.draw(paint,stage,view,time);
         });
-        stockBar(p, g, bottom, packing, time, this.arrivals, t => select(t, true), hit, changed, panel);
-        if (panel) {
-            drawPanel(p, g, panel, view, slots, this.first, this.panelHit(g, controls, panel));
+        if(this.panel) {
+            const close=()=>{this.panel=undefined;};
+            const current=this.panel.id;
+            drawPanel(p,g,this.panel,bottom,controls.hit,close,controls.feedback,{
+                boost, motion:this.motion,
+                focus:id=>{
+                    if(this.focus(g,id,bottom)&&this.panel&&id<2)this.panel.returnTo=current;
+                },
+                visitFarm:controls.visitFarm&&(()=>{close();controls.visitFarm!();}),
+                locate:controls.locate&&(product=>{close();controls.locate!(product);}),
+            });
+        } else if(pending!==undefined) {
+            const y=bottom-134;
+            finish(p,'paper',56,y,638,112,24);
+            machineIcon(p,pending,124,y+55,78);
+            p.text(machineNames[pending],180,y+39,28,cocoa,true,'left',275);
+            const detail=g.freeBuild?'开局设备':stage===2&&pending===7?'建造后扩建圆形厂房':'蓝图 × 1';
+            p.text(detail,181,y+77,22,leaf,true,'left');
+            action(p,g.freeBuild?'免费建造':'使用蓝图',473,y+18,196,73,'mint',27);
+            controls.hit(56,y,638,112,()=>{});
+            controls.hit(473,y+12,196,88,construct);
         }
-        if (changed && !panel) this.stockFlight(p, room, changed);
-    }
-
-    private stockFlight(p: Paint, { time, factory, view, stations }: Scenery, change: Moment) {
-        const { product, upgrade, stock, start } = change;
-        if (!stock || (upgrade !== 'rank' && upgrade !== 'repair')) return;
-        const t = (time - start - .42) / .96;
-        if (t <= 0 || t >= 1) return;
-        const device = upgrade === 'repair' ? 'machine' : change.device;
-        const station = stations.find(s => s.product === product && s.device === device);
-        if (!station) return;
-        const [sx, sy] = atStation(view, station);
-        if (!nearby(view, sx, sy, 10)) return;
-        const k = t * t * (3 - 2 * t), size = 79 * Math.sin(Math.PI * t) ** .45;
-        const px = sx + (75 + product * 120 - sx) * k;
-        const py = sy + (view.bottom + 40 - sy) * k - Math.sin(Math.PI * t) * 105;
-        p.box(px - size / 2, py - size / 2, size, size, size / 2, '#ffdf80ed');
-        goodsArt(p, product, factory.info(product).rank, px, py, size);
     }
 }

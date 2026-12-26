@@ -1,177 +1,215 @@
-import { OUTPUT_SLOTS, RAW_SLOTS, SPINE_SLOTS } from './Factory';
-import type { Device, Factory, Piece, Product, Upgrade } from './Factory';
+import type { Factory } from './Factory';
 import type { PackingFeedback } from './PackingFeedback';
-import { layout, maxLevel, merge, PACK, project, rows, unproject } from './WorkshopLayout';
-import type { Point, Room } from './WorkshopLayout';
+import { ease, type WorkshopMotion } from './WorkshopMotion';
+import { bounds, flavour, location, seriesOf, sides } from './WorkshopLayout';
+import type { Point } from './WorkshopLayout';
 
 export type { Point } from './WorkshopLayout';
-export type Target = { product: Product; device: Device };
-export type Station = Target & { u: number; v: number; size: number; height: number; lift: number };
-export type Cargo = { product: Product; level: number; x: number; y: number; size: number; lit: boolean };
-export type View = { scale: number; dx: number; dy: number; top: number; bottom: number };
-export type Moment = Target & { start: number; upgrade: Upgrade; stock: number };
+export type Station = { id:number; x:number; y:number; pending:boolean; upperArc:boolean };
+export type Expansion = { from:number; to:number; progress:number };
+export const expansionSeconds=.85;
+// The bottom two bays are outside the previous footprint until the new
+// floor sweeps across their foundations.
+export const ringBayReady=.45;
+export type View = { scale:number; dx:number; dy:number; top:number; bottom:number; expansion?:Expansion };
 export type Scenery = {
-    view: View; factory: Factory; stations: Station[]; cargo: Cargo[]; time: number;
-    target?: Target; changed?: Moment;
+    view: View; factory: Factory; stations: Station[]; time:number;
+    beltTravel: number[];
+    motion: WorkshopMotion;
+    packing: PackingFeedback;
 };
-
-export const limit = (x: number, min: number, max: number) => Math.max(min, Math.min(max, x));
-export function screen(view: View, x: number, y: number): Point {
-    return [view.dx + x * view.scale, view.dy + y * view.scale];
-}
-export function atStation(view: View, station: Station) {
-    const [x, y] = project(station.u, station.v);
-    return screen(view, x, y - station.lift);
+export const limit = (x:number,min:number,max:number) => Math.max(min,Math.min(max,x));
+export function screen(view:View, x:number, y:number):Point {
+    return [view.dx+x*view.scale, view.dy+y*view.scale];
 }
 
-export function forUpgrade(product: Product, k: Upgrade): Target {
-    const device = k === 'rank' || k === 'merge' ? 'merger' : k === 'speed' ? 'machine' :
-        k === 'capacity' ? 'store' : k;
-    return { device, product: device === 'feed' || device === 'pack' ? 0 : product };
-}
-export function same(a?: Target, b?: Target) {
-    return !!a && !!b && a.product === b.product && a.device === b.device;
-}
+const mix=(a:number,b:number,t:number)=>a+(b-a)*t;
+const detour=(p:number,start:number,peak:number,leave:number,end:number)=>
+    ease((p-start)/(peak-start))*(1-ease((p-leave)/(end-leave)));
 
-export function installationAge({ changed, time }: Scenery, { product, device }: Target) {
-    if (changed?.upgrade !== 'repair' || changed.product !== product ||
-        (device !== 'machine' && device !== 'merger')) return Infinity;
-    return time - changed.start - (device === 'merger' ? .76 : .25);
-}
-
-// These are artwork tiers only. Each flavour still owns its stock and capacity,
-// and the batch in a merger can keep a different rank until it leaves the pot.
-const rooms = new WeakMap<Factory, Room>();
-export function workshopLayout(factory: Factory) {
-    const { products, pack } = factory.state;
-    const model = (speed: number) => 1 + Math.floor(speed / 2);
-    const expansions = products.reduce((n, w) => n + w.capacityLevel, 0);
-    // Fourteen packing speeds and 0–24 individual bin expansions each span six designs.
-    const packing = 1 + Math.floor(pack * maxLevel / 14);
-    const warehouse = 1 + Math.floor(expansions * maxLevel / 25);
-    const previous = rooms.get(factory);
-    if (previous?.pack === packing && previous.store === warehouse &&
-        products.every((w, i) => previous.levels[i] === (w.open ? model(w.speed) : 0))) return previous;
-    const levels = products.map(w => w.open ? model(w.speed) : 0);
-    levels.push(packing, warehouse);
-    const next = layout(levels);
-    rooms.set(factory, next);
-    return next;
-}
-
-export function stations(factory: Factory) {
-    const room = workshopLayout(factory);
-    const result: Station[] = [
-        { u: 0, v: room.top - 170, size: 142, height: 142, lift: 59, product: 0, device: 'feed' },
-    ];
-    for (const { id, x, y, w, h, primary } of room.targets) {
-        if (!primary && id >= 6) continue;
-        const [u, v] = unproject(x, y);
-        const device = id === 6 ? 'pack' : id === 7 ? 'store' :
-            !room.levels[id] ? 'repair' : primary ? 'machine' : 'merger';
-        result.push({ u, v, size: w, height: h, lift: h * (device === 'machine' ? .5 : .4),
-            product: id < 6 ? id as Product : 0, device });
+function stationPosition(stage:number,id:number,expansion?:Expansion):Point {
+    const target=location(stage,id);
+    if (!expansion || expansion.to!==stage) return target;
+    const slot=id>=2 && id<14 ? flavour(id) : -1;
+    // Newly unlocked sites, in particular slot six, have no old coordinates.
+    if (slot>=sides[expansion.from][seriesOf(id)]) return target;
+    const [x,y]=location(expansion.from,id);
+    const t=ease(expansion.progress);
+    if (stage===3 && slot===4) {
+        // Move the far press down the outside before the lower row spreads.
+        // A straight diagonal would cross the two stations below it.
+        const arc=4*t*(1-t)*150;
+        return [mix(x,target[0],t)+Math.sign(x)*arc,mix(y,target[1],t*(2-t))];
     }
-    return result;
+    const u=stage===3 && slot===3 ? t*t : t;
+    return [mix(x,target[0],u),mix(y,target[1],u)];
 }
 
-export function cargo(factory: Factory, feedback: PackingFeedback) {
-    const result: Cargo[] = [];
-    const push = (product: Product, pos: Point, item?: Piece, rawIndex = -1) => {
-        const [x, y] = project(...pos);
-        result.push({ product, x, y, level: item?.rank ?? 1, size: item ? 51 : 42,
-            lit: item ? feedback.tracks(item) : feedback.tracksRaw(product, rawIndex) });
-    };
-    for (const line of workshopLayout(factory).lines) {
-        if (!('path' in line)) continue;
-        const { path, y, s } = line, product = line.id as Product, w = factory.state.products[product];
-        const rawEnd = path.length - merge - 49;
-        w.raw.forEach((d, i) => {
-            const [u, v] = path.at(rawEnd - (rawEnd - 15) * d / RAW_SLOTS);
-            push(product, [s * u, y + v], undefined, i);
-        });
-        for (const item of w.output)
-            push(product, [s * (14 + (merge - 55) * item.left / OUTPUT_SLOTS), y], item);
-        if (w.merging?.left === 0) push(product, [s * (merge - 36), y], w.merging);
+export function stations(factory: Factory, pending?:number, expansion?:Expansion) {
+    const {open,stage}=factory.state;
+    const result:Station[]=[];
+    for (let id=0;id<20;id++) {
+        if (id===16 || id===17 || (id<18 && !open[id] && id!==pending)) continue;
+        if (id>=2 && id<14 && flavour(id)>=sides[stage][seriesOf(id)]) continue;
+        const [x,y]=stationPosition(stage,id,id===pending?undefined:expansion);
+        const upperArc=stage===3 && id>=2 && id<14 && location(stage,id)[1]<708;
+        result.push({id,x,y,pending:id===pending,upperArc});
     }
-    factory.state.spine.forEach((belt, i) => {
-        const length = i ? rows[i - 1] - rows[i] : PACK - 55;
-        for (const job of belt)
-            push(job.product, [0, rows[i] + (1 - job.left / SPINE_SLOTS[i]) * length], job);
-    });
-    return result;
+    return result.sort((a,b)=>a.y-b.y);
+}
+
+const cogWidth=(z:number)=>limit(57*z,30,58);
+const touchWidth=(cog:number)=>Math.max(46,cog+8);
+const outwardOffset=(z:number,touch:number)=>Math.max(80*z,touch/2+3);
+
+// Fit the action into the clear part of a rectangular bay at overview zoom.
+// Its visible edges and its hit rectangle must move together.
+export function buildAt(st:Pick<Station,'id'>, x:number, y:number, z:number) {
+    const slot=flavour(st.id);
+    let w=limit(138*z,78,145);
+    const h=limit(56*z,34,55);
+    const side=seriesOf(st.id)?1:-1;
+    if (slot===0 || slot===1 || slot===4) {
+        // The preceding station's gear faces this new site.
+        const gap=(slot===0?225:230)*z;
+        const touch=touchWidth(cogWidth(z));
+        x+=side*Math.max(0,outwardOffset(z,touch)+touch/2+2+w/2-gap);
+    } else if (slot===3) {
+        // Between the 190-wide packing and outer machine bases.
+        w=Math.min(w,230*z-4);
+        x+=side*Math.max(0,w/2+2-95*z);
+    }
+    return {x:x-w/2,y:y+54*z-h/2,w,h};
+}
+
+export function controlsAt(v:View, station:Pick<Station,'x'|'y'|'id'|'upperArc'>) {
+    const [x,y]=screen(v,station.x,station.y);
+    const z=v.scale;
+    const w=limit(164*z,48,266);
+    const cog=cogWidth(z), touch=touchWidth(cog);
+    const side=seriesOf(station.id) ? 1 : -1;
+    const packer=station.id===14 || station.id===15;
+    // Keep both inward-facing packer controls on their own side of the aisle.
+    // Lower them at small scales so the centre of the body still boosts.
+    const clearance=touch/2+3;
+    const offset=packer ? -Math.min(80*z,Math.abs(station.x)*z-clearance) : outwardOffset(z,touch);
+    // The next machine's badge sits below the upper arc. Mount the cog on its side.
+    // The outer press passes two rows on its way down to the ring. Its sign
+    // swings out past the first gear, then the lower gear lifts to let it pass.
+    const p=v.expansion?.to===3 ? v.expansion.progress : 1;
+    const slot=station.id>=2 && station.id<14 ? flavour(station.id) : -1;
+    const signShift=slot===4 ? side*20*detour(p,.33,.48,.50,.625) : 0;
+    const rise=station.upperArc ? 64*ease(p) : slot===3 ? 80*detour(p,.52,.65,.83,.95) : 0;
+    const drop=packer ? Math.max(46*z,clearance) : (46-rise)*z;
+    return {x,y,w,cog,touch,gx:x+side*offset,gy:y+drop,signShift};
+}
+
+export const badgeWidth=(z:number)=>limit(128*z,62,134);
+export const badgeHeight=(z:number)=>limit(52*z,28,54);
+export const badgeTop=(y:number,z:number)=>y-96*z-badgeHeight(z);
+
+// At overview scale, the plaques and controls have a minimum readable size.
+// Anchor the building, sign, hit area and deposit counter to the same sill.
+export function storePlacement(view:View,stage:number,id:number) {
+    const [x,y]=screen(view,...stationPosition(stage,id,view.expansion));
+    const z=view.scale, raw=id===18;
+    const signW=limit(156*z,88,164), signH=limit(48*z,28,50);
+    const height=(raw?208:192)*z;
+    let cy=y+(raw?88:98)*z;
+    if(raw) {
+        const [,baseY]=screen(view,...stationPosition(stage,0,view.expansion));
+        cy=Math.min(cy,badgeTop(baseY,z)-signH/2-4);
+    } else {
+        const [px,py]=stationPosition(stage,14,view.expansion);
+        const {gy,touch}=controlsAt(view,{x:px,y:py,id:14,upperArc:false});
+        cy=Math.max(cy,gy+touch/2+2+height*.92);
+    }
+    const top=cy-height*.92;
+    return {x,cy,top,height,signW,signH};
 }
 
 export class FactoryCamera {
-    private room?: Room;
-    private manual = false;
-    private x = 0;
-    private y = 0;
-    private scale = 1;
-    private transition?: { x: number; y: number; scale: number; progress: number };
+    private stage=-1;
+    private x=0;
+    private y=0;
+    private scale=1;
+    private fit=1;
+    private previousBottom=0;
+    private travel?:{ x:number; y:number; scale:number; expansion:Expansion };
+    get expansion() { return this.travel?.expansion; }
+    enter() { this.stage=-1; this.travel=undefined; }
 
-    enter(factory: Factory, age = Infinity) {
-        const next = workshopLayout(factory);
-        if (this.manual || age >= .46) this.transition = undefined;
-        else if (next !== this.room)
-            this.transition = { x: this.x, y: this.y, scale: this.scale, progress: 0 };
-        if (this.transition) this.transition.progress = age / .46;
-        this.room = next;
+    focus(bottom:number,stage:number,id:number) {
+        this.travel=undefined;
+        this.configure(stage,bottom);
+        const [x,y]=location(stage,id);
+        this.x=x;
+        this.y=y;
+        this.scale=Math.max(.9,this.fit);
     }
 
-    reset() { this.manual = false; this.transition = undefined; }
-
-    private fit(bottom: number) {
-        const { minX, maxX, minY, maxY } = this.room!.bounds;
-        const scale = Math.min(694 / (maxX - minX), (bottom - 235) / (maxY - minY));
-        return { x: (minX + maxX) / 2, y: (minY + maxY) / 2, scale };
+    expand(bottom:number,from:number,to:number) {
+        if (to<=from || !bounds[from] || !bounds[to]) return;
+        this.view(bottom,from);
+        const {x,y,scale}=this;
+        this.configure(to,bottom);
+        this.travel={x,y,scale,expansion:{from,to,progress:0}};
+        this.frameStage();
     }
-
-    view(bottom: number): View {
-        const top = 175;
-        if (!this.manual && this.room) {
-            const { x, y, scale } = this.fit(bottom), from = this.transition;
-            if (from) {
-                const t = from.progress, ease = t * t * (3 - 2 * t);
-                this.x = from.x + (x - from.x) * ease;
-                this.y = from.y + (y - from.y) * ease;
-                this.scale = from.scale + (scale - from.scale) * ease;
-            } else {
-                this.x = x;
-                this.y = y;
-                this.scale = scale;
-            }
+    advance(seconds:number) {
+        if (!this.travel || !Number.isFinite(seconds) || seconds<=0) return;
+        const {from,to,progress}=this.travel.expansion;
+        const next=progress+seconds/expansionSeconds;
+        if (next>=1-1e-8) this.travel=undefined;
+        else this.travel.expansion={from,to,progress:next};
+        this.frameStage();
+    }
+    private frameStage() {
+        const [l,t,r,b]=bounds[this.stage];
+        const x=(l+r)*.5,y=(t+b)*.5-28;
+        const start=this.travel;
+        const u=start?ease(start.expansion.progress):1;
+        this.x=start?mix(start.x,x,u):x;
+        this.y=start?mix(start.y,y,u):y;
+        this.scale=start?mix(start.scale,this.fit,u):this.fit;
+    }
+    private configure(stage:number,bottom:number) {
+        if (this.stage===stage && this.previousBottom===bottom) return;
+        const [left,top,right,foot] = bounds[stage];
+        this.fit=Math.min(728/(right-left+52),(bottom-94-176)/(foot-top+240));
+        if (this.stage!==stage) {
+            this.travel=undefined;
+            this.stage=stage;
+            this.frameStage();
+        } else if (this.travel) this.frameStage();
+        this.previousBottom=bottom;
+    }
+    view(bottom:number,stage = Math.max(0,this.stage)):View {
+        this.configure(stage,bottom);
+        const [l,t,r,b]=bounds[stage];
+        this.scale=limit(this.scale,Math.max(this.fit*.83, (bottom-80)/4850),1.6);
+        if (!this.travel) {
+            this.x=limit(this.x,l,r);
+            this.y=limit(this.y,t,b);
         }
-        return { scale: this.scale, dx: 375 - this.x * this.scale,
-            dy: (top + bottom) / 2 - this.y * this.scale, top, bottom };
+        const view:View={dx:375-this.x*this.scale,dy:(bottom+94-104)/2-this.y*this.scale,scale:this.scale,top:94,bottom};
+        if (this.travel) view.expansion=this.travel.expansion;
+        return view;
     }
-
-    pan(dx: number, dy: number, bottom: number) {
-        if (!this.room) return;
+    pan(dx:number,dy:number,bottom:number) {
+        this.travel=undefined;
+        const v=this.view(bottom);
+        this.x-=dx/v.scale;
+        this.y-=dy/v.scale;
         this.view(bottom);
-        this.manual = true;
-        const b = this.room.bounds;
-        this.x = limit(this.x - dx / this.scale, b.minX - 80, b.maxX + 80);
-        this.y = limit(this.y - dy / this.scale, Math.max(b.minY - 80, -4100 + (bottom - 13) / 2 / this.scale),
-            Math.min(b.maxY + 80, 2500 - (bottom - 175) / 2 / this.scale));
     }
-
-    zoomAt(bottom: number, factor: number, from: Point, to = from) {
-        if (!this.room || !Number.isFinite(factor) || factor <= 0) return;
-        const view = this.view(bottom);
-        const x = (from[0] - view.dx) / view.scale, y = (from[1] - view.dy) / view.scale;
-        this.manual = true;
-        this.scale = limit(this.scale * factor, Math.max(this.fit(bottom).scale * .92, (bottom - 94) / 5450), 1.75);
-        const now = screen(this.view(bottom), x, y);
-        this.pan(to[0] - now[0], to[1] - now[1], bottom);
-    }
-
-    focus(station: Station, bottom: number) {
-        const [x, y] = project(station.u, station.v);
-        this.view(bottom);
-        this.manual = true;
-        this.scale = limit(this.scale, .97, 1.15);
-        this.x = x;
-        this.y = y - station.lift + (station.device === 'pack' || station.device === 'feed' ? 108 : -78);
+    zoomAt(bottom:number,factor:number,from:Point,to=from) {
+        if (!Number.isFinite(factor)||factor<=0) return;
+        this.travel=undefined;
+        const view=this.view(bottom);
+        const wx=(from[0]-view.dx)/view.scale, wy=(from[1]-view.dy)/view.scale;
+        this.scale*=factor;
+        const [x,y]=screen(this.view(bottom),wx,wy);
+        this.pan(to[0]-x,to[1]-y,bottom);
     }
 }

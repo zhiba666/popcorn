@@ -1,79 +1,91 @@
-import type { Factory, PackedItem, Piece, Product } from './Factory';
+import type { Factory, FactoryEvents, Parcel } from './Factory';
+import type { Paint } from '../Paint';
+import { storePlacement } from './FactoryMap';
+import type { View } from './FactoryMap';
 
-type Delivery = { count: number; start: number; tracked: boolean };
+type Delivery = { id: number; amount: number; at: number; last: number; opening: number };
+const rise = .12, fall = .2, doorDuration = .55, batchDuration = .85;
 
-export function packingState(factory: Factory) {
-    const { waiting, current } = factory.sharedStatus('pack');
-    const blocked = factory.state.products.filter(w => w.merging?.left === 0);
-    return { blocked, jam: blocked.length > 0 || waiting >= 2, waiting, current };
+function doorPosition(e: Delivery, time: number) {
+    return Math.max(0, Math.min(1, (time - e.opening) / rise, (e.last + doorDuration - time) / fall));
 }
 
-// Tag only real, stationary pieces at the instant of the upgrade. The same
-// objects travel from the chamber through the junctions and into the packer.
+function elapsed(at: number | undefined, time: number, duration: number) {
+    if (at !== undefined && time >= at && time < at + duration) return time - at;
+}
+
+// The simulation may finish several jobs in one frame. Keep visual timestamps
+// off the saved objects, with one counter per store and one seal per packer.
 export class PackingFeedback {
-    private pending = new Set<Piece>();
-    private intake?: { factory: Factory; product: Product; start: number };
-    private total = 0;
-    private finish = Infinity;
-    readonly deliveries: (Delivery | undefined)[] = [];
-
-    begin(factory: Factory) {
-        this.clear();
-        this.pending = new Set(factory.queuedForPack());
-        this.total = this.pending.size;
-    }
-
-    beginMerge(factory: Factory, product: Product) {
-        const queued = factory.info(product).rawWaiting;
-        if (queued < 2) return;
-        this.clear();
-        this.intake = { factory, product, start: factory.intakes[product] };
-        this.total = queued;
-    }
+    private deliveries: Delivery[] = [];
+    private releases = new WeakMap<Parcel, number>();
+    private seals = new Map<number, number>();
 
     clear() {
-        this.pending.clear();
-        this.intake = undefined;
         this.deliveries.length = 0;
-        this.total = 0;
-        this.finish = Infinity;
+        this.releases = new WeakMap();
+        this.seals.clear();
     }
 
-    get progress() {
-        if (this.total) return { done: this.total - this.remaining, total: this.total };
+    boost(factory: Factory, id: number, time: number) {
+        return factory.boost(id, this.events(time));
     }
 
-    get rawProduct() { return this.intake?.product; }
-    private get remaining() {
-        if (!this.intake) return this.pending.size;
-        const { factory, product, start } = this.intake;
-        return Math.max(0, this.total - (factory.intakes[product] - start));
+    released(item: Parcel, time: number) {
+        return elapsed(this.releases.get(item), time, .30);
     }
 
-    tracksRaw(product: Product, index: number) {
-        return this.rawProduct === product && index < this.remaining;
+    packed(id: number, time: number) {
+        return elapsed(this.seals.get(id), time, .45);
     }
 
-    tracks(item: Piece) { return this.pending.has(item); }
+    door(id: number, time: number) {
+        const e = this.deliveries.find(d => d.id === id);
+        const t = e ? doorPosition(e, time) : 0;
+        return t * t * (3 - 2 * t);
+    }
 
-    advance(now: number, packed?: PackedItem[]) {
-        if (!packed) {
-            if (this.total || this.deliveries.length) this.clear();
+    events(time: number): FactoryEvents {
+        return {
+            release: item => this.releases.set(item, time),
+            deposit: source => {
+                // Let the current carton finish forming during a rush.
+                if (source >= 14 && this.packed(source, time) === undefined) this.seals.set(source, time);
+                this.deposit(source < 2 ? 18 : 19, time);
+            },
+        };
+    }
+
+    private deposit(id: number, time: number) {
+        const e = this.deliveries.find(d => d.id === id);
+        if (!e) {
+            this.deliveries.push({ id, amount: 1, at: time, last: time, opening: time });
             return;
         }
-        for (const { job, added, secondsAgo } of packed) {
-            const tracked = this.pending.delete(job);
-            const start = now - secondsAgo;
-            if (tracked && !this.pending.size) this.finish = start;
-            if (added) this.deliveries[job.product] = { count: added, start, tracked };
+        // A second delivery during closing reverses the door at its current height.
+        e.opening = time - rise * doorPosition(e, time);
+        e.last = time;
+        if (time >= e.at + batchDuration) {
+            e.at = time;
+            e.amount = 0;
         }
-        this.deliveries.forEach((d, i) => {
-            if (d && now - d.start >= 1.15) this.deliveries[i] = undefined;
-        });
-        if (this.intake && !this.remaining && this.finish === Infinity) this.finish = now;
-        if (now - this.finish > 1.45) {
-            this.total = 0;
-            this.intake = undefined;
+        ++e.amount;
+    }
+
+    draw(p: Pick<Paint, 'box' | 'text'>, stage: number, v: View, time: number) {
+        for (const e of this.deliveries) {
+            if (time < e.at || time >= e.last + batchDuration) continue;
+            const { x, cy: sill, signH, top } = storePlacement(v, stage, e.id);
+            const age = time - e.at;
+            const bounce = Math.sin(Math.PI * Math.min(1, age / .23));
+            const r = 16 + 2 * bounce;
+            // Move away from the sign, leaving the packer controls clear.
+            const gap = 5 + 4 * bounce + 12 * Math.min(1, age / batchDuration);
+            const cy = e.id === 19 ? sill + signH / 2 + gap + r : top - gap - r;
+            if (x+38<=0 || x-38>=750 || cy+r<=v.top || cy-r>=v.bottom) continue;
+            p.box(x - 38, cy - r, 76, 2 * r, r, '#674023');
+            p.box(x - 36, cy - r + 2, 72, 2 * r - 4, r - 2, '#10634f');
+            p.text('+' + e.amount, x, cy, Math.round(22 + 3 * bounce), '#fff7b6', true, 'center', 67);
         }
     }
 }

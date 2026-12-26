@@ -4,9 +4,9 @@ import { farmArt } from './farm/FarmView';
 
 // Regular grids are sliced by CocosStage. The other pages are addressed by atlas frame id.
 export const grids = {
-    resources: ['icons'],
-    board: ['stockDigits', 'stockPlate'],
-    production: ['harvest', 'dispensers', 'shop'],
+    resources: ['icons', 'navigation'],
+    board: ['stockDigits', 'stockPlate', 'effects', 'warehouse', 'dispensers', 'riceCakes', 'shop'],
+    production: ['harvest'],
     collection: ['customers'],
     workshop: [],
     farm: [],

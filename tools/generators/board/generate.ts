@@ -4,7 +4,10 @@ import sharp from 'sharp';
 import { mkdirSync, writeFileSync } from 'node:fs';
 import { frames } from './Art';
 import { roundLedger, surface } from './MarketArt';
-import { copyTextures } from '../static-art.cjs';
+import { tileSize, tileSurface } from './BoardTiles';
+import { spriteSheet } from './SpriteSheets';
+import { drawEffect, effectSize } from './Effects';
+import { exportIcons } from '../static-art.cjs';
 import { maxGoodsLevel, productNames } from '../../../assets/scripts/Config';
 import { atlas, goodsFrame } from '../../../assets/scripts/Paint';
 import type { AtlasEntry } from '../../../assets/scripts/Decor';
@@ -13,6 +16,7 @@ const artRoot = 'art';
 const artDir = artRoot + '/board';
 const boardDir = 'assets/board';
 const productionDir = 'assets/production';
+const resourcesDir = 'assets/resources';
 const pngOptions = { palette: true, effort: 7, colours: 256, dither: .65 };
 type Canvas = ReturnType<typeof createCanvas>;
 
@@ -66,8 +70,8 @@ async function pack(bundle: Bundle) {
     const parts = groups[bundle], dir = 'assets/' + bundle;
     const index: Record<string, AtlasEntry> = {};
     if (bundle === 'board') {
-        // Cells 0–5 are paired backgrounds. Cell 6 is shared by all highlights.
-        const size = 184;
+        // Cells 0–5 are paired backgrounds. Cell 6 holds the brass feet of the machines.
+        const size = tileSize;
         for (let i = 0; i < 7; ++i) {
             index['tile' + i] = { page: 'shopTiles', rect: [i % 4 * size, Math.floor(i / 4) * size, size, size] };
         }
@@ -119,7 +123,8 @@ async function bakeGoods() {
         .png().toBuffer());
     add('harvest79', canvas(size, size, c => c.drawImage(basket, 0, 0)));
 
-    if (flavours.length !== productNames.length) throw Error('Missing product art');
+    // Rice cakes use a separate sheet with one row per flavour.
+    if (flavours.length * 2 !== productNames.length) throw Error('Missing product art');
     for (const [p, name] of flavours.entries()) {
         const source = sharp(artDir + '/products/' + name + '.png');
         const meta = await source.metadata();
@@ -143,6 +148,22 @@ async function bakeGoods() {
     console.log('harvest', width, height, result.length);
 }
 
+async function bakeRice() {
+    const flavours = ['milk', 'caramel', 'strawberry', 'nut', 'wheat', 'chocolate'] as const;
+    const slot = (name: typeof flavours[number], grade: number) => flavours.indexOf(name) * maxGoodsLevel + grade - 1;
+    await spriteSheet(artDir, boardDir, 'riceCakes', 160, [
+        ...flavours.map((name): [string, number, number] => ['products/' + name + '-rice-cakes', 4, 3]),
+        ['products/rice-cake-towers', 3, 2, flavours.map(name => slot(name, 10))],
+        ['products/rice-cake-specials', 2, 2, [
+            slot('strawberry', 11), slot('strawberry', 12), slot('wheat', 11), slot('chocolate', 12),
+        ]],
+        ['products/rice-cake-boat-and-teapot', 2, 1, [slot('milk', 11), slot('caramel', 12)]],
+    ], pngOptions);
+    await spriteSheet(artDir, boardDir, 'dispensers', 256, [
+        ['dispensers/dispensers', 3, 2], ['dispensers/rice-machines', 3, 2], ['dispensers/plain-machines', 2, 1],
+    ], pngOptions);
+}
+
 async function bakeStock() {
     // Both masters are 12× the board size. Keep the same 4× scale for the plate and its type.
     for (const [sheet, part, w, h] of [
@@ -160,20 +181,61 @@ async function bakeStock() {
     }
 }
 
+async function bakeEffects() {
+    const [cols, rows] = atlas.effects;
+    const sheet = canvas(effectSize * cols, effectSize * rows, c => {
+        for (let i = 0; i < cols * rows; i++) {
+            c.save();
+            c.translate((i % cols + .5) * effectSize, (Math.floor(i / cols) + .5) * effectSize);
+            drawEffect(c, i);
+            c.restore();
+        }
+    });
+    // Keep the full range of alpha in the soft edges of the lights.
+    await sharp(sheet.toBuffer('image/png')).png({ compressionLevel: 9 }).toFile(boardDir + '/effects.png');
+}
+
+async function bakeBoard() {
+    await bakeEffects();
+    const [cols, rows] = atlas.tiles;
+    const base = await loadImage(artDir + '/shop/shopTiles.png');
+    if (base.width !== cols * tileSize || base.height !== rows * tileSize)
+        throw Error('Unexpected tile sheet dimensions');
+    const tiles = canvas(base.width, base.height, c => {
+        for (let i = 0; i < 7; ++i) {
+            const x = i % cols * tileSize, y = Math.floor(i / cols) * tileSize;
+            c.save();
+            c.translate(x, y);
+            c.drawImage(base, x, y, tileSize, tileSize, 0, 0, tileSize, tileSize);
+            tileSurface(c, i);
+            c.restore();
+        }
+    });
+    await sharp(tiles.toBuffer('image/png')).png(pngOptions).toFile(boardDir + '/shopTiles.png');
+    const chest = sharp(artDir + '/dispensers/warehouse.png');
+    const meta = await chest.metadata();
+    if (!meta.hasAlpha || meta.width !== meta.height * atlas.warehouse[0])
+        throw Error('Expected three square transparent warehouse frames');
+    await chest.resize(768, 256).png(pngOptions).toFile(boardDir + '/warehouse.png');
+    await sharp(artDir + '/shop/valley.png').resize(1440, 480).jpeg({quality: 92}).toFile(boardDir + '/shop.jpg');
+}
+
 async function main() {
     mkdirSync(boardDir, {recursive:true});
     if (process.argv.includes('--stock')) return bakeStock();
     mkdirSync(productionDir, {recursive:true});
+    mkdirSync(resourcesDir, {recursive:true});
+    if (!process.argv.includes('--goods')) {
+        await bakeBoard();
+        await spriteSheet(artDir, resourcesDir, 'navigation', 192, [['shop/navigation', 3, 2]], pngOptions);
+    }
+    if (process.argv.includes('--board')) return;
     await bakeGoods();
+    await bakeRice();
     if (process.argv.includes('--goods')) return;
     await bakeStock();
-    for (const bundle of ['board', 'resources', 'production']) {
-        const dir = 'assets/' + bundle;
-        mkdirSync(dir, {recursive:true});
-        copyTextures(bundle, artRoot, dir);
-    }
+    await exportIcons(artRoot, resourcesDir);
     await sharp(artDir + '/customers/customers.png').png(pngOptions).toFile('assets/collection/customers.png');
-    await sharp(artDir + '/dispensers/dispensers.png').resize(768, 512).png(pngOptions).toFile(productionDir + '/dispensers.png');
     await shop();
     const background = await loadImage(await sharp(artDir + '/shop/shop.jpg')
         .resize(153, 102).blur(2.6).modulate({brightness: .49, saturation: .78}).png().toBuffer());

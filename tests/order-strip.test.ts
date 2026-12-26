@@ -1,128 +1,456 @@
 import { test } from 'node:test';
 import { deepStrictEqual, equal, ok } from 'node:assert/strict';
-import { Game, orders } from '../assets/scripts/Game';
-import { Play } from '../assets/scripts/Play';
-import { goodsArt, numberText, type Paint, type Sheet } from '../assets/scripts/Paint';
+import { center, customerCodes } from '../assets/scripts/Config';
+import { Game, type Order } from '../assets/scripts/Game';
+import { fx, goodsArt, numberText, type OrderFood, type Paint, type Sheet, type ShopPart, type Surface } from '../assets/scripts/Paint';
 import { BoardFeedback } from '../assets/scripts/board/BoardFeedback';
-import { OrderStrip } from '../assets/scripts/orders/OrderStrip';
-import { planOrder } from '../assets/scripts/orders/OrderPlan';
+import { cx, cy } from '../assets/scripts/board/BoardMotion';
+import { headerY } from '../assets/scripts/Viewport';
+import { OrderStrip, paperY } from '../assets/scripts/orders/OrderStrip';
+import { dayOrders } from '../assets/scripts/orders/OrderProgress';
+import { planOrder, type OrderPlan } from '../assets/scripts/orders/OrderPlan';
+import { drawOrderTickets, orderRailY, ticketPlans } from '../assets/scripts/orders/OrderTickets';
 
 class Scene implements Paint {
     images: { sheet: Sheet; frame: number; x: number; y: number; w: number }[] = [];
+    dishes: { product: number; level: number; x: number; y: number; w: number }[] = [];
     labels: { text: string; x: number; y: number }[] = [];
-    box() {}
+    box: Paint['box'] = () => {};
     text(text: string, x: number, y: number) { this.labels.push({ text, x, y }); }
     art(sheet: Sheet, frame: number, x: number, y: number, w: number) {
         this.images.push({ sheet, frame, x, y, w });
     }
     clip(_x: number, _y: number, _w: number, _h: number, draw: (p: Paint) => void) { draw(this); }
+    // Both product sheets pass through this callback.
+    food: OrderFood = (product, level, x, y, w, opacity, paint) => {
+        this.dishes.push({ product, level, x, y, w });
+        goodsArt(paint, product, level, x, y, w, opacity);
+    };
     get faces() { return this.images.filter(a => a.sheet === 'customers' && a.y < 270); }
     get deliveries() { return this.labels.filter(l => l.text === '交付'); }
+    get checks() { return this.labels.filter(l => l.text === '✓'); }
 }
 
-function board(game: Game) {
-    const play = new Play({ save() {}, sound() {}, music() {} }, game.save());
-    const render = () => {
-        const scene = new Scene();
-        play.render(scene);
-        return scene;
-    };
-    return { play, game: play.game, render };
+function draw(plans: OrderPlan[], strip = new OrderStrip(), room = 0) {
+    const scene = new Scene();
+    const hits = strip.draw(scene, plans, 0, new BoardFeedback(), scene.food, room);
+    return { scene, hits };
 }
 
-test('three initial customers are centred with rewards, including the two future flavours', () => {
-    const { render } = board(new Game()), scene = render();
-    deepStrictEqual(scene.faces.map(f => f.frame), [0, 1, 2]);
-    equal(scene.faces[1].x, 375);
-    equal(scene.labels.filter(l => l.text === '500').length, 3);
-    equal(scene.images.filter(a => a.sheet === 'icons' && a.frame === 0 && a.y > 86 && a.y < 270).length, 3);
-    deepStrictEqual(scene.images.filter(a => a.sheet === 'harvest' && a.y > 86 && a.y < 270)
-        .map(a => a.frame), [5, 15, 25]);
-    equal(scene.deliveries.length, 0);
+function controls(game: Game, plans = ticketPlans(game)) {
+    const scene = new Scene(), opened: number[] = [];
+    const taps: (() => void)[] = [];
+    drawOrderTickets(scene, (_x, _y, _w, _h, run) => taps.push(run), {
+        plans, strip: new OrderStrip(), feedback: new BoardFeedback(), food: scene.food,
+        time: 0, boardInset: 0, menuRow: false,
+        machine: product => opened.push(product),
+        deliver: order => { game.deliver(order); },
+    });
+    return { scene, opened, taps };
+}
+
+test('the single centred first order links to product zero, then switches to delivery after merging', () => {
+    const game = new Game(), first = controls(game);
+    deepStrictEqual(first.scene.faces.map(f => [f.frame, f.x]), [[0, 375]]);
+    deepStrictEqual(first.scene.labels.map(l => l.text), ['3', '100']);
+    deepStrictEqual(first.scene.dishes.map(d => [d.product, d.level, d.x]), [[0, 3, 375]]);
+    equal(first.scene.images.filter(a => a.sheet === 'icons' && a.frame === 0).length, 1);
+    equal(first.taps.length, 1);
+    first.taps[0]();
+    deepStrictEqual(first.opened, [0]);
+    equal(game.coins, 0);
+    ok(game.build(0) && game.build(2));
+    game.supply.deliverSupplies([4, 0, 0, 0, 0, 0, 0, 0]);
+    ok(game.supply.fill(0, 4));
+    game.advanceTime(30);
+    ok(game.supply.fill(2, 4));
+    game.advanceTime(60);
+    const [a, b, c, d] = Array.from({length: 4}, () => game.fire(center));
+    equal(game.drag(a, b), 'merge');
+    equal(game.drag(c, d), 'merge');
+    equal(game.drag(b, d), 'merge');
+    const ready = controls(game);
+    equal(ready.taps.length, 1);
+    equal(ready.scene.deliveries.length, 1);
+    ready.taps[0]();
+    ready.taps[0]();
+    deepStrictEqual(ready.opened, []);
+    deepStrictEqual(game.done, ['R1']);
+    equal(game.coins, 100);
+    ok(game.settling);
+    equal(controls(game).taps.length, 0);
+    const resumed = new Game(game.save());
+    ok(!resumed.loadFailed && resumed.settling && resumed.confirmDay());
+    ok(!resumed.confirmDay());
+    equal(resumed.day, 2);
+    equal(resumed.coins, 120);
+    equal(controls(resumed).scene.faces.length, 2);
 });
 
-test('all fixed recipes display every grade and gold value, wrapping even the largest order', () => {
-    const game = Game.preset('late'), strip = new OrderStrip(), feedback = new BoardFeedback();
-    for (const order of orders) {
+test('the generated cards show each grade and payout, with aligned machine links at both screen heights', () => {
+    const game = Game.preset('late'), shown = new Set<number>();
+    for (let day = 1; day <= 90; ++day) for (const order of dayOrders(day)) {
         const plan = planOrder(game, order);
         for (const room of [0, 138]) {
-            const p = new Scene();
-            strip.draw(p, [plan], 0, feedback, (product, grade, x, y, size, alpha, paint) =>
-                goodsArt(paint, product, grade, x, y, size, alpha), room);
-            deepStrictEqual(p.labels.map(l => l.text), [...order.needs.map(n => String(n.level)), numberText(order.gold)]);
-            const goods = p.images.filter(a => a.sheet === 'harvest');
-            equal(goods.length, order.needs.length);
-            if (goods.length > 3) ok(new Set(goods.map(g => g.y)).size > 1);
-            for (const [i, a] of goods.entries()) {
+            const { scene, hits } = draw([plan], undefined, room);
+            equal(scene.faces[0].frame, customerCodes.indexOf(order.id[0]));
+            deepStrictEqual(scene.labels.map(l => l.text), [...order.needs.map(n => String(n.level)), numberText(order.gold)]);
+            deepStrictEqual(scene.dishes.map(d => [d.product, d.level]), order.needs.map(n => [n.product, n.level]));
+            deepStrictEqual(hits.map(h => h.product), order.needs.map(n => n.product));
+            for (const [i, a] of scene.dishes.entries()) {
+                shown.add(a.product);
                 ok(Math.abs(a.x - 375) + a.w / 2 < 95 && a.y + a.w / 2 < 231);
-                for (const b of goods.slice(0, i))
-                    ok(Math.max(Math.abs(a.x - b.x), Math.abs(a.y - b.y)) >= a.w - .01);
+                const hit = hits[i];
+                ok(hit.x <= a.x && hit.x + hit.w >= a.x && hit.y <= a.y && hit.y + hit.h >= a.y);
+                for (const b of scene.dishes.slice(0, i))
+                    ok(Math.abs(a.x - b.x) >= (a.w + b.w) / 2 - .01);
             }
         }
     }
+    equal(shown.size, 12);
 });
 
-test('half-visible edge, swiping across a button, held order, and ready-first delivery', () => {
-    const fixture = Game.preset('late');
-    fixture.done = [];
-    const { play, game, render } = board(fixture);
-    const start = render().faces;
-    deepStrictEqual(start.map(f => f.frame), [0, 1, 2, 3]);
-    equal(Math.round(start[3].x), 741);
-    const first = game.current()[1];
-    ok(game.prepareTicket(first));
-    const ready = render();
-    equal(ready.faces[0].frame, 1);
-    const { x, y } = ready.deliveries[0];
-    play.down(x, y);
-    play.move(x + 80, y);
-    play.up(x, y);
+test('three compact dishes keep their touch columns, badges and delivery targets at both screen heights', () => {
+    const order: Order = { id: 'R1', stage: 1, gold: 500,
+        needs: [6, 1, 11].map((product, i) => ({ product, level: 10 + i, count: 1 })) };
+    const stride = 178 / 3;
+    for (const room of [0, 32, 138]) {
+        const plan = planOrder(new Game(), order), strip = new OrderStrip();
+        const { hits, scene: empty } = draw([plan], strip, room);
+        equal(hits.length, 3);
+        const hitTop = Math.min(146, paperY(room));
+        for (const [i, hit] of hits.entries()) {
+            equal(hit.product, order.needs[i].product);
+            ok(Math.abs(hit.x - (375 + (i - 1.5) * stride)) < .01);
+            deepStrictEqual([hit.y, hit.w, hit.h], [hitTop, stride, 230 - hitTop]);
+        }
+
+        plan.state = '已齐货';
+        plan.rows.forEach(r => { r.have = 1; });
+        const scene = new Scene(), feedback = new BoardFeedback();
+        feedback.react = () => 1; // Check marks and food have their largest footprint.
+        const boxes: { x: number; y: number; w: number; h: number }[] = [];
+        scene.box = (x, y, w, h, _, color) => {
+            if (color === '#ffe6ad' || color === '#fffced') boxes.push({ x, y, w, h });
+        };
+        const ready = strip.draw(scene, [plan], 0, feedback, scene.food, room);
+        equal(ready.length, 1);
+        equal(ready[0].product, undefined);
+        equal(boxes.length, 6);
+        for (const [i, dish] of scene.dishes.entries()) {
+            const grade = boxes[2 * i], check = boxes[2 * i + 1];
+            deepStrictEqual([dish.x, dish.y], [empty.dishes[i].x, empty.dishes[i].y]);
+            ok(dish.y - dish.w / 2 >= paperY(room) + 5);
+            ok(check.x >= hits[i].x && check.x + check.w < grade.x);
+            ok(grade.x + grade.w <= hits[i].x + stride + .01);
+            for (const box of [grade, check]) {
+                ok(box.y + box.h <= 227); // Top of the payout coin.
+                ok(box.y >= dish.y + (room === 138 ? dish.w / 2 - 1 : 11));
+            }
+        }
+        strip.delivered(order, order.needs.map(({level}, i) => [{ cell: i, level }]));
+        strip.tick(.42);
+        const effects = overlay(strip);
+        for (const dish of scene.dishes) ok(effects.some(a =>
+            a.sheet === 'effects' && a.frame === fx.glow && a.x === dish.x && a.y === dish.y));
+    }
+});
+
+test('a mixed order links only missing products and pays once the last need is on the board', () => {
+    const game = Game.preset('complete');
+    const order = game.current().find(o => o.needs.some(n => n.product >= 6) && o.needs.some(n => n.product < 6))!;
+    ok(order);
+    const present = order.needs.find(n => n.product < 6)!;
+    game.board[game.board.indexOf(null)] = { kind: 'goods', product: present.product, level: present.level };
+    const partial = controls(game, [planOrder(game, order)]);
+    equal(partial.scene.deliveries.length, 0);
+    equal(partial.scene.checks.length, 1);
+    const dish = partial.scene.dishes.find(d => d.product === present.product)!;
+    const check = partial.scene.checks[0];
+    ok(check.x < dish.x && check.x > dish.x - dish.w / 2 && check.y < dish.y + dish.w / 2);
+    for (const tap of partial.taps) tap();
+    deepStrictEqual(partial.opened, order.needs.filter(n => n !== present).map(n => n.product));
     equal(game.done.length, 0);
-    play.down(690, 161);
-    play.up(-3000, 161);
-    play.tick(.2);
-    equal(render().faces.at(-1)?.frame, 17);
-    play.down(340, 155);
-    ok(game.prepareTicket(game.current()[0]));
-    equal(render().faces.at(-1)?.frame, 17);
-    play.cancel();
-    const updated = render();
-    deepStrictEqual(updated.faces.slice(0, 2).map(f => f.frame), [0, 1]);
-    const btn = updated.deliveries[0], before = game.coins;
-    play.down(btn.x, btn.y);
-    play.up(btn.x, btn.y);
-    deepStrictEqual(game.done, ['R1']);
-    equal(game.coins, before + 500);
-    equal(render().faces[0].frame, 1);
+    ok(game.prepareTicket(order));
+    const ready = controls(game, [planOrder(game, order)]);
+    equal(ready.taps.length, 1);
+    equal(ready.scene.checks.length, order.needs.length);
+    const before = game.coins;
+    ready.taps[0]();
+    equal(game.coins, before + order.gold);
+    deepStrictEqual(game.done, [order.id]);
 });
 
-test('all ten deliveries remove the final customer without a new dialog', () => {
-    const fixture = Game.preset('complete');
-    fixture.done.pop();
-    const { play, game, render } = board(fixture);
-    ok(game.prepareTicket(game.current()[0]));
-    const scene = render();
-    deepStrictEqual(scene.faces.map(f => f.frame), [17]);
-    const btn = scene.deliveries[0];
-    play.down(btn.x, btn.y);
-    play.up(btn.x, btn.y);
-    equal(game.done.length, 180);
-    const completed = render();
-    equal(completed.faces.length, 0);
-    equal(completed.deliveries.length, 0);
-    ok(completed.labels.some(l => l.text === '订单全部送达'));
+test('a check means the individual need is satisfied, without enabling an unavailable delivery', () => {
+    const [plan] = ticketPlans(new Game());
+    const row = plan.rows[0];
+    row.count = 2;
+    row.have = 1;
+    equal(draw([plan]).scene.checks.length, 0);
+    row.have = 2;
+    const { scene, hits } = draw([plan]);
+    equal(scene.checks.length, 1);
+    equal(scene.deliveries.length, 0);
+    equal(hits.length, 0);
 });
 
-test('only fully visible tickets offer delivery on either end of a four-customer strip', () => {
-    const game = Game.preset('late');
-    game.done = [];
+test('portraits stay clear of the header and the receipt and rail share an edge at every height', () => {
+    class ShopScene extends Scene {
+        rail = 0;
+        paper = 0;
+        surface(kind: Surface, _x: number, y: number) { if (kind === 'rail') this.rail = y; }
+        shop(kind: ShopPart, _x: number, y: number) { if (kind === 'ticket') this.paper = y; }
+    }
+    const game = new Game(), plans = ticketPlans(game);
+    for (const boardInset of [0, 82, 250, 368]) for (const menuRow of [false, true]) {
+        const scene = new ShopScene();
+        drawOrderTickets(scene, () => {}, {
+            plans, strip: new OrderStrip(), feedback: new BoardFeedback(), food: scene.food,
+            time: 0, boardInset, menuRow, machine() {}, deliver() {},
+        });
+        const face = scene.faces[0], ears = face.y - face.w / 2;
+        ok(face.w >= 100 && ears + boardInset >= 78);
+        ok(scene.paper - ears >= face.w * .7 && scene.paper < ears + face.w);
+        equal(scene.rail, orderRailY(boardInset, menuRow));
+        equal(scene.rail, scene.paper + 7);
+    }
+});
+
+test('dragging clips partial cards and only fully visible products are tappable at either end', () => {
+    const game = Game.preset('late'), plans = ticketPlans(game), strip = new OrderStrip();
+    equal(plans.length, 6);
+    const start = draw(plans, strip);
+    equal(start.scene.faces.length, 4);
+    equal(Math.round(start.scene.faces[3].x), 741);
+    const links = (from: number) => plans.slice(from, from + 3).flatMap(p => p.rows.map(r => r.product));
+    deepStrictEqual(start.hits.map(h => h.product), links(0));
+    equal(strip.start(85), undefined);
+    equal(strip.start(277), undefined);
+    equal(strip.start(161), 0);
+    strip.drag(3000);
+    strip.snap();
+    strip.tick(.2);
+    const end = draw(plans, strip);
+    deepStrictEqual(end.hits.map(h => h.product), links(3));
+    equal(end.scene.faces.at(-1)?.frame, customerCodes.indexOf(plans[5].order.id[0]));
+    strip.reveal(0, plans.length);
+    strip.tick(.2);
+    deepStrictEqual(draw(plans, strip).hits.map(h => h.product), links(0));
+});
+
+test('ready tickets come first and delivery buttons on clipped cards stay inactive', () => {
+    const game = Game.preset('late'), strip = new OrderStrip();
     const active = game.current().slice(0, 4);
-    for (const order of active) ok(game.prepareTicket(order));
-    const strip = new OrderStrip(), plans = active.map(order => planOrder(game, order));
-    const visibleButtons = () => strip.draw(new Scene(), plans, 0, new BoardFeedback(), () => {}, 0)
-        .map(hit => hit.order.id);
-    deepStrictEqual(visibleButtons(), ['R1', 'B1', 'D1']);
+    ok(game.prepareTicket(active[1]));
+    equal(ticketPlans(game)[0].order.id, active[1].id);
+    for (const order of active) if (!game.ready(order)) ok(game.prepareTicket(order));
+    const plans = active.map(order => planOrder(game, order));
+    const visibleButtons = () => draw(plans, strip).hits.filter(h => h.product === undefined).map(h => h.order.id);
+    const ids = active.map(o => o.id);
+    deepStrictEqual(visibleButtons(), ids.slice(0, 3));
     strip.reveal(3, plans.length);
     strip.tick(.2);
-    deepStrictEqual(visibleButtons(), ['B1', 'D1', 'F1']);
+    deepStrictEqual(visibleButtons(), ids.slice(1));
+});
+
+function firstDay() {
+    const g = new Game();
+    ok(g.build(0) && g.build(2));
+    return g;
+}
+
+function pay(game: Game, strip: OrderStrip, order: Order) {
+    const goods = game.allocations(order.needs).map(row => row.map(cell => ({ cell, level: game.board[cell]!.level })));
+    ok(game.deliver(order));
+    strip.delivered(order, goods);
+}
+
+function overlay(strip: OrderStrip, inset = 0, balanceX?: number) {
+    const scene = new Scene();
+    strip.drawDelivery(scene, inset, balanceX);
+    return scene.images;
+}
+
+test('last sale flies the actual higher grade from its cell, salutes the guest and lands at the unshifted balance', () => {
+    for (const inset of [0, 368]) {
+        const game = firstDay(), strip = new OrderStrip(), [order] = game.current();
+        const room = inset ? 138 : 0, cell = 45;
+        game.board[cell] = { kind: 'goods', product: 0, level: 7 };
+        const ticket = draw(ticketPlans(game), strip, room).scene;
+        pay(game, strip, order);
+        ok(game.settling && !game.board[cell]);
+        equal(game.coins, order.gold);
+        function snack() {
+            const { scene, hits } = draw([], strip, room);
+            equal(hits.length, 0);
+            ok(!scene.images.some(a => a.sheet === 'harvest'));
+            return overlay(strip, inset).find(a => a.sheet === 'harvest')!;
+        }
+        const from = snack();
+        deepStrictEqual([from.frame, from.x, from.y], [6, cx(cell), inset + cy(cell) - 6]);
+        ok(strip.tick(.31));
+        const near = overlay(strip, inset).find(a => a.sheet === 'harvest')!;
+        ok(near.w < from.w && Math.abs(near.x - ticket.dishes[0].x) < 10);
+        ok(Math.abs(near.y - inset - ticket.dishes[0].y) < 10);
+        strip.tick(.08);
+        equal(snack(), undefined);
+        const burst = overlay(strip, inset), guest = burst.find(a => a.sheet === 'customers')!;
+        equal(guest.frame, ticket.faces[0].frame);
+        equal(guest.x, ticket.faces[0].x);
+        ok(guest.y >= inset + ticket.faces[0].y - 15 && guest.y <= inset + ticket.faces[0].y + 5);
+        ok(burst.some(a => a.sheet === 'effects' && a.frame === fx.star));
+        ok(burst.some(a => a.sheet === 'icons' && a.frame === 0 && a.y > headerY));
+        strip.tick(.46);
+        const arriving = overlay(strip, inset);
+        ok(arriving.some(a => a.sheet === 'icons' && a.frame === 0 && a.x < 52 && Math.abs(a.y - headerY) < 4));
+        ok(arriving.some(a => a.sheet === 'effects' && a.frame === fx.glow && a.y === headerY));
+        ok(strip.tick(1));
+        equal(strip.tick(.01), false);
+        deepStrictEqual(overlay(strip, inset), []);
+        equal(game.coins, order.gold);
+    }
+});
+
+test('a resize during settlement reanchors the guest, flying goods and arrival flash to the new receipt', () => {
+    for (const inset of [0, 368]) {
+        const game = firstDay(), strip = new OrderStrip(), [order] = game.current();
+        ok(game.prepareTicket(order));
+        const plans = ticketPlans(game), room = inset ? 138 : 0;
+        const target = draw(plans, new OrderStrip(), room).scene;
+        draw(plans, strip, 138 - room);
+        pay(game, strip, order);
+        strip.tick(.2);
+        draw([], strip, room);
+        const guest = overlay(strip, inset).find(a => a.sheet === 'customers')!;
+        const face = target.faces[0], dish = target.dishes[0];
+        deepStrictEqual([guest.x, guest.y, guest.w], [face.x, face.y + inset, face.w]);
+        strip.tick(.11);
+        const snack = overlay(strip, inset).find(a => a.sheet === 'harvest')!;
+        ok(Math.abs(snack.y - inset - dish.y) < 10);
+        strip.tick(.09);
+        ok(overlay(strip, inset).some(a =>
+            a.sheet === 'effects' && a.frame === fx.glow && a.x === dish.x && a.y === dish.y + inset));
+    }
+});
+
+function secondDay() {
+    const g = firstDay(), [first] = g.current();
+    ok(g.prepareTicket(first) && g.deliver(first) && g.confirmDay());
+    ok(g.build(g.blueprint!));
+    for (const order of g.current()) ok(g.prepareTicket(order));
+    return g;
+}
+
+test('opening settlement keeps airborne coins on their original path and retires the previous guest', () => {
+    for (const inset of [0, 368]) {
+        const game = secondDay(), strip = new OrderStrip(), [first, last] = game.current();
+        const room = inset ? 138 : 0;
+        draw(ticketPlans(game), strip, room);
+        pay(game, strip, first);
+        draw(ticketPlans(game), strip, room);
+        strip.tick(.42);
+        const coins = () => overlay(strip, inset).filter(a => a.sheet === 'icons' && a.frame === 0);
+        const airborne = coins();
+        equal(airborne.length, 2);
+        pay(game, strip, last);
+        draw([], strip, room);
+        deepStrictEqual(coins(), airborne);
+        const guests = overlay(strip, inset).filter(a => a.sheet === 'customers');
+        deepStrictEqual(guests.map(a => a.frame), [customerCodes.indexOf(last.id[0])]);
+    }
+});
+
+test('coins behind the tickets and the foreground flash both follow the HUD coin centre', () => {
+    const game = secondDay(), strip = new OrderStrip();
+    draw(ticketPlans(game), strip);
+    pay(game, strip, game.current()[0]);
+    strip.tick(.58);
+    const behind = (balanceX: number) => {
+        const scene = new Scene();
+        drawOrderTickets(scene, () => {}, {
+            plans: ticketPlans(game), strip, feedback: new BoardFeedback(), food: scene.food,
+            time: .58, boardInset: 0, menuRow: false, machine() {}, deliver() {}, balanceX,
+        });
+        return scene.images.find(a => a.sheet === 'icons' && a.frame === 0 && a.y < 200)!;
+    };
+    ok(behind(62).x > behind(38).x + 10);
+    strip.tick(.27);
+    const landing = overlay(strip, 0, 62);
+    ok(landing.some(a => a.sheet === 'icons' && a.frame === 0 && Math.abs(a.x - 62) < 2));
+    ok(landing.some(a => a.sheet === 'effects' && a.frame === fx.glow && a.x === 62 && a.y === headerY));
+});
+
+test('departing guests leave wide payout plates readable at the left edge and between live tickets', () => {
+    for (const offset of [0, 42, 3000]) {
+        const game = Game.preset('complete'), strip = new OrderStrip();
+        for (const order of game.current()) {
+            order.gold = 11520;
+            if (!game.ready(order)) ok(game.prepareTicket(order));
+        }
+        const plans = ticketPlans(game);
+        draw(plans, strip);
+        strip.drag(offset);
+        const { order } = draw(plans, strip).hits[0];
+        pay(game, strip, order);
+        const { scene } = draw(ticketPlans(game), strip);
+        strip.tick(.5);
+        const face = overlay(strip).find(a => a.sheet === 'customers')!;
+        ok(face.x - face.w / 2 > 0 && face.x + face.w / 2 < 750);
+        const plates = scene.images.filter(a => a.sheet === 'stockPlate');
+        ok(plates.length > 1 && plates.every(a => Math.abs(a.x - face.x) > (a.w + face.w) / 2));
+    }
+});
+
+test('a second sale can close the first gap without interrupting the payment', () => {
+    const game = firstDay(), strip = new OrderStrip();
+    const three = ['R1', 'B2', 'U2'].map((id, i) => {
+        game.board[16 + i] = { kind: 'goods', product: 0, level: i + 1 };
+        return planOrder(game, { id, stage: 1, gold: 500, needs: [{ product: 0, level: i + 1, count: 1 }] });
+    });
+    draw(three, strip);
+    strip.delivered(three[1].order, [[{ cell: 17, level: 2 }]]);
+    draw([three[0], three[2]], strip);
+    strip.tick(.5);
+    const before = overlay(strip);
+    const face = before.find(a => a.sheet === 'customers')!;
+    const coins = before.filter(a => a.sheet === 'icons' && a.frame === 0);
+    ok(face && coins.length);
+    strip.delivered(three[2].order, [[{ cell: 18, level: 3 }]]);
+    const { scene } = draw([three[0]], strip);
+    const plate = scene.images.find(a => a.sheet === 'stockPlate')!;
+    ok(Math.abs(plate.x - face.x) < (face.w + plate.w) / 2);
+    const after = overlay(strip);
+    ok(!after.some(a => a.sheet === 'customers'));
+    deepStrictEqual(after.filter(a => a.sheet === 'icons' && a.frame === 0), coins);
+});
+
+test('a paid multi-item ticket retains its own slot positions through a scroll and a second sale', () => {
+    const g = Game.preset('complete'), strip = new OrderStrip();
+    for (const o of g.current()) if (!g.ready(o)) ok(g.prepareTicket(o));
+    const plans = ticketPlans(g), order = plans.at(-1)!.order;
+    equal(order.needs.length, 3);
+    strip.reveal(plans.length - 1, plans.length);
+    const shown = draw(plans, strip);
+    const slots = shown.scene.dishes.slice(-3);
+    ok(shown.hits.some(h => h.order === order));
+    pay(g, strip, order);
+    strip.reveal(0, plans.length - 1);
+    strip.tick(.09);
+    const live = draw(ticketPlans(g), strip);
+    const second = live.hits.find(h => h.product === undefined)!;
+    ok(second && second.order !== order);
+    pay(g, strip, second.order);
+    strip.tick(.34);
+    const next = ticketPlans(g);
+    const current = draw(next, strip);
+    deepStrictEqual(current.hits, draw(next).hits);
+    const effects = overlay(strip);
+    for (const slot of slots) ok(effects.some(a =>
+        a.sheet === 'effects' && a.frame === fx.glow && a.x === slot.x && a.y === slot.y));
+    const faces = effects.filter(a => a.sheet === 'customers');
+    deepStrictEqual(faces.map(a => a.frame), [order, second.order].map(o => customerCodes.indexOf(o.id[0])));
+    ok(faces.every(a => a.y - a.w / 2 > 220));
+    strip.clearDelivery();
+    deepStrictEqual(overlay(strip), []);
+    deepStrictEqual(draw(next, strip).scene.images, draw(next).scene.images);
 });

@@ -16,23 +16,25 @@ test('debug coins use the shared wallet and supplies persist', t => {
     const restored = new Game(g.save());
     ok(!restored.loadFailed);
     equal(restored.coins, 1007);
-    deepStrictEqual(restored.factory.state.supplies, before.map((n, i) => i === 2 ? 0 : n + (i < 2 ? 63 : 64)));
+    deepStrictEqual(restored.factory.state.supplies, before.map((n, i) => i === 2 ? 0 : n + (i < 8 ? 64 : 0)));
     applyDebugAction(restored, { kind: 'coins', amount: 0 });
     equal(restored.farm.coins, 0);
 });
 
-test('clearing inputs preserves prepaid work and adding missing ingredients restarts feeding', () => {
+test('clearing raw materials preserves prepaid jobs and restocking never queues more work', () => {
     const g = new Game();
-    g.factory.deliverSupplies([1, 1, 0, 0, 0, 0, 0]);
+    ok(g.build(0) && g.build(2));
+    applyDebugAction(g, { kind: 'supplies', crop: 0, amount: 8 });
+    ok(g.supply.fill(0, 8));
+    g.advanceTime(30);
+    ok(g.supply.fill(2, 1));
     applyDebugAction(g, { kind: 'supplies', crop: 'all', amount: 0 });
-    ok(g.factory.state.supplies.every(n => !n));
+    equal(g.supplies[8], 7);
     match(applyDebugAction(g, { kind: 'time', seconds: 60 }), /入库 1 件/);
-    equal(g.factory.nextArrival(), null);
-    applyDebugAction(g, { kind: 'supplies', crop: 0, amount: 5 });
-    equal(g.factory.nextArrival(), null);
-    applyDebugAction(g, { kind: 'supplies', crop: 1, amount: 5 });
-    ok(g.factory.state.feeding);
+    applyDebugAction(g, { kind: 'supplies', crop: 2, amount: 5 });
+    match(applyDebugAction(g, { kind: 'time', seconds: 600 }), /入库 0 件/);
     ok(!new Game(g.save()).loadFailed);
+    ok(g.supply.fill(2, 5));
     match(applyDebugAction(g, { kind: 'time', seconds: 600 }), /入库 5 件/);
 });
 
@@ -42,7 +44,9 @@ test('debug time advances farm deliveries and production together without replay
     const stock = g.factory.totalStock;
     field.line.mill = field.line.packer = field.line.belt = true;
     field.workers.push(newWorker(field, 0));
-    g.factory.state.supplies[1] = 100;
+    ok(g.build(0) && g.build(2));
+    g.supplies[8] = 3;
+    ok(g.supply.fill(2, 3));
     for (const { seconds, label } of debugTimes) {
         const start = g.farm.clock;
         ok(applyDebugAction(g, { kind: 'time', seconds }).includes(label));
@@ -53,7 +57,7 @@ test('debug time advances farm deliveries and production together without replay
     ok(!restored.loadFailed);
     equal(restored.offline, 0);
     equal(restored.farm.clock, g.farm.clock);
-    deepStrictEqual(restored.factory.state, g.factory.state);
+    deepStrictEqual(restored.factory.state, JSON.parse(g.save()).factory);
 });
 
 test('invalid debug inputs, overflows and failed loads leave the game untouched', t => {
@@ -66,7 +70,7 @@ test('invalid debug inputs, overflows and failed loads leave the game untouched'
     applyDebugAction(g, { kind: 'coins', amount: -1 });
     applyDebugAction(g, { kind: 'supplies', crop: 2, amount: Number.MAX_SAFE_INTEGER });
     applyDebugAction(g, { kind: 'supplies', crop: 'all', amount: 0.5 });
-    applyDebugAction(g, { kind: 'supplies', crop: 7, amount: 0 });
+    applyDebugAction(g, { kind: 'supplies', crop: 8, amount: 0 });
     applyDebugAction(g, { kind: 'time', seconds: Infinity });
     applyDebugAction(g, { kind: 'time', seconds: 61 });
     equal(g.save(), initial);

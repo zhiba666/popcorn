@@ -1,33 +1,31 @@
 import { Game } from './Game';
-import type { Item, Order, Preset } from './Game';
-import { BoardMotion, cx, cy, held, pose } from './board/BoardMotion';
+import type { Order, Preset } from './Game';
+import { attracted, BoardMotion, cx, cy, flightTime, HeldMotion, mergeContact, pose } from './board/BoardMotion';
 import type { Pose } from './board/BoardMotion';
-import { BoardFeedback, sparkleDuration } from './board/BoardFeedback';
-import { drawSelection } from './board/BoardHints';
+import { BoardFeedback } from './board/BoardFeedback';
+import { drawNotice, drawSelection, selectionY } from './board/BoardHints';
 import { drawBoard } from './board/BoardView';
 import { FactoryRoom } from './workshop/FactoryRoom';
-import type { Panel, PanelAction } from './workshop/FactoryPanel';
+import { factoryPaint } from './Decor';
 import { PackingFeedback } from './workshop/PackingFeedback';
 import { goodsArt } from './Paint';
-import type { PackedItem, Product, Upgrade } from './workshop/Factory';
+import { counterpart, geneCost, machineTitles } from './BoardSupply';
 import type { Paint, Host, Effect, OrderFood } from './Paint';
-import { holdDelay, holdInterval } from './Config';
-import { quickPartner } from './orders/OrderPlan';
+import { holdDelay, holdInterval, productTitles, unlockDay } from './Config';
 import type { OrderPlan } from './orders/OrderPlan';
-import { drawOrderTickets, ticketPlans } from './orders/OrderTickets';
+import { drawOrderTickets, orderRailY, ticketPlans } from './orders/OrderTickets';
 import { OrderStrip } from './orders/OrderStrip';
-import { cream } from './Ui';
-import { dockRoom, drawGold, drawHeader, drawTabs, type MainPage } from './ui/Navigation';
+import { button, cream } from './Ui';
+import { dockRoom, headerLayout, drawGold, drawBoardHeader, drawHeader, drawTabs, type MainPage } from './ui/Navigation';
 import { confirmDiscard } from './ui/Dialog';
 import type { Dialog } from './ui/Dialog';
 import { confirmRestart, drawSettings } from './ui/SettingsDialog';
 import type { Viewport } from './Viewport';
 
-import { drawDispensers } from './ui/BoardDialogs';
+import { drawCalendar, drawDemand, drawGenes, drawSettlement } from './ui/BoardDialogs';
 import { drawWarehouse } from './ui/WarehouseDialog';
-import { ProcessingDialog } from './ui/ProcessingDialog';
 
-type Modal = 'dispensers' | 'warehouse' | 'processing' | 'config' | 'restart' | 'trash' | '';
+type Modal = 'genes' | 'calendar' | 'demand' | 'settlement' | 'warehouse' | 'config' | 'restart' | 'trash' | '';
 type Rect = { x: number; y: number; w: number; h: number };
 type Area = Rect & { run: () => void };
 type Touch = {
@@ -37,8 +35,8 @@ type Touch = {
     startY: number;
     next: number;
     from: number;
-    drag: boolean;
-    dragStart: number;
+    drag?: HeldMotion;
+    toggle?: number;
     hover: number;
     hoverStart: number;
     repeat: boolean;
@@ -60,9 +58,10 @@ export class Play {
     // Grow the tickets upward from the counter to keep them close to the menu row.
     get boardInset() { return Math.round(this.extraHeight() * (this.menuRow ? .55 : .79)); }
     get dockRoom() { return dockRoom(this.extraHeight(), this.menuRow); }
+    private get lower() { return this.extraHeight() - this.boardInset - this.dockRoom; }
     private boardY(y: number) { return y * (1334 + this.extraHeight()) / 1334 - this.boardInset; }
     readonly packing = new PackingFeedback();
-    private packed: PackedItem[] = [];
+    private lastStock: number[] = [];
     private g: Game;
     private host: Host;
     private p!: Paint;
@@ -72,25 +71,23 @@ export class Play {
     private modal: Modal = '';
     readonly floor = new FactoryRoom();
     private hitOffset = 0;
-    private processing = new ProcessingDialog();
     get currentPage() { return this.page; }
     private strip = new OrderStrip();
     private plans: OrderPlan[] = [];
     private located?: { cell: number; start: number };
     private selected = -1;
-    private lastTap?: { item: Item; time: number };
     private touch?: Touch;
-    private reveal?: { cell: number; opened: number[]; start: number };
+    private selectedAt = -1;
     private time = 0;
     private redraw = 0;
     private untilSave = 10;
     private background = '';
     private recovery?: { raw: string; task: Generator<void> };
     private toastUntil = 0;
+    private toastStart = 0;
     private toast = '';
     private motion = new BoardMotion();
     private feedback = new BoardFeedback();
-    private bursts: { i: number; start: number; tier: number }[] = [];
 
     constructor(host: Host, saved?: string, private readonly viewport?: Viewport, private readonly deferOffline = false) {
         this.g = this.restore(saved);
@@ -126,13 +123,19 @@ export class Play {
     // change, startup must neither save immediately nor clear recovery notices.
     startFarm(enter: () => void) {
         this.openFarm = enter;
+        // A pending settlement takes precedence over the default farm on reload.
+        if (this.g.settling) {
+            this.page = 'board';
+            this.open('settlement');
+            return;
+        }
         this.page = 'farm';
         this.recoveryNotices();
         enter();
     }
 
     private resume() {
-        this.lastTap = undefined;
+        if (this.g.settling) this.open('settlement');
         this.host.music(this.g.music);
         this.recoveryNotices();
         this.dirty = true;
@@ -161,19 +164,15 @@ export class Play {
             return;
         }
         this.g = next;
-        this.floor.leave();
-        this.floor.camera.reset();
-        this.processing.reset();
+        this.floor.enter(this.floorBottom);
+        this.lastStock = [];
         this.located = undefined;
         this.strip = new OrderStrip();
-        this.lastTap = undefined;
         this.plans = [];
         this.selected = -1;
         this.motion.clear();
-        this.bursts.length = 0;
         this.feedback = new BoardFeedback();
         this.packing.clear();
-        this.reveal = undefined;
         this.untilSave = 10;
         this.open('');
         if (this.openFarm) {
@@ -185,10 +184,10 @@ export class Play {
         if (this.background) return;
         this.cancel();
         this.motion.clear();
-        this.bursts.length = 0;
+        this.strip.clearDelivery();
+        this.located = undefined;
         this.feedback = new BoardFeedback();
         this.packing.clear();
-        this.reveal = undefined;
         // A partially simulated world is never saved. On interruption, replay
         // from the original timestamp so the same deliveries can't be paid twice.
         if (this.recovery) {
@@ -215,12 +214,16 @@ export class Play {
     }
     private notify(s: string, seconds = 2.1) {
         this.toast = s;
+        this.toastStart = this.time;
         this.toastUntil = this.time + seconds;
         this.dirty = true;
     }
+    private get toastY() {
+        return this.modal ? 1262 + this.extraHeight() : this.boardInset + selectionY(this.lower);
+    }
     private open(m: Modal) {
         this.areas = [];
-        if (this.modal === 'processing') this.processing.reset();
+        if (m && m !== 'settlement') this.strip.clearDelivery();
         this.modal = m;
         this.toastUntil = 0;
         this.dirty = true;
@@ -228,19 +231,20 @@ export class Play {
 
     tick(dt: number) {
         if (this.background || this.restoring || !isFinite(dt) || dt <= 0) return;
-        this.g.advance(dt, this.packed);
+        const f = this.g.factory, before = f.totalStock;
+        if (this.workshopVisible) this.floor.advance(f, dt, this.g.speed);
+        this.g.advance(dt, false, this.workshopVisible ? this.packing.events(this.time + dt) : undefined);
         if (this.located && this.loading) this.located.start += dt;
         this.time += dt;
-        if (this.modal === 'processing' && this.processing.advance(this.time)) this.dirty = true;
         if (this.located && this.time - this.located.start >= 2.6) this.located = undefined;
-        this.packing.advance(this.time, this.workshopVisible ? this.packed : undefined);
-        if (this.page === 'board') for (const { job, added, secondsAgo } of this.packed) {
-            if (added) this.feedback.restock(job.product, this.time - secondsAgo,
-                this.g.factory.state.products[job.product].stock === added);
+        if (this.page === 'board' && f.totalStock > before) {
+            for (const source of this.g.board) {
+                if (source?.kind !== 'source') continue;
+                const p = source.product, stock = f.info(p).stock;
+                if (stock !== this.lastStock[p]) this.feedback.restock(p, this.time, !this.lastStock[p]);
+            }
+            this.dirty = true;
         }
-        this.packed.length = 0;
-        const changed = this.floor.changed;
-        if (changed && this.time - changed.start >= 1.6 && !this.modal) this.floor.changed = undefined;
         this.untilSave -= dt;
         if (this.untilSave <= 0) this.save();
         const t = this.touch;
@@ -258,15 +262,15 @@ export class Play {
         const lifting = t && (t.drag || (Number.isFinite(t.next) && this.g.board[t.from]?.kind === 'source'));
         const reacting = this.feedback.advance(this.time, this.g.board);
         // Follow the engine clock directly so a slightly short frame doesn't skip an animation update.
-        const everyFrame = !this.modal && (this.workshopVisible || !!this.located);
-        if (everyFrame || this.redraw <= 0 || this.bursts.length || this.motion.playing || lifting || reacting ||
-            this.reveal) {
+        const notice = this.toastUntil > this.time - dt &&
+            (this.time - this.toastStart < .13 + dt || this.toastUntil - this.time < .16);
+        const selecting = this.selected >= 0 && this.time - this.selectedAt < .32 + dt;
+        const everyFrame = (!this.modal && (this.workshopVisible || !!this.located || selecting)) || notice;
+        if (everyFrame || this.redraw <= 0 || this.motion.playing || lifting || reacting) {
             this.dirty = true;
             this.redraw = everyFrame ? 0 : this.modal ? .35 : .3;
         }
         this.motion.advance(this.time);
-        if (this.reveal && this.time - this.reveal.start >= 0.72) this.reveal = undefined;
-        if (this.bursts.length) this.bursts = this.bursts.filter((b) => this.time - b.start < sparkleDuration);
     }
     private cell(x: number, y: number) {
         const c = Math.floor((x - 53) / 92),
@@ -277,9 +281,9 @@ export class Play {
         return !this.modal && this.page === 'board' && !!this.plans.length;
     }
     get workshopVisible() { return this.page === 'factory'; }
-    get headerVisible() { return !this.loading && !this.modal; }
-    get inWorkshop() { return !this.loading && !this.background && !this.modal && this.workshopVisible; }
-    private get floorBottom() { return 1081 + this.extraHeight() - this.dockRoom; }
+    get headerVisible() { return !this.loading && !this.modal && !this.floor.panel; }
+    get inWorkshop() { return !this.loading && !this.background && !this.modal && !this.floor.panel && this.workshopVisible; }
+    private get floorBottom() { return 1211 + this.extraHeight() - this.dockRoom; }
     private sceneY(y: number) { return y * (1334 + this.extraHeight()) / 1334; }
     pinch(x: number, y: number, factor: number, toX = x, toY = y) {
         if (!this.inWorkshop || this.sceneY(y) <= 94 || this.sceneY(y) >= this.floorBottom) return;
@@ -289,41 +293,49 @@ export class Play {
         this.dirty = true;
     }
 
-    private dialogY(y: number) {
-        return y * (1334 + this.extraHeight()) / 1334 - this.extraHeight() / 2;
-    }
     down(x: number, y: number) {
-        if (this.restoring || this.touch || this.background || this.processing.holding) return;
+        if (this.restoring || this.touch || this.background) return;
+        // A board notice replaces the selection controls for its duration.
+        if (this.page === 'board' && this.toastUntil > this.time && Math.abs(this.sceneY(y) - this.toastY) < 26) return;
         const hit = this.areas
             .slice()
             .reverse()
             .find((a) => inside(a, x, y));
         if (this.loading && !hit) return;
-        if (this.modal === 'processing' && !hit) {
-            this.processing.down(this.g, x, this.dialogY(y));
-            this.dirty = true;
-            return;
-        }
         this.located = undefined;
-        this.reveal = undefined;
         const from = !hit && !this.modal && this.page === 'board' ? this.cell(x, y) : -1;
         const item = this.g.board[from];
-        if (!item || item !== this.lastTap?.item) this.lastTap = undefined;
-        if (item) this.motion.stop(item);
+        if (item?.kind === 'source' && this.g.supply.state.open[counterpart(item.product) + 2]) {
+            const sx = cx(from) + 29, sy = cy(from) - 28;
+            if (Math.hypot(x - sx, this.boardY(y) - sy) < 23) {
+                this.motion.stop(item);
+                const toggle = { ...this.hitRect(sx - 25, sy + this.boardInset - 25, 50, 50), run: () => {
+                    if (this.g.switchSource(from)) {
+                        this.motion.respond(item, from, this.time, 'turn');
+                        this.selected = -1;
+                        this.persist();
+                    }
+                }};
+                this.touch = { x, y, startX:x, startY:y, next: Infinity, from:-1, toggle:from,
+                    hover:-1, hoverStart:0, repeat:false, shots:0, hit:toggle };
+                this.dirty = true;
+                return;
+            }
+        }
+
+        if (item) {
+            this.motion.stop(item);
+            this.feedback.interrupt(from);
+        }
         this.touch = { x, y, startX: x, startY: y,
             onFloor: this.inWorkshop && this.sceneY(y) > 94 && this.sceneY(y) < this.floorBottom,
-            next: this.time + holdDelay, from, drag: false,
-            dragStart: 0, hover: -1, hoverStart: 0, repeat: false, shots: 0, hit };
+            next: this.time + holdDelay, from,
+            hover: -1, hoverStart: 0, repeat: false, shots: 0, hit };
         if (this.loading) return;
         if (this.browsingOrders) this.touch.stripStart = this.strip.start(this.boardY(y));
         this.dirty = true;
     }
     move(x: number, y: number) {
-        if (this.processing.holding) {
-            this.processing.move(x, this.dialogY(y), this.time);
-            this.dirty = true;
-            return;
-        }
         const t = this.touch;
         if (!t) return;
         if (t.onFloor && this.inWorkshop) {
@@ -340,6 +352,11 @@ export class Play {
         }
         t.x = x;
         t.y = y;
+        if (t.toggle !== undefined && t.hit) {
+            t.toggle = inside(t.hit, x, y) ? this.cell(t.startX, t.startY) : -1;
+            this.dirty = true;
+            return;
+        }
         if (t.stripStart !== undefined) {
             const dx = x - t.startX;
             if (t.scrolled || Math.hypot(dx, y - t.startY) > 12) {
@@ -351,40 +368,33 @@ export class Play {
         }
         const item = this.g.board[t.from];
         if (!t.drag && !t.repeat && item && item.kind !== 'seal' && Math.hypot(x - t.startX, y - t.startY) > 12) {
-            t.drag = true;
-            t.dragStart = this.time;
+            t.drag = new HeldMotion(this.time);
+            this.feedback.exposeTargets();
         }
         if (t.drag) {
             const hover = this.cell(x, y);
             if (hover !== t.hover) {
                 t.hover = hover;
                 t.hoverStart = this.time;
+                const accepting = this.g.board[hover]?.kind === 'warehouse' &&
+                    this.g.previewDrag(t.from, hover) === 'store';
+                t.drag.hover(x, this.boardY(y), accepting ? hover : -1, this.time);
             }
             this.dirty = true;
         }
     }
     cancel() {
-        this.processing.cancel();
         const t = this.touch;
-        this.lastTap = undefined;
+
         if (t?.stripStart !== undefined) this.strip.snap();
         if (t?.drag) {
             const item = this.g.board[t.from];
-            if (item) this.motion.land(item, held(t.x, this.boardY(t.y), this.time - t.dragStart), t.from, this.time, 'return');
+            if (item) this.motion.land(item, t.drag.sample(t.x, this.boardY(t.y), this.time), t.from, this.time, 'return');
         }
         this.touch = undefined;
         this.dirty = true;
     }
     up(x: number, y: number) {
-        if (this.processing.holding) {
-            const effect = this.processing.up(this.g, x, this.dialogY(y), this.time);
-            this.dirty = true;
-            if (effect) {
-                this.sound(effect.sound, effect.tier);
-                this.save();
-            }
-            return;
-        }
         const t = this.touch;
         if (!t) return;
         this.move(x, y);
@@ -395,9 +405,8 @@ export class Play {
         if (t.hit) {
             if (inside(t.hit, x, y)) {
                 this.sound('click');
-                if (this.inWorkshop || this.modal === 'dispensers')
-                    this.floor.tap(x, this.sceneY(y), this.time, t.hit.run);
-                else t.hit.run();
+                this.areas = [];
+                t.hit.run();
             }
             return;
         }
@@ -409,35 +418,28 @@ export class Play {
             return;
         }
         if (t.drag) {
-            this.lastTap = undefined;
-            this.drop(i, j, held(x, this.boardY(y), this.time - t.dragStart));
+            this.drop(t, j, t.drag.sample(x, this.boardY(y), this.time));
         } else if (j === i) {
             if (item.kind === 'source') this.fire(i);
-            else if (item.kind === 'warehouse' || item.kind === 'processor') {
+            else if (item.kind === 'warehouse') {
                 this.selected = -1;
-                this.lastTap = undefined;
+
                 this.sound('click');
-                this.open(item.kind === 'warehouse' ? 'warehouse' : 'processing');
+                this.open('warehouse');
             } else if (item.kind === 'goods') {
-                if (this.lastTap?.item === item && this.time - this.lastTap.time <= .45) {
-                    this.lastTap = undefined;
-                    const partner = quickPartner(this.g, i);
-                    if (partner >= 0) {
-                        const lock = this.g.board[partner]?.kind === 'seal';
-                        const from = lock ? i : partner;
-                        this.motion.stop(this.g.board[from]!);
-                        this.drop(from, lock ? partner : i, pose(cx(from), cy(from)));
-                        return;
-                    }
-                } else this.lastTap = { item, time: this.time };
+                this.toastUntil = 0;
                 this.selected = this.selected === i ? -1 : i;
+                this.selectedAt = this.time;
                 this.sound('click');
             } else {
                 this.selected = -1;
+                if (this.g.day < unlockDay(i)) this.notify('第 ' + unlockDay(i) + ' 天开放');
+                else if (this.g.visible(i)) this.notify(productTitles[item.product] + '  ·  ' + item.level + ' 级封印');
             }
         }
     }
-    private drop(i: number, j: number, start: Pose) {
+    private drop(t: Touch, j: number, start: Pose) {
+        const i = t.from;
         const item = this.g.board[i]!;
         const target = this.g.board[j];
         const hidden = target?.kind === 'seal'
@@ -446,26 +448,32 @@ export class Play {
         if (!action) {
             this.motion.land(item, start, i, this.time, 'return');
             if (j === i || !target) return;
+            if (target.kind === 'warehouse' && item.kind === 'goods') {
+                this.motion.respond(target, j, this.time, 'blocked');
+                this.notify('仓库已满');
+            }
             this.selected = -1;
             return;
         }
         this.selected = -1;
+        if (target) this.feedback.interrupt(j);
         if (action === 'store') {
             this.motion.stop(item);
-            this.motion.merge(target!, j, this.time);
+            this.motion.store(target!, item, start, j, this.time);
             this.sound('click');
         } else if (action === 'merge' || action === 'unseal') {
             this.host.vibrate?.('short');
+            const at = this.motion.sample(target!, this.time) ??
+                attracted(j, t.x, this.boardY(t.y), this.time - t.hoverStart);
             this.motion.stop(target!);
             const result = this.g.board[j]!;
-            const tier = this.feedback.merge(this.time);
-            const credited = this.feedback.pickup(this.g, j, this.time);
+            const credited = this.feedback.pickup(this.g, j, this.time + mergeContact);
             const unlock = action === 'unseal';
-            this.motion.merge(result, j, this.time, credited || unlock ? Math.max(tier, 3) : tier);
+            const tier = this.feedback.merge(this.time, j, result, unlock, credited);
+            this.motion.merge(result, j, this.time, credited || unlock ? Math.max(tier, 3) : tier, start, item, at);
             this.sound(unlock ? 'unlock' : 'merge', tier);
-            if (!credited && !unlock) this.bursts.push({ i: j, start: this.time, tier });
             if (unlock)
-                this.reveal = { cell: j, opened: hidden.filter(cell => this.g.visible(cell)), start: this.time };
+                this.feedback.reveal(hidden.filter(cell => this.g.visible(cell)), this.time, j);
         } else {
             if (target) {
                 const other = this.motion.sample(target, this.time) ?? pose(cx(j), cy(j));
@@ -480,13 +488,18 @@ export class Play {
         const j = this.g.fire(i);
         this.selected = -1;
         if (j < 0) {
+            const source = this.g.board[i];
+            if (!this.g.board.includes(null)) this.notify('棋盘已满');
+            else if (source?.kind === 'source' && !hold) this.machine(source.product + 2);
+            else this.notify('库存不足');
+            if (source && this.page === 'board' && !this.modal) this.motion.respond(source, i, this.time, 'blocked');
             this.dirty = true;
             return false;
         }
         this.host.vibrate?.();
         const beat = hold ? hold.shots++ % 4 : 0;
-        this.motion.fire(this.g.board[i]!, i, this.g.board[j]!, j, this.time, beat);
-        this.feedback.pickup(this.g, j, this.time);
+        this.motion.fire(this.g.board[i]!, i, this.g.board[j]!, j, this.time, beat, !!hold);
+        this.feedback.pickup(this.g, j, this.time + flightTime);
         this.sound('pop', beat);
         this.save();
         return true;
@@ -512,11 +525,11 @@ export class Play {
     render(p: Paint, pageLoad?: { failed: boolean; retry: () => void }) {
         if (this.page === 'farm') return;
         this.loading = !!pageLoad;
-        this.p = this.page === 'factory' && p.factorySurface ? { ...p, surface: p.factorySurface } : p;
+        this.p = this.page === 'factory' ? factoryPaint(p) : p;
         this.areas = [];
         if (pageLoad) {
             const height = 1334 + this.extraHeight(), y = height / 2;
-            const label = this.page === 'board' ? '合成' : '工坊';
+            const label = this.page === 'board' ? '合成' : '工厂';
             p.box(0, 0, 750, height, 0, '#352324');
             p.art('harvest', 79, 375, y - 130, 175);
             p.text(pageLoad.failed ? label + '画面加载失败' : '正在准备' + label + '…', 375, y, 30, '#fff5da');
@@ -526,10 +539,12 @@ export class Play {
                 this.hit(245, y + 46, 260, 82, pageLoad.retry);
             }
             drawGold(p, this.g, this.menuRow);
-            this.drawNavigation(p);
+            if (!this.g.settling) this.drawNavigation(p);
             if (this.page === 'factory') this.drawToast(p);
             return;
         }
+        if (this.g.settling && this.modal !== 'settlement') this.open('settlement');
+        if (this.page === 'board') this.lastStock = this.g.supply.products.map(line => line.stock);
         // Never move a ticket out from under a held finger.
         if (this.page === 'board' && this.touch?.stripStart === undefined) {
             const plans = ticketPlans(this.g);
@@ -540,35 +555,53 @@ export class Play {
         }
         const bleed = this.menuRow?.bleed ?? 0;
         p.box(0, -bleed, 750, 1334 + this.extraHeight() + bleed, 0, '#794326');
-        const sky = Math.max(500, bleed + 276 + this.boardInset);
-        p.art('shop', 0, 375, sky / 2 - bleed, sky * 1.5, sky);
-        if (this.page === 'board') this.translated(this.boardInset, () => this.board());
-        else this.factory();
-        drawHeader(this.p, this.g, this.page, this.menuRow, this.hit, {
-            notify: message => this.notify(message),
+        const layout = headerLayout(this.menuRow);
+        if (this.page === 'board') {
+            // Keep the village horizon aligned with the receipt rail on tall screens.
+            const horizon = this.boardInset + orderRailY(this.boardInset, !!this.menuRow) + 9;
+            const height = Math.max(225, horizon + bleed);
+            p.art('shop', 0, 375, horizon - height / 2, Math.max(750, height * 2.3), height);
+            this.translated(this.boardInset, () => this.board(layout.coinX));
+        } else this.factory();
+        const header = {
+            notify: (message: string) => this.notify(message),
             settings: () => this.open('config'),
-        }, p);
-        // Keep the tabs usable under a dialog, but discard all other background hits.
-        if (this.modal) this.areas = [];
+            calendar: () => this.open('calendar'),
+            demand: () => this.open('demand'),
+        };
+        const headerHit = this.floor.panel ? () => {} : this.hit;
+        if (this.page === 'board') drawBoardHeader(this.p, this.g, this.menuRow, headerHit, header, layout);
+        else drawHeader(this.p, this.g, this.page, this.menuRow, headerHit, header, p);
         this.drawNavigation(p);
+        if (this.modal) this.areas = [];
         this.p = p;
         if (this.modal) {
-            p.box(0, -bleed, 750, 1334 + this.extraHeight() + bleed, 0, '#2816099e');
-            this.translated(this.extraHeight() / 2, () => this.dialog());
+            const progress = this.modal === 'settlement' ? this.strip.settlementProgress : 1;
+            const opacity = Math.round(158 * progress).toString(16).padStart(2, '0');
+            const offset = (1 - progress) * (1160 + this.extraHeight() / 2);
+            p.box(0, -bleed, 750, 1334 + this.extraHeight() + bleed, 0, '#281609' + opacity);
+            this.translated(this.extraHeight() / 2 + offset, () => this.dialog());
         }
+        if (this.page === 'board') this.strip.drawDelivery(p, this.boardInset, layout.coinX);
         this.drawToast(p);
     }
 
     private drawNavigation(p: Paint) {
         drawTabs(p, { page: this.page, extra: this.extraHeight(), row: this.menuRow,
-            hasFarm: !!this.openFarm, select: page => this.selectPage(page) }, this.hit);
+            hasFarm: !!this.openFarm, buildReady: this.g.blueprint !== undefined,
+            select: page => this.selectPage(page) }, this.floor.panel && !this.loading ? undefined : this.hit);
     }
 
     drawToast(p: Paint, farmElapsed = 0) {
         if (this.toastUntil > this.time) {
+            if (this.page === 'board')
+                return drawNotice(p, this.toast, this.toastY, this.time - this.toastStart, this.toastUntil - this.time);
             const w = Math.min(700, 56 + this.toast.length * 26);
-            const y = this.page === 'farm' ? 198 : 1123 + this.extraHeight() - this.dockRoom;
-            p.box((750 - w) / 2, y - 35, w, 70, 32, '#422313ed');
+            const y = this.page === 'farm' ? 198 :
+                this.floorBottom - (this.floor.panel || this.g.blueprint === undefined ? 45 : 183);
+            if (this.workshopVisible && !this.loading && p.workshopArt)
+                p.workshopArt('toast', 375, y, Math.max(w, 528), 66);
+            else p.box((750 - w) / 2, y - 35, w, 70, 32, '#422313ed');
             p.text(this.toast, 375, y, 25, cream, true, 'center', w - 38);
             // Play's animation clock is paused while FarmScreen advances the game.
             this.toastUntil -= farmElapsed;
@@ -576,6 +609,7 @@ export class Play {
     }
 
     selectPage(page: MainPage) {
+        if (this.g.settling || this.restoring) return;
         this.selected = -1;
         if (page === this.page) {
             if (this.loading && this.modal) this.open('');
@@ -586,14 +620,19 @@ export class Play {
         else this.toBoard();
     }
     private workshop() {
+        this.strip.clearDelivery();
         this.page = 'factory';
         this.selected = -1;
-        this.floor.enter(this.g, this.floorBottom);
+        this.floor.enter(this.floorBottom);
         this.open('');
+    }
+    private machine(id: number) {
+        this.workshop();
+        this.floor.focus(this.g, id, this.floorBottom);
     }
     toBoard(cell = -1) {
         this.page = 'board';
-        this.floor.leave();
+        this.floor.panel = undefined;
         this.selected = -1;
         this.open('');
         if (cell >= 0 && this.g.visible(cell)) this.located = { cell, start: this.time };
@@ -602,76 +641,86 @@ export class Play {
         if (!this.openFarm) return;
         // The farm advances production while this page is inactive. Discard
         // old stock forecasts and animation references before handing over.
-        this.floor.leave();
+        this.floor.panel = undefined;
         this.packing.clear();
+        this.strip.clearDelivery();
         this.page = 'farm';
         this.open('');
         this.persist();
         this.openFarm();
     }
-    afterPurchase(product: Product, k: Upgrade) {
-        this.selected = -1;
-        this.save();
-        this.sound('buy');
-        if (k === 'repair' || k === 'rank') this.host.vibrate?.(k === 'repair' ? 'long' : 'short');
-        if (k === 'pack') this.packing.begin(this.g.factory);
-        if (k === 'merge') this.packing.beginMerge(this.g.factory, product);
-        if (k === 'repair') this.revealNewCustomers(product);
+    private factory() {
+        const g = this.g;
+        this.floor.draw(this.p, g, this.time, this.floorBottom, this.packing, {
+            hit: this.hit,
+            feedback: (message, effect) => {
+                if (message) this.notify(message);
+                if (effect) this.sound(effect);
+                this.persist();
+            },
+            construct: id => {
+                if (!g.build(id)) {
+                    const full = id >= 2 && g.sourceFor(id - 2) < 0 && !g.board.includes(null);
+                    return this.notify(full ? '请为发射器腾出一格' : '暂时无法建造');
+                }
+                this.sound('unlock');
+                this.host.vibrate?.('long');
+                this.notify(machineTitles[id] + '机已建成');
+                this.persist();
+            },
+            visitFarm: this.openFarm ? () => this.visitFarm() : undefined,
+            locate: product => {
+                const i = g.sourceFor(product), source = g.board[i];
+                if (source?.kind !== 'source') return;
+                if (source.product !== product && g.switchSource(i)) this.persist();
+                this.toBoard(i);
+            },
+        });
     }
 
-    private board() {
+    private board(balanceX: number) {
         const g = this.g, p = this.p, t = this.touch;
-        const lower = this.extraHeight() - this.boardInset - this.dockRoom;
+        const lower = this.lower;
         drawBoard(p, g, {
             lower, time: this.time, touch: t, touchY: t ? this.boardY(t.y) : 0,
-            selected: this.selected, plans: this.plans, located: this.located,
-            reveal: this.reveal, bursts: this.bursts, feedback: this.feedback, motion: this.motion,
-        }, () => drawOrderTickets(p, g, this.hit, {
-            plans: this.plans, strip: this.strip, feedback: this.feedback,
+            heldPiece: t?.drag?.sample(t.x, this.boardY(t.y), this.time),
+            selected: this.selected, selectionAge: this.time - this.selectedAt, plans: this.plans, located: this.located,
+            feedback: this.feedback, motion: this.motion,
+        }, () => drawOrderTickets(p, this.hit, {
+            plans: this.plans, strip: this.strip, feedback: this.feedback, balanceX,
             food: this.orderFood, time: this.time, boardInset: this.boardInset, menuRow: !!this.menuRow,
-            dispensers: () => this.open('dispensers'),
+            machine: product => this.machine(product + 2),
             deliver: order => this.completeDelivery(order),
         }));
 
-        drawSelection(p, this.hit, g.board[this.selected], 1182 + lower * .48, () => this.open('trash'));
+        if (!this.modal && this.toastUntil > this.time) return;
+        const y = selectionY(lower);
+        drawSelection(p, this.hit, g.board[this.selected], y, () => this.open('trash'));
+        if (g.day >= 2) {
+            const ready = g.supply.state.genes.some((rank, i) =>
+                g.supply.canModify(i, g.day) && geneCost[rank - 1] <= g.genes);
+            button(p, this.hit, '基因改造', 553, y - 23, 146, 46, () => this.open('genes'), true, 23);
+            p.art('navigation', 1, 547, y, 49);
+            this.hit(521, y - 25, 32, 50, () => this.open('genes'));
+            if (ready) p.box(676, y - 25, 18, 18, 9, '#fc4932');
+        }
     }
 
-    private ticketOrders() {
-        return ticketPlans(this.g).map(plan => plan.order);
-    }
-    private revealNewCustomers(product: Product) {
-        const list = this.ticketOrders();
-        const newcomer = list.slice().reverse().find(o => o.stage === product);
-        if (newcomer) this.strip.reveal(list.indexOf(newcomer), list.length);
-    }
     private completeDelivery(order: Order) {
+        // Capture actual grades (a higher grade may satisfy a request) before the board is debited.
+        const shipment = this.g.allocations(order.needs).map(row =>
+            row.map(cell => ({ cell, level: this.g.board[cell]!.level })));
         if (!this.g.deliver(order)) return;
-        this.feedback.finishOrder();
-        this.strip.delivered(order.id[0]);
+        this.feedback.finishOrder(this.g.board, this.time);
+        this.strip.delivered(order, shipment);
         this.selected = -1;
         this.areas = [];
         this.persist();
         this.sound('order');
         this.host.vibrate?.();
+        if (this.g.settling) this.open('settlement');
     }
 
-    private factory() {
-        this.floor.draw(this.p, this.g, this.time, this.floorBottom, this.packing, {
-            hit: this.hit, act: (panel, what) => this.invest(panel, what),
-        });
-    }
-    private invest(panel: Panel, kind: PanelAction) {
-        const product = panel.product, g = this.g;
-        this.areas = [];
-        this.dirty = true;
-        if (kind === 'dismiss') return;
-        const block = g.upgradeBlock(product, kind);
-        if (block) return this.notify(block.message);
-        if (!g.buy(product, kind)) return this.notify('暂时无法升级');
-        this.afterPurchase(product, kind);
-        this.floor.purchased({ ...panel, upgrade: kind, start: this.time,
-            stock: g.factory.state.products[product].stock });
-    }
     private dialogControls(back: Modal = ''): Dialog {
         return { p: this.p, hit: this.hit, close: () => this.open(back) };
     }
@@ -679,18 +728,30 @@ export class Play {
     private dialog() {
         const g = this.g;
         switch (this.modal) {
-            case 'dispensers':
-                return drawDispensers(this.dialogControls(), g, {
-                    locate: id => this.toBoard(g.board.findIndex(c => c?.kind === 'source' && c.product === id)),
-                    workshop: (id, kind) => {
-                        this.workshop();
-                        this.floor.request(g, id, kind);
-                    },
+            case 'settlement':
+                return drawSettlement(this.dialogControls(), g, () => {
+                    if (!g.confirmDay()) return;
+                    this.plans = [];
+                    this.strip = new OrderStrip();
+                    this.motion.clear();
+                    this.feedback = new BoardFeedback();
+                    const opening = g.board.flatMap((item, i) =>
+                        item?.kind === 'seal' && unlockDay(i) === g.day ? [i] : []);
+                    if (opening.length) this.feedback.reveal(opening, this.time);
+                    this.open('');
+                    this.persist();
                 });
-            case 'processing':
-                return this.processing.draw(this.dialogControls(), g, this.time, effect => {
-                    this.areas = [];
-                    if (effect) this.sound(effect);
+            case 'calendar':
+                return drawCalendar(this.dialogControls(), g, () => this.open('demand'));
+            case 'demand':
+                return drawDemand(this.dialogControls(), g, id => this.machine(id));
+            case 'genes':
+                return drawGenes(this.dialogControls(), g, f => {
+                    if (!g.modify(f)) {
+                        const cost = geneCost[g.supply.state.genes[f] - 1];
+                        return this.notify(!g.supply.canModify(f, g.day) ? '尚未开放' : !cost ? '已满级' : '基因道具不足');
+                    }
+                    this.sound('unlock');
                     this.persist();
                 });
             case 'warehouse':
@@ -700,10 +761,10 @@ export class Play {
                     const origin = g.warehouseIndex;
                     const item = g.board[index]!;
                     this.motion.fire(g.board[origin]!, origin, item, index, this.time);
-                    this.feedback.pickup(g, index, this.time);
+                    this.feedback.pickup(g, index, this.time + flightTime);
                     this.persist();
                     this.toBoard();
-                });
+                }, g.capacity);
             case 'trash': {
                 const item = g.board[this.selected];
                 if (!item) return this.open('');

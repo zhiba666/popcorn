@@ -1,9 +1,14 @@
-import { numberText } from '../Paint';
-import type { MachineGoal } from './OrderChoice';
+import type { Game } from '../Game';
 
-export function machineProgress(goal: MachineGoal) {
-    const todo = [];
-    if (goal.missingCash) todo.push('还差 ' + numberText(goal.missingCash) + ' 钞票');
-    if (goal.needsSpace) todo.push('棋盘已满');
-    return todo.length ? todo.join(' · ') : '建设费用 ' + numberText(goal.cost) + ' 钞票';
+// Do not fold seals, warehouse pieces or future production into today's requirements.
+export function demand(g: Game) {
+    const rows = new Map<number, number[]>();
+    for (const ticket of g.current()) for (const n of ticket.needs) {
+        const levels = rows.get(n.product) ?? [];
+        levels.push(n.level);
+        rows.set(n.product, levels);
+    }
+    return Array.from(rows, ([product, levels]) => ({
+        product, levels: levels.sort((a, b) => a - b), stock: g.supply.info(product).stock,
+    }));
 }

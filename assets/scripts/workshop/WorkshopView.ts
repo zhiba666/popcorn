@@ -1,9 +1,22 @@
 import type { Drawing } from '../Decor';
-import { limit as clamp, same, screen, workshopLayout } from './FactoryMap';
+import { goodsFrame } from '../Paint';
+import { screen, storePlacement } from './FactoryMap';
 import type { Scenery, View } from './FactoryMap';
-import { goodsArt, productInk } from '../Paint';
-import { maxLevel, merge, PACK, packArt, project, storeArt } from './WorkshopLayout';
-import type { Change, Point, Room } from './WorkshopLayout';
+import { clamp01, ease } from './WorkshopMotion';
+import { deluxeEquipment, flavour, lineLayout, location, machineModel, riceCake, seriesOf, storeModel } from './WorkshopLayout';
+
+const tau = 2 * Math.PI;
+const mix = (a:number,b:number,t:number) => a + (b-a)*t;
+
+function visible(view:View,x:number,y:number,w:number,h:number,angle=0) {
+  let dx=w/2, dy=h/2;
+  if(angle) {
+    const a=Math.abs(Math.cos(angle)), b=Math.abs(Math.sin(angle));
+    dx=(w*a+h*b)/2;
+    dy=(h*a+w*b)/2;
+  }
+  return x+dx>0 && x-dx<750 && y+dy>view.top && y-dy<view.bottom;
+}
 
 class Layer {
   constructor(readonly paint: Drawing, readonly view: View) {}
@@ -17,339 +30,340 @@ class Layer {
     if (w <= 0 || h <= 0 || opacity <= 0) return;
     const [px, py] = screen(this.view, x, y);
     const width = w * this.view.scale, height = h * this.view.scale;
-    if (px + width < 0 || px - width > 750 || py + height < 94 || py - height > this.view.bottom) return;
+    if (!visible(this.view,px,py,width,height,angle)) return;
     this.paint.image('works/' + key, px, py, width, height, opacity, angle, flip);
   }
 
-  layer(key: string, u = 0, v = 0, scale = 1) {
-    const [a, b, w, h] = this.paint.entry('works/' + key).world!, [x, y] = project(u, v);
-    this.image(key, x + a * scale, y + b, w * scale, h);
+  layer(key: string, opacity = 1) {
+    const [x, y, w, h] = this.paint.entry('works/' + key).world!;
+    this.image(key, x, y, w, h, 0, false, opacity);
   }
 
-  reveal(points: Point[], width: number, children: (target: Layer) => void) {
-    this.paint.reveal(points.map(pt => screen(this.view, ...pt)), width * this.view.scale,
-      brush => children(new Layer(brush, this.view)));
-  }
-
-  goods(id: number, rank: number, x: number, y: number, w: number) {
-    goodsArt(this.paint, id, rank, ...screen(this.view, x, y), w * this.view.scale);
-  }
-}
-
-function disc(p: Drawing, x: number, y: number, r: number, fill: string) {
-    p.box(x - r, y - r, 2 * r, 2 * r, r, fill);
-}
-
-// Centre of the glass and radius within each trimmed illustration.
-const chambers = [
-    [108, .503, .601, .186], [119, .512, .623, .169], [124, .500, .600, .166],
-    [120, .503, .606, .171], [121, .511, .636, .171], [148, .502, .578, .144],
-    [139, .500, .618, .144],
-];
-
-function chamber(p: Drawing, id: number, rank: number, batch: number, phase: number,
-    x: number, y: number, w: number) {
-    const key = 'works/pot' + rank;
-    const [, , a, b] = p.entry(key).rect;
-    const [, cx, cy, radius] = chambers[rank - 1], h = w * b / a;
-    p.image(key, x, y, w, h);
-    const u = x + (cx - .5) * w, v = y + (cy - .5) * h, r = w * radius;
-    disc(p, u, v, r, productInk[id]);
-    const pulse = Math.sin(phase * Math.PI);
-    goodsArt(p, id, batch, u, v + r * (.08 - pulse * .1), r * (1.82 + pulse * .18));
-    p.image('works/steam', u, v - r * .56, r * 1.85, r * .88, .46);
-    disc(p, u - r * .41, v - r * .5, r * .16, '#fffef5d4');
-    disc(p, u + r * .51, v + r * .31, r * .1, '#fff4de9e');
-}
-
-export function previewChamber(p: Drawing, id: number, rank: number, x: number, y: number, size: number) {
-    chamber(p, id, rank, rank, 0, x, y, size);
-}
-
-// Building anchors also locate their moving parts in the projected scene.
-const mill: Point = [-832, -221], dispatch: Point = [1360, -633], power: Point = [-1070, -1710];
-
-function surroundings(p: Layer, room: Room) {
-  const { count, store } = room;
-  p.layer('horizon');
-  p.layer('meadow');
-  if (count >= 4) p.layer('reservoir', 791, -1854);
-  if (count >= 5) p.layer('powerHouse', ...power);
-  p.layer(count >= 6 ? 'freight' : 'orchard', 1276, -1150);
-  if (count >= 3) {
-    p.layer('glasshouse', -1048, -1335);
-    p.layer('dispatch', ...dispatch);
-  }
-  if (count >= 2) p.layer('granary', -981, -867);
-  p.layer('mill', ...mill);
-  if (store < 3) p.layer('orchard', 859, 230);
-  if (count < 3) p.layer('stall', -815, 286);
-  else p.layer('entrance', -878, 280);
-  for (let i = room.lines.length; i < 6; i++) p.layer('field' + i, 0, room.rows[Math.floor(i / 2)]);
-}
-
-function ground(p: Layer, room: Room, change?: Change) {
-  const construction = change?.from === 0 && change.age < .97 ? change : undefined;
-  const { developed, clock } = room, early = room.count < 3;
-  const side = (width: number) => Math.max(590, width + 40);
-  surroundings(p, room);
-  for (let i = room.lines.length - 1; i >= 0; i--) {
-    const line = room.lines[i], { id, s, y, lv } = line;
-    if (!lv) {
-      p.layer('clearing', s * line.center, y);
-      p.layer('site' + id, 0, y);
-      continue;
-    }
-    const width = side(line.width), behind = room.lines[id + 2];
-    const face = behind?.lv ? 'back' : room.count === 6 && developed >= 3 ? 'window' : !early || lv >= 3 ? 'rail' : 'wood';
-    const draw = (p: Layer) => {
-      if (behind?.lv) p.layer('walk' + s, 0, y, Math.min(width, side(behind.width)) / 590);
-      p.layer((early && lv < 3 ? 'early' : 'bay') + id + '-' + lv, 0, y);
-      p.layer(face + s, 0, y, width / 590);
-      if (id >= 4 && developed >= 2) p.layer('utility' + s, s * (width + 78), y);
-    };
-    if (construction?.id === id && construction.age < .52) {
-      const progress = 1 - (1 - Math.max(0, construction.age) / .52) ** 2;
-      const far = s * (width + 200) * progress;
-      if (progress > 0) p.reveal([project(0, y - 720), project(far, y - 720), project(far, y + 230), project(0, y + 230)], 0, draw);
-    } else draw(p);
-  }
-  p.layer('packing' + (early ? 'Early' : '') + room.pack);
-  p.layer('storage' + room.store);
-  const spine = (p: Layer) => p.layer('spine' + room.count);
-  if (construction && construction.id % 2 === 0 && construction.age < .45) {
-    const head = room.top + 660 * (1 - Math.max(0, construction.age) / .45) - 50;
-    p.reveal([project(-125, head), project(125, head), project(125, 390), project(-125, 390)], 0, spine);
-  } else spine(p);
-  if (clock) p.layer('clock' + clock.w, 0, clock.y);
-  for (const line of room.lines) {
-    if (!('path' in line)) continue;
-    const { id, lv, s, y, path } = line;
-    // Keep the tools in front of the rear wall and the clock tower's lower wings.
-    if (lv >= 3 && (id === 0 || id === 3 || id === 4)) p.layer('bench', s * 131, y - 288);
-    else if (lv >= 2) p.layer('tools' + s, s * 144, y - 292);
-    const track = (p: Layer) => p.layer('track' + id + '-' + lv, 0, y);
-    if (construction?.id !== id) { track(p); continue; }
-    const len = path.length * clamp((construction.age - .23) / .73, 0, 1);
-    if (len > 0) {
-      const points = path.points.filter(pt => pt.d < len).map(pt => project(s * pt.x, y + pt.y));
-      const [u, v] = path.at(len);
-      points.push(project(s * u, y + v));
-      p.reveal(points, 116, track);
-    }
-  }
-  p.layer('exit');
-  p.layer('packer' + room.pack);
-  p.layer('store' + room.store);
 }
 
 function shadow(p: Layer, x: number, y: number, w: number) {
   p.image('shadow', x + 4, y, w * 1.32, w * .4);
 }
 
-function steam(p: Layer, x: number, y: number, time: number, scale = 1) {
-  for (let i = 0; i < 3; i++) {
-    const a = (time * .74 + i / 3) % 1;
-    const r = (7 + 21 * a) * scale, u = x + Math.sin(a * 6 + i) * 11 * scale, v = y - a * 63 * scale;
-    p.image('steam', u, v, 2 * r, 2 * r, 0, false, .62 * Math.sin(a * Math.PI));
+function steam(p: Layer, x: number, y: number, phase: number) {
+  const a = phase % 1, r = 13 + 31*a;
+  p.image('puff',x+Math.sin(5*a)*9,y-a*54,r,r,-a*.35,false,.51*Math.sin(a*Math.PI));
+}
+
+function food(p:Layer,id:number,rank:number,x:number,y:number,size:number) {
+  const [px,py]=screen(p.view,x,y), width=size*p.view.scale;
+  if(!visible(p.view,px,py,width,width))return;
+  if(seriesOf(id))p.paint.image('works/'+riceCake(flavour(id),rank),px,py,width,width);
+  else p.paint.art('harvest',goodsFrame(flavour(id),rank),px,py,width);
+}
+
+function parcel(p:Layer, id:number, rank:number, x:number, y:number, size=51, lift=0) {
+  p.image('shadow',x+1,y+size*.31,size*1.08,size*.47,0,false,1-lift/88);
+  food(p,id,rank,x,y-lift,size);
+}
+
+// Draw the moving seams as one run of strokes, underneath all cargo.
+function treads(p:Layer,path:ReturnType<typeof lineLayout>,distance:number) {
+  if (!p.paint.path) return;
+  const {at,length}=path, z=p.view.scale;
+  const pitch=42;
+  for(let d=distance%pitch;d<length-15;d+=pitch) {
+    if(d<15)continue;
+    const [x,y]=screen(p.view,...at(d));
+    if(x < -22*z || x>750+22*z || y<94-22*z || y>p.view.bottom+22*z)continue;
+    const [ax,ay]=at(d-4),[bx,by]=at(d+4);
+    const r=19*z/Math.hypot(bx-ax,by-ay);
+    const dx=(ay-by)*r, dy=(bx-ax)*r;
+    p.paint.path([[x-dx,y-dy],[x+dx,y+dy]],'#d2ecff52',2.4*z);
   }
 }
 
-function flash(p: Layer, x: number, y: number, w: number, age: number) {
-  for (let i = 0; i < 20; i++) {
-    const a = (age - i % 4 * .055) / 1.1;
-    if (a <= 0 || a >= 1) continue;
-    const u = x + Math.cos(i * 41) * w * .8 * a, v = y - w * (.21 + (1.5 + i % 4 * .17) * a - 1.96 * a * a);
-    const size = w * (i % 3 === 0 ? .20 : .125) * (1 - .55 * a);
-    p.image(i % 3 === 0 ? 'icon10' : 'glint', u, v, size, size, i * a * .8, false, 1 - a * a);
-  }
-}
-
-type Decorate = (x: number, y: number, w: number, h: number) => void;
-function machinery(p: Layer, room: Room, scene: Scenery, change?: Change) {
-  const { factory, time, target, view } = scene;
-  const { products, feeding, packing } = factory.state;
-  const { count, lines, levels, pack, store, warehouse, drop } = room;
-  const items: { x: number; y: number; depth: number; draw: (x: number, y: number) => void }[] = [];
-  function add(u: number, v: number, draw: (x: number, y: number) => void, bias = 0) {
-    const [x, y] = project(u, v);
-    items.push({ x, y, draw, depth: y + bias });
-  }
-  function prop(name: string, x: number, y: number, w: number, flip = false) {
-    add(x, y, (u, v) => {
-      const h = p.height(name, w);
-      shadow(p, u, v, w);
-      p.image(name, u, v - h * .405, w, h, 0, flip);
-    }, 1);
-  }
-  function equipment(id: number, name: string, u: number, v: number, w: number, flip = false, delay = 0, extra?: Decorate) {
-    add(u, v, (x, y) => {
-      const age = change?.id === id ? change.age - delay : Infinity;
-      if (age < 0) return;
-      shadow(p, x, y, w);
-      const t = Math.min(1, age / .55);
-      const k = 1 + .085 * Math.sin(t * Math.PI);
-      const size = w * k, h = p.height(name, size);
-      const bounce = packing && id === 6 ? Math.sin(time * (2.7 + levels[id] * .44) + id) * 1.8 * k : 0;
-      p.image(name, x, y - .414 * h + bounce, size, h, 0, flip);
-      extra?.(x, y, size, h);
-      if (age < 1.3) flash(p, x, y, w, age);
-    }, 24);
-  }
-  const [mx, my] = project(...mill);
-  p.image('wings', mx, my - 128, 226, 226, time * .36);
-  if (count >= 3) {
-    const phase = time * .54;
-    prop('courier', dispatch[0] - 125 + Math.sin(phase) * 365, dispatch[1] + 232, 156, Math.cos(phase) < 0);
-  }
-  if (count >= 5) {
-    const [x, y] = project(...power);
-    steam(p, x + 41, y - 290, time * .61, 1.48);
-    steam(p, x - 22, y - 235, time * .61 + .52, 1.1);
-  }
-  const selected = scene.stations.find(st => same(st, target));
-  if (selected) {
-    const [x, y] = project(selected.u, selected.v);
-    const w = selected.size * .51 + Math.sin(time * 3) * 3;
-    p.image('selection', x, y, w * 2.32, Math.min(116, w * .775));
-  }
-  const feed = scene.stations.find(st => st.device === 'feed')!;
-  add(feed.u, feed.v, (x, y) => {
-    shadow(p, x, y, feed.size);
-    p.paint.art('harvest', 79, ...screen(view, x, y - feed.lift), feed.size * view.scale);
-    if (change?.id === 8 && change.age < 1.3) flash(p, x, y, feed.size, change.age);
-  });
-  for (const line of lines) {
-    const { id, s, y, lv, center } = line;
-    if (!('path' in line)) {
-      prop('timber', s * (center + 70), y - 157, 116, s < 0);
-      prop('plan', s * (center - 55), y - 114, 127, s < 0);
-      prop('barrier', s * (center + 85), y - 51, 86);
-      continue;
+function factoryFloor(p:Layer, stage:number) {
+  const e=p.view.expansion, key='ground'+stage;
+  if (!e) return p.layer(key);
+  // Uncover the added right wing first. Later halls open from the centre.
+  // Both floor plates remain at their baked world scale throughout the move.
+  const t=ease((e.progress-.06)/.76);
+  if (t<1) p.layer('ground'+e.from,1-ease((t-.42)/.58));
+  if (t<=0) return;
+  if (t>=1) return p.layer(key);
+  const [cx,,width]=p.paint.entry('works/'+key).world!;
+  const left=cx-width/2, right=cx+width/2;
+  const a=stage===1 ? left : mix(cx,left,t);
+  const b=mix(stage===1?left:cx,right,t);
+  const [x]=screen(p.view,a,0),[end]=screen(p.view,b,0);
+  p.paint.reveal([[x,94],[end,94],[end,p.view.bottom],[x,p.view.bottom]],0,
+    inside=>new Layer(inside,p.view).layer(key));
+  const intensity=Math.sin(Math.PI*t);
+  for(const edge of (stage===1?[b]:[a,b])){
+    p.image('warmth',edge,575,114,1970,0,false,.79*intensity);
+    for(let i=0;i<5;i++) {
+      const u=(i*.31+t*2)%1;
+      p.image('spark',edge+18*Math.sin(i*4),65+i*250-65*u,
+        (31+51*Math.sin(u*Math.PI))*intensity);
     }
-    const { front, name, w, h, path, pot } = line;
-    const state = products[id];
-    const fresh = change?.id === id && change.from === 0;
-    const age = change?.id === id ? change.age - (fresh ? .25 : 0) : Infinity;
-    add(s * center, y + front, (x, v) => {
-      if (age < 0) return;
-      shadow(p, x, v - h * .044, w * .89);
-      const t = Math.min(1, age / .55), k = 1 - .18 * (1 - t) ** 3 + .045 * Math.sin(t * Math.PI);
-      p.image(name, x, v - h * k / 2, w * k, h * k, 0, false, 1 - (1 - t) ** 4);
-      const phase = time * 2.2 + id;
-      if (state.cooking && (id === 0 || id === 1 || id === 4)) steam(p, x, v - h * .93 * k, phase * .45, k);
-      if (lv === maxLevel) for (const [dx, dy] of [[-.24, .69], [.29, .32], [0, .91]]) {
-        const size = Math.max(0, Math.sin(phase + dx * 10)) ** 10 * w * .085;
-        if (size > 1) p.image('glint', x + dx * w * k, v - dy * h * k, size, size, phase * .32);
+  }
+}
+
+function rail(p:Layer,stage:number,s:number,alpha:number) {
+  const key='track'+(stage===3?2:stage===2?1:0);
+  const [x,y,w,h]=p.paint.entry('works/'+key).world!;
+  p.image(key,s?x:-x,y,w,h,0,!s,alpha);
+}
+
+function chute(p:Layer,stage:number,id:number,opacity:number) {
+  const path=lineLayout(stage,seriesOf(id)), d=path.ports[flavour(id)];
+  if (d<0 || opacity<=0) return;
+  const [x,y]=location(stage,id), [bx,by]=path.at(path.length-d);
+  const dx=bx-x, dy=by-y, length=Math.hypot(dx,dy);
+  const offset=.5+(32-22)/(2*length);
+  p.image('spur',x+dx*offset,y+dy*offset,77,length-32-22,Math.atan2(-dx,dy),false,opacity);
+}
+
+function tracks(p:Layer, scene:Scenery) {
+  const {stage,lanes,open}=scene.factory.state, e=p.view.expansion;
+  const blend=e?ease((e.progress-.25)/.5):1;
+  // Departures cross the front of a machine. Draw these after the housings,
+  // using the actual lane parcel rather than spawning a second food sprite.
+  const flights: (()=>void)[]=[];
+  // Paint all contact shadows first. Alternating their texture with the food
+  // atlas breaks batching for every single parcel in a backed-up queue.
+  const cargo: [number, number, number, number, number][]=[];
+  for(let s=0;s<2;s++) {
+    if(!open[16+s]) continue;
+    const path=lineLayout(stage,s);
+    if(e && stage>1 && blend<1)rail(p,e.from,s,1-blend);
+    rail(p,stage,s,stage===1?1:blend);
+    if(blend>.5 || stage===1)treads(p,path,scene.beltTravel[s]);
+    for(const m of scene.stations) {
+      if(m.id<2||m.id>=14||seriesOf(m.id)!==s||m.pending) continue;
+      if(e && stage===3){
+        chute(p,e.from,m.id,1-ease(e.progress/.28));
+        chute(p,stage,m.id,ease((e.progress-.68)/.32));
+      } else chute(p,stage,m.id,1);
+    }
+    for(const item of lanes[s]) {
+      const port=path.ports[flavour(item.id)];
+      let [gx,gy]=path.at(path.length-item.distance);
+      if(e && blend<1){
+        const old=lineLayout(e.from,s), previous=old.ports[flavour(item.id)];
+        if(previous>=0){
+          const [ox,oy]=old.at(old.length-item.distance*previous/port);
+          gx=mix(ox,gx,blend);
+          gy=mix(oy,gy,blend);
+        }
       }
-      if (state.cooking) {
-        const z = view.scale, [sx, sy] = screen(view, x, v + 7);
-        const progress = 1 - state.cooking.left / state.cooking.duration;
-        p.paint.box(sx - 48*z, sy, 96*z, 10*z, 5*z, '#632e11');
-        p.paint.box(sx - 46*z, sy + 2*z, 92*z * progress, 6*z, 3*z, '#99f567');
+      const age=scene.packing.released(item,scene.time);
+      if(age!==undefined && port-item.distance<90 && !e){
+        const t=clamp01(Math.max(age/.3,(port-item.distance)/90));
+        const [x,y]=location(stage,item.id);
+        const u=ease(t), height=4*t*(1-t)*(seriesOf(item.id)?24:53);
+        flights.push(()=>parcel(p,item.id,item.rank,mix(x,gx,u),mix(y+52,gy-9,u),51,height));
+        continue;
       }
-      if (age < 1.35) flash(p, x, v, Math.min(w, 259), age);
-    }, 14);
-    if (feeding?.product === id) {
-      const t = 1 - feeding.left / feeding.duration;
-      const [x, v] = project(s * center * t, feed.v + (y + front - feed.v) * t);
-      const [sx, sy] = screen(view, x, v - 65 - Math.sin(t * Math.PI) * 72), z = view.scale;
-      p.paint.art('harvest', 72, sx - 15*z, sy, 47*z);
-      p.paint.art('harvest', 73 + id, sx + 15*z, sy, 47*z);
+      if(!visible(p.view,...screen(p.view,gx,gy),58*p.view.scale,78*p.view.scale))continue;
+      // Bob over the joints by travelled distance: stopped parcels stay still.
+      const entering=1-clamp01(item.distance/32);
+      const bob=(1-entering)*(1-Math.cos((port-item.distance)*tau/84))*1.5;
+      const y=gy-9+entering*7, size=51-entering*15;
+      p.image('shadow',gx+1,y+size*.31,size*1.08,size*.47,0,false,1-bob/88);
+      cargo.push([item.id,item.rank,gx,y-bob,size]);
     }
-    add(s * merge, y, (x, v) => {
-      const elapsed = change?.id === id ? change.age - (fresh ? .76 : 0) : Infinity;
-      if (elapsed <= 0) return;
-      const t = Math.min(1, elapsed / .55);
-      const k = fresh ? Math.max(.001, 1 + (t - 1) ** 2 * (2.55 * (t - 1) + 1.55)) : 1 + .085 * Math.sin(t * Math.PI);
-      const rank = state.rank, batch = state.merging;
-      const width = chambers[rank - 1][0] * k, height = p.height('pot' + rank, width);
-      shadow(p, x, v, pot);
-      chamber(p.paint, id, rank, batch?.rank ?? rank, batch ? 1 - batch.left / batch.duration : 0,
-        ...screen(view, x, v - height * .414), width * view.scale);
-      if (elapsed < 1.3) flash(p, x, v, pot, elapsed);
-    }, 24);
-    const len = path.length;
-    if (fresh && change.age < .97) {
-      const [a, b] = path.at(Math.max(0, (change.age - .23) / .73) * len);
-      if (change.age >= .23) add(s * a, y + b, (x, v) => p.image('glint', x, v, 68), 33);
-    }
+    for(const [id,rank,x,y,size] of cargo)food(p,id,rank,x,y,size);
+    cargo.length=0;
   }
-  for (const item of scene.cargo) {
-    const { x, y, size } = item;
-    items.push({ x, y, depth: y, draw: () => {
-      shadow(p, x, y, size * .78);
-      if (item.lit) disc(p.paint, ...screen(view, x, y - size * .22), size * view.scale * .56, '#fff190');
-      p.goods(item.product, item.level, x, y - size * .28, size);
-    } });
-  }
-  if (packing) {
-    const t = 1 - packing.left / packing.duration;
-    add(50 + (warehouse - 104) * t, PACK, (x, y) => {
-      shadow(p, x, y, 49);
-      p.goods(packing.product, packing.rank, x, y - 16, 55);
-    }, 26);
-  }
-  equipment(6, packArt(pack), 0, PACK, room.packW, false, 0, (x, y, w, h) => {
-    if (packing && pack > 1 && pack < 4) p.image('gear', x - w * .31, y - h * .24, 43, 43, time * pack * 1.2);
-    if (packing && pack < 4) steam(p, x + 38, y - h * .84, time + .4);
-  });
-  if (pack < 4) prop('tools', -248, PACK - 13, 124);
-  if (pack === 1) prop('boxes', -158, PACK - 24, 105, true);
-  if (pack >= 2) prop('icon15', pack >= 4 ? -305 : -152, PACK - 19, 95);
-  if (pack < 3) prop('boxes', 265, PACK - 56, 100);
-  if (pack >= 3) equipment(6, pack >= 5 ? 'prop3' : 'vessel', drop - 126, PACK, 128, false, .1);
-  if (pack >= 4) equipment(6, pack === maxLevel ? 'packing' : 'm3', -250, PACK, pack === maxLevel ? 199 : 149, true, .14);
-  if (pack >= 5) equipment(6, 'vessel', 129, PACK, 104, true, .12);
-  if (packing && pack === maxLevel) {
-    const x = (time * 107) % 140 - 202;
-    prop('icon15', x, PACK + 5, 44);
-  }
-  equipment(7, storeArt(store), warehouse, PACK + 15, store >= 3 ? 217 : 147, false, 0, (x, y, w, h) => {
-    if (store === 1) {
-      const stocked = products.findIndex(line => line.stock > 0);
-      if (stocked >= 0) p.goods(stocked, products[stocked].rank, x, y - .54 * h, w * .54);
-    }
-    if (store === 3) p.image('icon12', x, y - h * .621, 46);
-  });
-  if (store === 2) prop('icon15', warehouse + 87, PACK + 48, 101);
-  if (store >= 3) prop('boxes', warehouse + 103, PACK + 73, 102, true);
-  if (store >= 5) {
-    equipment(7, 'warehouse', warehouse + 220, PACK + 12, 205, false, .1);
-    prop('icon15', warehouse + 336, PACK + 59, 108, true);
-  }
-  if (count >= 3) {
-    const x = 104 + Math.sin(time * .56) * 209, y = 437 + .001 * (x - 194) ** 2;
-    add(x, y, (u, v) => {
-      shadow(p, u, v, 76);
-      p.image('worker' + ((Math.cos(time * .56) > 0 ? 4 : 0) + Math.floor(time * 8) % 4), u, v - 44, 97);
-    });
-  }
-  function truck(x: number, phase: number) {
-    add(x, 454 - .045 * (x - 394), (u, v) => {
-      shadow(p, u, v, 155);
-      p.image('delivery', u, v - 61 + 2 * Math.sin(time * 10), 185, 133, 0, Math.cos(phase) < 0);
-    });
-  }
-  if (store >= 4) {
-    const t = time * .52;
-    truck(warehouse + (store >= 5 ? 266 : 120) + Math.sin(t) * 123, t);
-    if (store === maxLevel) truck(warehouse - 62 + Math.sin(t + .65) * 96, t + .65);
-  }
-  items.sort((a, b) => a.depth - b.depth).forEach(o => o.draw(o.x, o.y));
+  return flights;
 }
 
+// Give the first blueprint the whole workbench before the line is installed.
+function opening(p:Layer,x:number,y:number,time:number) {
+  shadow(p,x-204,y+137,203);
+  p.image('timber',x-294,y+12,150);
+  p.image('plan',x-217,y+54,178);
+  shadow(p,x-49,y+151,235);
+  p.image('selection',x-49,y+115,340,142,0,false,.9);
+  p.image('base0',x-49,y+115,259);
+  p.image('popper',x-49,y+3,180);
+  p.image('glint',x-125,y-63,32+7*Math.sin(time*3));
+  p.image('glint',x+26,y+49,26-6*Math.sin(time*3));
+}
 
-export function drawWorkshop(p: Drawing, scene: Scenery) {
-  const { changed, time, view, factory } = scene;
-  const room = workshopLayout(factory), layer = new Layer(p, view);
-  let change: Change | undefined;
-  if (changed && time - changed.start < 2.07) {
-    const { upgrade, product } = changed;
-    const id = upgrade === 'pack' ? 6 : upgrade === 'capacity' ? 7 : upgrade === 'feed' ? 8 : product;
-    change = { id, age: time - changed.start, from: upgrade === 'repair' ? 0 : 1 };
+// Crank centres and bowl openings, measured on each baked silhouette.
+// The open kettles, drums and tall dispensers have different working heights.
+const mixers = [
+  // bowl x, bowl y, flywheel x, flywheel y
+  [[.37,.34,.75,.58],[.32,.48,.86,.46],[.29,.53,.78,.5],[.48,.46,.78,.64],[.5,.56,.87,.54],[.48,.55,.88,.55]],
+  [[.42,.56,.81,.52],[.43,.57,.84,.53],[.38,.5,.79,.58],[.45,.58,.82,.67],[.51,.55,.83,.58],[.54,.61,.86,.36]],
+  [[.4,.53,.75,.48],[.39,.57,.8,.44],[.51,.51,.84,.63],[.48,.47,.76,.56],[.49,.54,.88,.72],[.5,.56,.84,.66]],
+  [[.35,.51,.78,.45],[.37,.47,.79,.53],[.48,.58,.8,.5],[.42,.53,.83,.45],[.51,.55,.86,.43],[.48,.51,.83,.47]],
+  [[.44,.55,.81,.56],[.4,.51,.82,.49],[.47,.51,.82,.4],[.48,.49,.79,.52],[.49,.48,.79,.42],[.5,.53,.53,.51]],
+  [[.4,.58,.79,.54],[.49,.58,.83,.47],[.47,.58,.86,.47],[.44,.46,.76,.53],[.5,.56,.85,.55],[.49,.59,.83,.42]]
+];
+
+function mixer(p:Layer,id:number,speed:number,x:number,top:number,w:number,h:number,turn:number) {
+  const [bx,by,fx,fy]=id===0 ? (speed>=4?[.44,.48,.8,.61]:[.42,.46,.72,.62]) :
+    mixers[flavour(id)][Math.floor(speed/2)];
+  const cx=x+w*(bx-.5), cy=top+h*by;
+  const ax=x+w*(fx-.5), ay=top+h*fy, diameter=Math.min(w,h)*.33;
+  const angle=turn*tau;
+  p.image('flywheel',ax,ay,diameter,diameter,angle);
+  if (p.view.scale>.54) {
+    if(id>=2 && id<=4 && Math.floor(speed/2)===2) {
+      // Bolts follow the tilted elliptical lip of each open drum.
+      const x0=x-w*(id===2 ? .19 : id===3 ? .17 : .05), y0=top+h*(id===4 ? .45 : .55);
+      for(let i=0;i<5;i++){
+        const a=i*tau/5+angle, u=w*.234*Math.cos(a), v=h*.30*Math.sin(a);
+        p.image('stud',x0+u*.93-v*.37,y0+u*.37+v*.93,i===0?12:8);
+      }
+    }
+    // The link runs from the off-centre crank pin into the mixing bowl.
+    const px=ax+Math.cos(angle)*diameter*.25, py=ay+Math.sin(angle)*diameter*.25;
+    const tx=cx+Math.cos(angle)*w*.1, ty=cy+Math.sin(angle)*h*.06;
+    p.image('shaft',(px+tx)/2,(py+ty)/2,Math.hypot(px-tx,py-ty)+8,12,Math.atan2(py-ty,px-tx));
   }
-  ground(layer, room, change);
-  machinery(layer, room, scene, change);
-  p.image('works/vignette', 375, (view.bottom + 94) / 2, 750, view.bottom - 94);
+  const count=p.view.scale>.54?3:1;
+  for(let i=0;i<count;i++) {
+    const t=(turn+i*.345)%1, arc=4*t*(1-t);
+    const dy=Math.min(h*by*.84,27+9*i);
+    const size=(15+arc*8)*(id===0?1:.87);
+    p.image('kernel',cx+w*((t-.5)*.29+(i-1)*.054),cy-arc*dy,size,size,t*4+i,false,ease(arc*3));
+  }
+}
+
+function press(p:Layer,id:number,speed:number,x:number,top:number,w:number,h:number,cycle:number,kick:number) {
+  const down=clamp01(ease((cycle-.08)/.32)-ease((cycle-.62)/.22)+kick*.52);
+  const deck=top+h*.82;
+  const twin=id>=8 && ((speed>=8 && speed<10) || (id===8 && speed>=6));
+  const width=w*(twin ? .295 : .53), height=width*.68;
+  const y=deck-height*.43-(1-down)*Math.min(30,h*.21);
+  p.image('warmth',x,deck,w*.9,h*.44,0,false,down*.84);
+  const mount=top+h*(twin ? .53 : .42);
+  for(let i=0;i<(twin?2:1);i++){
+    const dx=twin ? x+(i-.5)*w*.33 : x;
+    p.image('shaft',dx,(mount+y)/2,Math.abs(y-mount)+13,twin?11:15,Math.PI/2);
+    p.image(id===1?'piston':'die'+flavour(id),dx,y,width,height);
+  }
+  if(cycle>.66 && p.view.scale>.54)steam(p,x-w*.23,deck-8,(cycle-.66)/.34);
+}
+
+function pack(p:Layer,id:number,x:number,top:number,w:number,h:number,cycle:number,age?:number) {
+  const y=top+h*.65, width=w*.65, height=width*.24;
+  const seal=age===undefined?0:1-ease((age-.04)/.14);
+  const closing=Math.max(seal,ease((cycle-.62)/.32));
+  const gap=height*.435+(1-closing)*h*.15;
+  const cx=x+(id===15?-.046:0)*w;
+  p.image('jaw',cx,y-gap,width,height);
+  p.image('jaw',cx,y+gap,width,height,Math.PI);
+  if(age===undefined) return;
+  const t=age/.45, u=ease(t/.6);
+  const size=56*(.4+u*.6);
+  p.image('bundle',cx,y+u*42-14*Math.sin(Math.PI*u)+16*t*t,size,size,.12*(1-u),false,
+    ease(t*6)*(1-ease((t-.65)/.35)));
+}
+
+function warehouse(p:Layer,scene:Scenery,id:number) {
+  const {factory,view,time,packing}=scene, paint=p.paint;
+  const {x,top,height}=storePlacement(view,factory.state.stage,id);
+  const key=storeModel(id), width=height/p.height(key,1);
+  if(visible(view,x+4*view.scale,top+height*.94,width*1.34,width*.36))
+    paint.image('works/shadow',x+4*view.scale,top+height*.94,width*1.34,width*.36);
+  if(!visible(view,x,top+height/2,width,height))return;
+  paint.image('works/'+key,x,top+height/2,width,height);
+  const door=packing.door(id,time);
+  const y=top+height*.713;
+  if(door>0 && visible(view,x,y,width*.88,height*.52))
+    paint.image('works/warmth',x,y,width*.88,height*.52,door*.65);
+  for(const sign of [-1,1]) {
+    const dx=width*(.217+.092*door);
+    if(visible(view,x+sign*dx,y,width*.157,height*.31))
+      paint.image('works/shutter',x+sign*dx,y,width*.157,height*.31,1,0,sign>0);
+  }
+}
+
+function landing(p:Layer,x:number,y:number,t:number) {
+  if (t<=0 || t>=1) return;
+  for(const s of [-1,1]){
+    const r=22+t*31;
+    p.image('puff',x+s*(50+53*t),y+53-24*t,r,r,-t*s,false,1-ease(t));
+  }
+}
+
+function equipment(p:Layer,scene:Scenery,id:number,x:number,y:number,pending:boolean) {
+  const {motion,packing,factory,time,view}=scene;
+  const {job,speed}=factory.state.units[id];
+  const pose=motion.pose(id,speed);
+  const displayed=pose?.speed ?? speed;
+  const deluxe=deluxeEquipment(id,displayed);
+  const key=machineModel(id,displayed);
+  const side=seriesOf(id), active=job && job.progress<1;
+  const kick=motion.impulse(id);
+  const width=(id<2||id>=14) && !deluxe ? 142 : 156;
+  const w=width * Math.min(1, width / p.height(key,width)) * (pose?.scale ?? 1);
+  const h=p.height(key,w);
+  shadow(p,x+3,y+88,183);
+  p.image((deluxe?'deluxe':'base')+side,x,y+62,190);
+  if(pending) {
+    p.image('selection',x,y+58,234,84,0,false,.86);
+    p.image(key,x,y+33-h/2,w,h,0,false,.82);
+    p.image('plan',x-63,y+30,83);
+    return;
+  }
+  const e=view.expansion;
+  const lift=e && e.to===3 && id!==7 && id!==13 ? 28*Math.sin(Math.PI*e.progress) : 0;
+  const top=y+62-h-(pose?.lift ?? 0)-lift+kick*7;
+  p.image(key,x,top+h/2,w,h);
+  if(pose){
+    landing(p,x,y,pose.landing);
+    if(pose.shine>.01) {
+      p.image('spark',x+w*.32,top+h*.26,68*pose.shine);
+      p.image('spark',x-w*.4,top+h*.68,43*pose.shine);
+    }
+    if(pose.scale<.95)return;
+  }
+  if(e && e.to===3 && view.scale>.45)landing(p,x,y,(e.progress-.81)/.19);
+  if(kick>0) {
+    p.image('warmth',x,top+h*.52,w*1.5,h*1.44,0,false,kick*.57);
+    p.image('spark',x-w*.27,top+h*(.34-.16*(1-kick)),54*kick);
+  }
+  const cycle=motion.cycle(id,job?.progress??0);
+  if(id>=14){
+    const age=packing.packed(id,time);
+    if(active || age!==undefined)pack(p,id,x,top,w,h,cycle,age);
+  } else if(active) {
+    if(side)press(p,id,speed,x,top,w,h,cycle,kick);
+    else {
+      mixer(p,id,speed,x,top,w,h,(motion.turns[id]+id*.147)%1);
+      if(view.scale>.54)steam(p,x+w*.25,top+h*.18,time*.72+id*.19);
+    }
+    if(cycle>.82 && job && !e) {
+      const t=ease((cycle-.82)/.18);
+      const size=51*t;
+      if(id<2)p.image(id?'plainRice':'plainPopcorn',x,y+44-11*t,size,size);
+      else parcel(p,job.id,job.rank,x,y+30+t*22,size,Math.sin(Math.PI*t)*(side?8:18));
+    }
+  } else if(job && id>=2) {
+    // Nothing leaves the tray until the scheduler grants the junction.
+    parcel(p,id,job.rank,x,y+52);
+    const lampX=x-w*.32, lampY=top+h*.16;
+    const light=Math.pow(.5+.5*Math.cos(time*4.3),3);
+    p.image('beacon',lampX,lampY,39);
+    p.image('warmth',lampX,lampY-5,61,61,0,false,.09+light*.86);
+  }
+}
+
+export function drawWorkshop(paint:Drawing,scene:Scenery) {
+  const {view,stations,time,factory}=scene;
+  const p=new Layer(paint,view);
+  p.layer('horizon');
+  p.layer('meadow');
+  factoryFloor(p,factory.state.stage);
+  const flights=tracks(p,scene);
+  for(const {id,x,y,pending} of stations) {
+    if(id>=18)warehouse(p,scene,id);
+    else if(pending && id===0)opening(p,x,y,time);
+    else if(visible(view,...screen(view,x,y),276*view.scale,420*view.scale))
+      equipment(p,scene,id,x,y,pending);
+  }
+  for(const draw of flights)draw();
+  paint.image('works/vignette',375,(view.bottom+94)/2,750,view.bottom-94);
 }

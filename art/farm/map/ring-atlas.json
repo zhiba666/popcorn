@@ -44,24 +44,6 @@
       93
     ]
   },
-  "rgHay": {
-    "page": "ring-garden",
-    "rect": [
-      844,
-      4,
-      160,
-      133
-    ]
-  },
-  "rgCart": {
-    "page": "ring-garden",
-    "rect": [
-      4,
-      172,
-      160,
-      137
-    ]
-  },
   "rgBasket": {
     "page": "ring-garden",
     "rect": [
@@ -78,15 +60,6 @@
       172,
       160,
       126
-    ]
-  },
-  "rgRack": {
-    "page": "ring-garden",
-    "rect": [
-      508,
-      172,
-      160,
-      123
     ]
   },
   "rgApron": {

@@ -1,11 +1,13 @@
 import { test } from 'node:test';
 import { deepStrictEqual, equal, ok } from 'node:assert/strict';
 import {
-    customerCodes, maxGoodsLevel, orders, regularCount,
+    customerCodes, maxGoodsLevel, launchDays, productRoute,
 } from '../assets/scripts/Config';
-import { atlas, goodsArt, machineArt, portrait, productInk, productTint, stationArt, type Paint } from '../assets/scripts/Paint';
+import { dayOrders } from '../assets/scripts/orders/OrderProgress';
+import { firstDay, machineRoute } from '../assets/scripts/BoardSupply';
+import { atlas, goodsArt, machineArt, machineIcon, portrait, productInk, productTint, supplyIcon, type Paint } from '../assets/scripts/Paint';
 
-test('goods, dispensers, station icons and customers use distinct atlas cells', () => {
+test('goods, dispensers, farm supplies, storage and customers use distinct atlas cells', () => {
     const seen = new Set<string>();
     const paint: Paint = {
         art(sheet, index) {
@@ -14,6 +16,10 @@ test('goods, dispensers, station icons and customers use distinct atlas cells', 
             const key = sheet + '/' + index;
             ok(!seen.has(key), 'repeated illustration ' + key);
             seen.add(key);
+        },
+        workshopArt(key) {
+            ok(!seen.has('works/' + key), 'repeated machine icon ' + key);
+            seen.add('works/' + key);
         },
         box() {}, text() {}, clip() {},
     };
@@ -27,27 +33,43 @@ test('goods, dispensers, station icons and customers use distinct atlas cells', 
             ok(seen.has('harvest/' + frame));
         }
         machineArt(paint, p, 0, 0, 80);
-        stationArt(paint, p, 0, 0, 256);
     }
-    stationArt(paint, 'feed', 0, 0, 256);
-    stationArt(paint, 'pack', 0, 0, 256);
+    for (let p = 6; p < 12; ++p) {
+        for (let level = 1; level <= maxGoodsLevel; ++level) {
+            goodsArt(paint, p, level, 0, 0, 80);
+            ok(seen.has('riceCakes/' + ((p - 6) * maxGoodsLevel + level - 1)));
+        }
+        machineArt(paint, p, 0, 0, 80);
+    }
+    const crops = ['harvest/72', 'works/grain', 'harvest/73', 'harvest/74',
+        'harvest/75', 'harvest/76', 'harvest/77', 'harvest/78'];
+    for (const [i, key] of crops.entries()) {
+        supplyIcon(paint, i, 0, 0, 80);
+        ok(seen.has(key), key);
+    }
+    for (const id of [14, 15, 18, 19]) machineIcon(paint, id, 0, 0, 80);
+    for (const key of ['bucketPack', 'ricePack', 'granary', 'shipping']) ok(seen.has('works/' + key));
     for (let i = 0; i < customerCodes.length; ++i) portrait(paint, i, 0, 0, 160);
-    equal(seen.size, 72 + 6 + 8 + 18);
-    equal(new Set(productInk).size, 6);
-    equal(new Set(productTint).size, 6);
+    equal(seen.size, 144 + 12 + 8 + 4 + 18);
+    equal(productInk.length, 12);
+    equal(productTint.length, 12);
 });
 
-test('fixed orders use all portrait slots, including the five formerly reserved customers', () => {
+test('all eighteen customers and twelve recipe chains recur across business days', () => {
     equal(customerCodes, 'RBDFLANHCTGEUVIQKJ');
-    equal(regularCount, 180);
-    equal(orders.length, regularCount);
-    for (const [index, code] of Array.from(customerCodes).entries()) {
-        const visitor = orders.filter(o => o.id[0] === code);
-        equal(visitor.length, 10);
-        for (const [i, order] of visitor.entries()) {
-            equal(order.id, code + (i + 1));
-            equal(order.stage, Math.floor(index / 3));
-            ok(!('title' in order || 'material' in order || 'amount' in order));
+    const codes = new Set<string>(), products = new Set<number>();
+    for (let day = 1; day <= 180; ++day) {
+        for (const order of dayOrders(day)) {
+            codes.add(order.id[0]);
+            for (const n of order.needs) {
+                ok(firstDay(n.product + 2) <= day);
+                products.add(n.product);
+            }
         }
     }
+    deepStrictEqual(codes, new Set(customerCodes));
+    deepStrictEqual(products, new Set(productRoute));
+    deepStrictEqual(machineRoute, [0, 2, 3, 4, 1, 8, 5, 9, 10, 6, 11, 12, 7, 13]);
+    equal(firstDay(1), firstDay(8) - 1);
+    deepStrictEqual(productRoute.map(id => firstDay(id + 2)), launchDays);
 });

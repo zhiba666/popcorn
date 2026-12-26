@@ -3,10 +3,10 @@ const fs = require('node:fs');
 const { join } = require('node:path');
 const { createCanvas, loadImage } = require('@napi-rs/canvas');
 const sharp = require('sharp');
-const { layout, building, recipes, maxLevel, project, merge, route, clockWidths, PACK, drop, warehouse } =
+const { bounds, building, recipes, lineLayout, maxLevel, riceCake, ricePress } =
   require('../../../assets/scripts/workshop/WorkshopLayout.ts');
-const fullFactory = level => Array(recipes.length + 2).fill(level);
-const createFactoryYard = require('./yard.cjs');
+const project = (x,y) => [x,y];
+const projection = [1,0,0,1];
 const art = join(__dirname, '../../../art');
 const workshop = join(art, 'workshop');
 const assets = join(__dirname, '../../../assets');
@@ -14,32 +14,30 @@ const output = join(assets, 'workshop/');
 const index = {};
 const parts = [];
 const images = {};
+// Match the PNG and JPEG pages registered by the production Douyin bundle.
+const palette = { palette: true, colours: 256, compressionLevel: 9, effort: 8, dither: .15 };
 
 const files = {
   equipment: join(workshop, 'equipment/equipment.png'),
+  hardware: join(workshop, 'equipment/hardware.webp'),
+  supplies: join(workshop, 'props/supplies.webp'),
   yard: join(workshop, 'props/yard-kit.png'),
-  flooring: join(workshop, 'environment/flooring.jpg'),
-  supplies: join(workshop, 'props/supplies.png'),
-  buildings: join(workshop, 'environment/workshop-buildings.png'),
-  platforms: join(workshop, 'environment/workshop-platforms.png'),
   park: join(workshop, 'environment/workshop-park.png'),
   kit: join(workshop, 'props/workshop-kit.png'),
-  metal: join(workshop, 'equipment/hardware.png'),
-  chambers: join(workshop, 'equipment/ranks.png'),
-  fixtures: join(workshop, 'equipment/fixtures.png'),
-  field: join(workshop, 'environment/ground-samples.png'),
   farm: join(art, 'shared/farm.png'),
-  machines: join(art, 'shared/machines.png'),
-  icons: join(art, 'shared/icons.png')
+  trees: join(workshop, 'environment/trees.png'),
+  platforms: join(workshop, 'environment/workshop-platforms.webp'),
+  buildings: join(workshop, 'environment/stores-clock.png'),
+  mounts: join(workshop, 'equipment/mounts.png'),
+  panelIcons: join(workshop, 'equipment/panel-icons.png'),
+  panelHeaders: join(workshop, 'equipment/panel-headers.png'),
+  lineUpgrades: join(workshop, 'equipment/line-upgrades.png'),
+  lineEquipment: join(workshop, 'equipment/line-equipment.png')
 };
 
-// Keep sprite IDs stable when repacking the source sheets.
+// Use the source crop rectangles from Art.ts and FarmView.
 const sprites = {};
 function cut(name, page, x, y, w, h = w) { sprites[name] = { page, x, y, w, h }; }
-function grid(name, page, count, cols, size, x = 0, y = 0) {
-  for (let i = 0; i < count; i++)
-    cut(name + i, page, x + i % cols * size, y + Math.floor(i / cols) * size, size);
-}
 function cells(page, names, rects) {
   names.split(' ').forEach((name, i) => cut(name, page, ...rects[i]));
 }
@@ -50,82 +48,103 @@ recipes.forEach(({ key, frames }, id) => {
     cut(building(id, i + 1), sheet, x, y, w, h);
   });
 });
-cells('equipment', 'packing warehouse delivery', [
-  [0, 841, 416, 406], [422, 840, 401, 409], [838, 911, 416, 302]
+// Each pair of sheets holds two flavours in recipe order, six frames each.
+// Press tiers and cake grades share the order but are selected independently.
+const riceSheets = [
+  {
+    suffix: '',
+    presses: [
+      [21,13,318,338], [385,9,308,342], [728,12,337,339],
+      [20,368,322,343], [367,378,345,333], [726,362,354,349],
+      [17,735,306,322], [375,733,320,326], [734,732,335,328],
+      [7,1078,323,358], [344,1073,350,363], [710,1072,367,364]
+    ],
+    cakes: [
+      [24,69,303,250], [363,66,331,238], [724,40,339,293],
+      [25,372,293,323], [361,364,319,331], [734,370,320,326],
+      [24,765,303,256], [362,763,333,244], [721,735,345,302],
+      [23,1077,296,343], [354,1063,331,354], [729,1070,331,350]
+    ]
+  }, {
+    suffix: '-berry-nut',
+    presses: [
+      [22,4,313,348], [380,8,315,345], [731,2,335,351],
+      [18,361,323,348], [365,372,348,338], [726,361,349,349],
+      [14,728,309,331], [362,730,339,331], [729,728,343,333],
+      [9,1075,322,360], [350,1077,345,358], [713,1072,366,364]
+    ],
+    cakes: [
+      [24,68,303,251], [363,66,331,238], [724,38,340,296],
+      [24,371,295,326], [360,363,320,333], [733,371,322,327],
+      [24,769,302,253], [362,762,333,246], [722,735,345,304],
+      [22,1078,299,345], [353,1062,332,357], [728,1070,333,353]
+    ]
+  }, {
+    suffix: '-wheat-cocoa',
+    presses: [
+      [18,13,324,340], [380,11,318,340], [725,14,343,338],
+      [15,381,339,328], [372,368,339,340], [725,368,339,342],
+      [16,730,308,329], [371,728,326,331], [732,727,336,333],
+      [8,1074,323,362], [344,1073,352,363], [706,1071,373,365]
+    ],
+    cakes: [
+      [23,68,305,252], [362,65,333,240], [722,38,343,296],
+      [24,372,295,324], [360,363,321,334], [733,370,323,328],
+      [22,767,304,255], [357,763,339,246], [720,736,347,303],
+      [21,1078,301,344], [351,1063,335,357], [729,1071,332,353]
+    ]
+  }
+];
+riceSheets.forEach(({suffix, presses, cakes}, pair) => {
+  if (presses.length !== maxLevel*2 || cakes.length !== maxLevel*2)
+    throw Error('Incomplete rice sheet: ' + suffix);
+  files['presses'+pair] = join(workshop, 'machines/rice-presses'+suffix+'.png');
+  files['cakes'+pair] = join(workshop, 'props/rice-cakes'+suffix+'.png');
+  presses.forEach(([x,y,w,h],i) => {
+    const key = ricePress(2*pair+Math.floor(i/maxLevel), i%maxLevel+1);
+    const pad = Math.min(4,x,y);
+    cut(key,'presses'+pair,x-pad,y-pad,w+2*pad,h+2*pad);
+  });
+});
+cells('lineEquipment', 'popper steamer', [
+  [76, 7, 441, 493], [552, 23, 415, 479]
 ]);
-cells('kit', 'plan grain timber tools barrier vessel bush cart flowers', [
-  [0, 0, 435, 405], [435, 29, 392, 361], [832, 0, 422, 401], [12, 406, 407, 416], [435, 423, 388, 385],
-  [874, 403, 334, 415], [0, 837, 412, 376], [414, 817, 412, 437], [832, 843, 422, 411]
+cells('lineUpgrades', 'popperDeluxe steamerDeluxe bucketPack ricePack bucketPackDeluxe ricePackDeluxe', [
+  [37,7,449,518], [525,26,464,498],
+  [21,534,440,456], [503,556,501,433],
+  [10,996,476,500], [494,1019,517,477]
 ]);
-cut('valve', 'metal', 832, 434, 405, 345);
-cells('buildings', 'window clock gate tank boiler loading rail pier farmGate', [
-  [48, 112, 342, 311], [444, 9, 367, 417], [861, 38, 373, 388],
-  [54, 468, 322, 351], [419, 451, 355, 369], [835, 494, 413, 323],
-  [27, 973, 400, 209], [560, 844, 134, 381], [824, 884, 403, 330]
+cells('buildings', 'granary shipping clockLandmark', [
+  [38,9,666,700], [741,9,691,700], [1490,6,640,708]
 ]);
-cut('brickPost', 'buildings', 27, 973, 108, 209);
-cells('platforms', 'base0 base1 base2 base3 base4 base5 turntable plinth palletBase oakSteps creamSteps oakRail', [
-  [22, 83, 446, 179], [501, 83, 445, 179], [978, 81, 444, 180],
-  [18, 338, 451, 189], [492, 338, 463, 189], [974, 338, 457, 189],
-  [27, 598, 436, 174], [505, 601, 435, 168], [974, 605, 452, 160],
-  [23, 842, 443, 200], [496, 842, 447, 200], [979, 841, 430, 201]
+cells('kit', 'plan cornSacks timber tools bush flowers', [
+  [0, 0, 435, 405], [435, 29, 392, 361], [832, 0, 422, 401], [12, 406, 407, 416],
+  [0, 837, 412, 376], [832, 843, 422, 411]
 ]);
-cut('oakPost', 'platforms', 979, 841, 93, 201);
-cells('park', 'silo waterTower power depot greenhouse arch courier planter grove sweetcorn berries border', [
-  [30, 49, 310, 317], [428, 15, 231, 349], [732, 28, 323, 337], [1083, 73, 355, 288],
-  [17, 384, 327, 323], [357, 389, 367, 303], [736, 416, 335, 283], [1083, 443, 350, 240],
-  [9, 739, 333, 311], [374, 745, 331, 302], [735, 782, 319, 264], [1075, 835, 368, 178]
+cells('park', 'courier border', [
+  [736, 416, 335, 283], [1075, 835, 368, 178]
 ]);
 cells('yard', 'pallet bench hydrangea shadeTree rocks', [
   [785, 402, 343, 252], [1190, 383, 305, 278], [11, 720, 364, 280], [774, 687, 360, 315], [1150, 770, 373, 212]
 ]);
-cells('supplies', 'supply0 supply1 supply2 supply3 supply4 supply5 maize', [
-  [40, 19, 341, 366], [441, 13, 360, 374], [868, 31, 358, 355],
-  [35, 432, 347, 340], [411, 401, 387, 377], [859, 437, 362, 339],
-  [832, 848, 415, 378]
+cells('hardware', 'pipeCoupling pipeValve', [[20,598,386,166], [845,438,396,340]]);
+cells('platforms', 'oakStair marbleStair', [[19,839,451,207], [493,839,453,207]]);
+cells('yard', 'boiler boilerTank', [[813,11,306,332], [1203,56,299,289]]);
+cut('freight','equipment',838,911,416,302);
+cut('loadingShed','supplies',424,877,408,350);
+cells('mounts', 'base0 base1 deluxe0 deluxe1', [
+  [32,182,704,261], [784,182,726,262], [32,578,704,307], [778,579,738,308]
 ]);
-cells('chambers', 'pot1 pot2 pot3 pot4 pot5 pot6 pot7 gear', [
-  [45, 59, 330, 331], [425, 35, 365, 358], [839, 57, 372, 335], [32, 441, 361, 350], [424, 414, 362, 374],
-  [808, 473, 432, 320], [0, 795, 428, 429], [452, 855, 351, 345]
+cut('grain','supplies',405,394,408,389);
+cells('farm', 'apple grass flower shadow glint', [
+  [560, 280, 180], [560, 560, 140], [700, 560, 140], [0, 1120, 160], [800, 1120, 160]
 ]);
-cut('prop0', 'fixtures', 0, 0, 627);
-cut('prop3', 'fixtures', 627, 0, 627);
-cut('m3', 'machines', 1152, 0, 384);
-grid('icon', 'icons', 16, 4, 160);
-cut('barn0', 'farm', 0, 0, 280);
-grid('worker', 'farm', 8, 2, 160, 1120, 0);
-cells('farm', 'apple wheat grass flower fence boxes wings tower shadow glint chick', [
-  [560, 280, 180], [140, 560, 140], [560, 560, 140], [700, 560, 140], [0, 840, 140],
-  [420, 840, 140], [560, 840, 280], [840, 840, 280], [0, 1120, 160], [800, 1120, 160], [1280, 960, 160]
-]);
-
-// Canvas filtering depends on the source origin and mipmap dimensions. Restore
-// the transparent margins offline so the cropped masters bake the same pixels.
-const margins = {
-  equipment: { top: 838, bottom: 3, left: 0, right: 0 },
-  metal: { top: 432, bottom: 473, left: 830, right: 15 },
-  machines: { top: 0, bottom: 768, left: 1152, right: 0 }
-};
+cells('trees', 'tree hedge', [[0, 0, 180], [180, 0, 140]]);
 
 async function load() {
   await Promise.all(Object.entries(files).map(async ([key, src]) => {
-    const input = margins[key]
-      ? await sharp(src).extend({ ...margins[key], background: '#00000000' }).png().toBuffer()
-      : src;
-    images[key] = await loadImage(input);
+    images[key] = await loadImage(src);
   }));
-  yard.prepare(images.flooring, tile(0, 0, 286, 188), tile(0, 188, 215, 80));
-}
-
-function tile(x, y, w, h) {
-  const canvas = createCanvas(w * 2, h * 2);
-  const c = canvas.getContext('2d');
-  for (const sx of [-1, 1]) for (const sy of [-1, 1]) {
-    c.setTransform(sx, 0, 0, sy, w, h);
-    c.drawImage(images.field, x, y, w, h, 0, 0, w, h);
-  }
-  c.resetTransform();
-  return canvas;
 }
 const TAU = Math.PI * 2;
 
@@ -147,7 +166,7 @@ function spot(c, x, y, r, color) {
 }
 function onFloor(c, fn) {
   c.save();
-  c.transform(1, .075, -.21, .91, 0, 0);
+  c.transform(...projection, 0, 0);
   fn();
   c.restore();
 }
@@ -161,10 +180,10 @@ function gradient(c, x, y, dx, dy, ...colors) {
   return g;
 }
 
-const spriteHeight = (name, w) => w * sprites[name].h / sprites[name].w;
-const yard = createFactoryYard({ draw, spriteHeight, shadow, project, onFloor, round, spot, gradient });
-const park = require('./park.cjs')({ patterns: yard.patterns, place: yard.place, project, onFloor, round, spot });
-const { conveyor, junction } = require('./conveyor.cjs')({ gradient, round, spot });
+const brushes = { draw, shadow, project, onFloor, round, spot, gradient };
+const landscape = require('./landscape.cjs')(brushes);
+const { interior } = require('./hall.cjs')(brushes);
+const { conveyor, chute } = require('./conveyor.cjs')({ gradient, round, spot });
 
 function bitmap(w, h, paint) {
   const image = createCanvas(Math.ceil(w), Math.ceil(h));
@@ -180,144 +199,131 @@ function add(name, image, world, corner) {
   parts.push({ name, image });
 }
 
-// A separate layer for each independently upgradable part. Store its centre
-// in the same projected coordinates used for hit testing and moving cargo.
-function layer(name, drawLayer, density = .9, box = [-800, -720, 1700, 920]) {
-  const [x, y, w, h] = box;
-  density *= .68;
-  const image = bitmap(w * density, h * density, c => {
-    c.scale(density, density);
-    c.translate(-x, -y);
-    drawLayer(c);
-  });
-  const { width, height } = image;
-  const pixels = image.getContext('2d').getImageData(0, 0, width, height).data;
-  let l = width, t = height, r = 0, b = 0;
-  for (let j = 0; j < height; j++)for (let i = 0; i < width; i++) {
-    if (pixels[(j * width + i) * 4 + 3] === 0) continue;
-    l = Math.min(l, i); t = Math.min(t, j); r = Math.max(r, i + 1); b = Math.max(b, j + 1);
+// A stage owns one floor. Belts are independent overlays, visible only after
+// the first machine of the corresponding series has been built.
+async function bakeFloor() {
+  async function save(key, image, world, opaque = false) {
+    const bitmap = sharp(image.toBuffer('image/png'));
+    if (opaque) await bitmap.removeAlpha().jpeg({quality:76, mozjpeg:true}).toFile(output+key+'.jpg');
+    else await bitmap.png(palette).toFile(output+key+'.png');
+    index[key] = {page:key, rect:[0,0,image.width,image.height],world};
   }
-  if (l >= r || t >= b || l === 0 || t === 0 || r === width || b === height) throw Error('Clipped or empty layer ' + name + ' ' + [l, t, r, b, width, height]);
-  const cropped = bitmap(r - l, b - t, c => c.drawImage(image, -l, -t));
-  add(name, cropped, [x + (r + l) / 2 / density, y + (b + t) / 2 / density, (r - l) / density, (b - t) / density]);
-}
-
-async function landscape() {
-  // Use a low resolution perimeter for wide views. The detailed centre
-  // uses exactly the same seed, projection, meadow and road textures.
-  for (const [name, w, h, scale] of [['horizon', 11000, 6600, .108], ['meadow', 4096, 3904, .40]]) {
-    const image = bitmap(w * scale, h * scale, c => {
-      c.translate(w * scale / 2, (h / 2 + 800) * scale);
-      c.scale(scale, scale);
-      park.land(c);
+  for (const [name,x,y,w,h,zoom] of [
+    // At the lowest zoom a tall screen extends about 2,580 units
+    // beyond the south wall. Keep that reach in the distant layer.
+    ['horizon',-2400,-2440,4800,6480,.25],['meadow',-1500,-1150,3000,3600,.56]
+  ]) {
+    const image = bitmap(w*zoom,h*zoom,c=>{
+      c.scale(zoom,zoom); c.translate(-x,-y); landscape(c);
     });
-    // Both landscape passes fill the entire canvas. Only the layers above them need alpha.
-    await sharp(image.toBuffer('image/png')).removeAlpha()
-      .jpeg({ quality: 88, mozjpeg: true }).toFile(output + name + '.jpg');
-    index[name] = { page: name, rect: [0, 0, image.width, image.height], world: [0, -800, w, h] };
+    await save(name,image,[x+w/2,y+h/2,w,h],true);
   }
-  park.layers(layer);
-  layer('bench', c => yard.place(c, 'bench', 0, 0, 112, false, true));
-  for (const s of [-1, 1]) {
-    layer('tools' + s, c => yard.place(c, 'tools', 0, 0, 94, s < 0));
-    layer('walk' + s, c => yard.walk(c, s));
-    layer('utility' + s, c => yard.utility(c, s));
-    for (const style of ['window', 'rail', 'wood', 'back'])
-      layer(style + s, c => yard.facade(c, s, style));
-  }
-  for (const w of clockWidths) layer('clock' + w, c => yard.place(c, 'clock', 0, 0, w, false, true));
-}
-
-function buildings() {
-  for (const id of [1, 2, 3, 4, 5]) {
-    const levels = fullFactory(1);
-    levels.fill(0, id, 6);
-    const target = layout(levels).lines[id];
-    layer('site' + id, c => yard.bay(c, { ...target, y: 0 }, false));
-  }
-  for (let lv = 1; lv <= maxLevel; lv++) {
-    const room = layout(fullFactory(lv));
-    for (const line of room.lines) {
-      const { s, id, path, pot, belt } = line;
-      layer('bay' + id + '-' + lv, c => yard.bay(c, { ...line, y: 0 }, false), .82);
-      if (id < 2 && lv < 3) layer('early' + id + '-' + lv, c => yard.bay(c, { ...line, y: 0 }, true), .82);
-      layer('track' + id + '-' + lv, c => {
-        onFloor(c, () => {
-          c.save(); c.scale(s, 1);
-          conveyor(c, path, belt);
-          c.restore();
-          junction(c);
-        });
-        yard.platform(c, 'turntable', s * merge, 10, pot * 1.02, pot * .43);
-      }, 1.12, [-590, -280, 1200, 430]);
-    }
+  for(let stage=0;stage<4;stage++){
+    const [l,t,r,b] = bounds[stage], x=l-32,y=t-[155,198,252,220][stage];
+    const w=r-x+32,h=b-y+120, z=Math.min(1.08,1620/Math.max(w,h));
+    const image = bitmap(w*z,h*z,c=>{
+      c.scale(z,z); c.translate(-x,-y);
+      interior(c,stage);
+    });
+    await save('ground'+stage,image,[x+w/2,y+h/2,w,h]);
   }
 }
 
-function collector() {
-  for (let count = 1; count <= 6; count++) {
-    const levels = fullFactory(1);
-    levels.fill(0, count, 6);
-    const room = layout(levels);
-    layer('spine' + count, c => {
-      yard.spine(c, room, PACK);
-      onFloor(c, () => conveyor(c, route([[0, room.top], [0, PACK]]), 64));
-    }, 1, [-180, -1730, 670, 2080]);
+function belt(i) {
+  // Bake one side per shape and mirror it at draw time. Port locations,
+  // curves and true travel distances are shared with the live simulation.
+  const stage=[0,2,3][i],path=lineLayout(stage,1);
+  const x=[102,102,38][i], y=[466,466,245][i];
+  const w=[570,798,643][i], h=[237,237,930][i], z=1.25;
+  add('track'+i,bitmap(w*z,h*z,c=>{
+    c.scale(z,z);c.translate(-x,-y);
+    conveyor(c,path,62);
+  }),[x+w/2,y+h/2,w,h]);
+}
+
+function panelArt() {
+  cells('panelIcons', 'settings dismiss speedDial tapHand parcelBelt check', [
+    [34,25,443,453], [545,25,443,453], [1057,25,442,453],
+    [126,525,292,479], [510,563,485,423], [1057,538,446,455]
+  ]);
+  cells('panelHeaders', 'redHeader tealHeader', [[11,137,1752,264], [11,521,1752,265]]);
+  for (const [name, f] of Object.entries(sprites)) {
+    if (f.page !== 'panelIcons' && f.page !== 'panelHeaders') continue;
+    const size = f.page === 'panelHeaders' ? 832 : name === 'check' ? 64 : 128;
+    const scale = size / Math.max(f.w, f.h);
+    add(name, bitmap(f.w*scale,f.h*scale,c=>draw(c,name,c.canvas.width/2,c.canvas.height/2,c.canvas.width,c.canvas.height)));
   }
-  // The two dock halves meet at x=drop on the floor, regardless of level.
-  for (const count of [1, 6]) for (let lv = 1; lv <= maxLevel; lv++) {
-    const levels = fullFactory(lv);
-    levels.fill(0, count, 6);
-    const room = layout(levels);
-    for (const east of [false, true]) {
-      // With at most two lines, capacity upgrades only reach storage tiers 1 and 2.
-      if (east && count === 1) continue;
-      layer((east ? 'storage' : 'packing') + (count === 1 ? 'Early' : '') + lv, c => {
-        onFloor(c, () => {
-          c.beginPath();
-          c.rect(east ? drop - 1 : drop - 1500, -300, 1500, 1100);
-        });
-        c.clip();
-        yard.landing(c, room);
-      }, .92, [-870, -200, 2160, 830]);
-    }
-    if (count === 1) continue;
-    layer('packer' + lv, c => {
-      if (lv >= 4) onFloor(c, () => conveyor(c, route([[-250, PACK], [0, PACK]]), 54));
-      yard.platform(c, 'plinth', 0, PACK + 14, room.packW * 1.08, lv >= 4 ? 94 : 77);
-      if (lv >= 3) yard.platform(c, 'turntable', drop - 126, PACK + 10, 128, 56);
-      if (lv >= 4) yard.platform(c, 'plinth', -250, PACK + 13, lv === maxLevel ? 213 : 163, 73);
-      if (lv >= 5) yard.platform(c, 'turntable', 129, PACK + 10, 100, 45);
-    }, 1, [-580, 90, 1000, 300]);
-    layer('store' + lv, c => {
-      yard.platform(c, 'palletBase', warehouse, PACK + (lv < 3 ? 13 : 24), lv === 1 ? 167 : lv === 2 ? 195 : 230, lv < 3 ? 85 : 91);
-      if (lv >= 5) yard.platform(c, 'palletBase', warehouse + 220, PACK + 22, 216, 88);
-    }, 1, [300, 100, 650, 400]);
-  }
-  layer('exit', c => onFloor(c, () => conveyor(c, route([[0, PACK], [warehouse, PACK]]), 57)), 1, [-160, 90, 800, 300]);
 }
 
 function moving() {
   for (const [name, f] of Object.entries(sprites)) {
-    const cap = name.startsWith('machine') ? 356 :
-      /^pot\d$/.test(name) ? 210 : /^(packing|warehouse|m3|wings|barn0|delivery|courier)$/.test(name) ? 286 :
-        /^(worker[0-7]|icon(10|12|15)|plan|timber|tools|barrier|vessel|boxes|prop[03]|gear|shadow|glint)$/.test(name) ? 176 : 0;
+    // Eight machine cells with gutters fit in each atlas row, even with wider bases.
+    const cap = /^(machine|press|popper|steamer|bucketPack|ricePack)/.test(name) ? 224 :
+      /^(granary|shipping|base[01]|deluxe[01])$/.test(name) ? 300 :
+      /^(grain|timber|plan)$/.test(name) ? 256 :
+        /^(shadow|glint)$/.test(name) ? 160 : 0;
     if (!cap) continue;
     const ratio = Math.min(1, cap / Math.max(f.w, f.h));
     add(name, bitmap(f.w * ratio, f.h * ratio, c => draw(c, name, c.canvas.width / 2, c.canvas.height / 2, c.canvas.width, c.canvas.height)));
   }
-  add('steam', bitmap(100, 100, c => {
-    const gradient = c.createRadialGradient(50, 50, 0, 50, 50, 50);
-    gradient.addColorStop(0, '#ffffeb'); gradient.addColorStop(1, '#ffffe500');
-    spot(c, 50, 50, 50, gradient);
-  }));
   add('selection', bitmap(380, 116, c => {
     c.translate(190, 58);
-    c.transform(1, .075, -.21, .91, 0, 0);
+    c.transform(...projection, 0, 0);
     c.shadowBlur = 9; c.shadowColor = '#ffff8d';
     c.beginPath(); c.ellipse(0, 0, 164, 39, 0, 0, TAU);
     c.lineWidth = 10; c.strokeStyle = '#e0951c'; c.stroke();
     c.lineWidth = 5; c.strokeStyle = '#fff99e'; c.stroke();
+  }));
+}
+
+function movingParts() {
+  const motion = require('./motion.cjs')(brushes);
+  for (const [name, [w, h, paint]] of Object.entries(motion)) add(name, bitmap(w, h, paint));
+  add('shaft', bitmap(92,22,c=>{
+    round(c,4,4,84,14,7,'#59220b');
+    round(c,6,6,80,10,5,gradient(c,0,6,0,10,'#ffc44c','#fffabc','#f1a633','#a84009'));
+    for (const x of [12,80]) {
+      spot(c,x,11,4,'#93370d'); spot(c,x,10,2.7,'#ffed8f');
+    }
+  }));
+  add('warmth', bitmap(80,80,c=>{
+    const g=c.createRadialGradient(40,40,1,40,40,38);
+    g.addColorStop(0,'#fff8ab'); g.addColorStop(.42,'#ffb427b0'); g.addColorStop(1,'#ff460000');
+    spot(c,40,40,38,g);
+  }));
+  // Two sliding leaves frame the goods on the receiving dock.
+  add('shutter', bitmap(60,112,c=>{
+    round(c,4,4,52,104,7,'#642809');
+    for(let x=6;x<50;x+=16) {
+      round(c,x,6,16,100,3,gradient(c,x,0,16,0,'#ffa34c','#dd6b25','#b44a18','#893213'));
+      round(c,x+2,8,2,94,1,'#ffdf7466');
+    }
+    for(const y of [12,83]){
+      round(c,4,y,52,16,4,'#692206');
+      round(c,5,y+1,50,13,3,gradient(c,0,y,0,14,'#ffe080','#fffac5','#ffc030','#a64a0a'));
+      for (const x of [12,46]) {
+        spot(c,x,y+8,4,'#752f0b'); spot(c,x,y+7,2.5,'#ffe7a2');
+      }
+    }
+    round(c,37,42,12,27,6,'#803007');
+    round(c,39,44,8,22,4,gradient(c,39,0,8,0,'#fd9728','#fff9a8','#d67610'));
+  }));
+}
+
+// Use the same, aspect-correct square frames on the belt, in the recipe and
+// on the inventory shelf. Transparent padding keeps the food off the rim.
+function food(name, page, [x,y,w,h]) {
+  cut(name, page, x-4, y-4, w+8, h+8);
+  const scale = 154 / (Math.max(w,h)+8);
+  add(name, bitmap(160,160,c => draw(c,name,80,80,(w+8)*scale,(h+8)*scale)));
+}
+
+function riceCakes() {
+  food('plainPopcorn', 'lineEquipment', [36,1087,444,405]);
+  food('plainRice', 'lineEquipment', [525,1117,466,365]);
+  riceSheets.forEach(({cakes},pair) => cakes.forEach((rect,i) => {
+    const key = riceCake(2*pair+Math.floor(i/maxLevel), i%maxLevel+1);
+    food(key, 'cakes'+pair, rect);
   }));
 }
 
@@ -348,8 +354,7 @@ async function pack(prefix) {
     }
     if (right === 0) throw Error('Oversize frame ' + parts[0].name);
     await sharp(image.toBuffer('image/png')).extract({ left: 0, top: 0, width: right, height: y })
-      .png({ palette: true, colours: 256, compressionLevel: 9, effort: 8, dither: .15 })
-      .toFile(output + page + '.png');
+      .png(palette).toFile(output + page + '.png');
     console.log(page, right, y);
   }
 }
@@ -357,13 +362,19 @@ async function pack(prefix) {
 async function main() {
   fs.mkdirSync(output, { recursive: true });
   await load();
-  await landscape();
-  buildings();
-  collector();
-  await pack('ground');
+  await bakeFloor();
   moving();
+  movingParts();
+  add('spur',bitmap(90,180,chute));
+  belt(0);
+  belt(1);
   await pack('moving');
-  require('./controls.cjs')({ bitmap, add, round });
+  // The tall ring belt fits next to the smaller control and product sprites.
+  belt(2);
+  panelArt();
+  require('./controls.cjs')({ bitmap, add, round, spot });
+  riceCakes();
+  require('./factory-icons.cjs')({bitmap,add,gradient,spot,round});
   await pack('hud');
   fs.writeFileSync(output + 'atlas.json', JSON.stringify(Object.fromEntries(Object.entries(index).map(([id, entry]) => ['works/' + id, entry]))) + '\n');
 }

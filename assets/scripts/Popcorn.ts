@@ -179,7 +179,7 @@ export class Popcorn extends Component implements Host {
         let i = grid.length;
         for (const page of pages) bank.textures[page] = textures[i++];
         // Optional audio travels with the farm. A missing clip must not block entry.
-        if (name === 'farm') for (const key of harvestKinds) this.loadTrack(bundle, key);
+        if (name === 'farm') for (const key of harvestKinds) if (key !== 'rice') this.loadTrack(bundle, key);
     }
 
     private startGame(): void {
@@ -194,13 +194,15 @@ export class Popcorn extends Component implements Host {
         const viewport = this.stage.viewport;
         this.vibrate = typeof tt !== 'undefined' ? deviceVibration(tt) : undefined;
         this.play = new Play(this, saved, viewport, true);
-        this.panels = {
-            board: new DebugPanel(this.play, viewport),
-            factory: new DebugPanel(this.play, viewport),
-            farm: new DebugPanel(this.play, viewport, () => {
-                if (this.play) this.farm?.view.relocate(this.play.game.farm);
-            }),
-        };
+        if (DEBUG) {
+            this.panels = {
+                board: new DebugPanel(this.play, viewport),
+                factory: new DebugPanel(this.play, viewport),
+                farm: new DebugPanel(this.play, viewport, () => {
+                    if (this.play) this.farm?.view.relocate(this.play.game.farm);
+                }),
+            };
+        }
         this.farm = new FarmScreen(viewport, this.play, () => this.prepareArt('farm'),
             this.vibrate, () => this.prepareArt('farm-extra'));
         this.play.startFarm(() => { void this.farm?.enter(); });

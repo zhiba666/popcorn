@@ -1,177 +1,278 @@
-import { crops, productNames, productTitles } from '../Config';
-import { displaySeconds, startingStock } from './Factory';
-import type { Device, Product, Upgrade } from './Factory';
+import { supplies as crops, machineNames, machineProducts as productTitles } from '../Config';
 import type { Game } from '../Game';
-import { atStation, limit, same, workshopLayout } from './FactoryMap';
-import { building, maxLevel, models, packArt, recipes } from './WorkshopLayout';
-import type { Point, Station, Target, View } from './FactoryMap';
-import { goodsArt, numberText, productInk, productTint, stationArt } from '../Paint';
-import type { Paint } from '../Paint';
-import { action, caramel, cashIcon, closeButton, cocoa, finish, leaf, meter } from '../Ui';
+import { factoryGoodsArt as goodsArt, machineIcon, numberText, supplyIcon } from '../Paint';
+import type { Effect, Paint } from '../Paint';
+import { caramel, closeButton, cocoa, ivory, leaf, meter } from '../Ui';
+import type { Hit } from '../Ui';
+import { capacity, maxGene, recipe } from './Factory';
+import type { Upgrade } from './Factory';
+import { flavour, seriesOf } from './WorkshopLayout';
+import type { WorkshopMotion } from './WorkshopMotion';
 
-export type Panel = Target & { prerequisite?: Product; fromStock?: boolean };
-export type PanelAction = Upgrade | 'dismiss';
-export type PanelCommand = PanelAction | 'stay' | 'locate' | 'locateMachine' | 'locateMerger';
-type Click = (x: number, y: number, w: number, h: number, what: PanelCommand) => void;
-const motor: Partial<Record<Device, Upgrade>> = {
-    feed: 'feed', machine: 'speed', merger: 'merge', pack: 'pack', repair: 'repair', store: 'capacity'
+export type Panel = { id: number; amount?: number; product?: number; returnTo?: number };
+type Feedback = (message: string, sound?: Effect) => void;
+type Actions = {
+    motion?: WorkshopMotion;
+    focus?: (id: number) => void;
+    visitFarm?: () => void;
+    locate?: (product: number) => void;
+    boost?: (id: number) => void;
 };
+type Card = { p: Paint; g: Game; panel: Panel; hit: Hit; feedback: Feedback; y: number; actions: Actions };
 
-function status(g: Game, { product: p, device }: Panel) {
-    const f = g.factory, info = f.info(p), name = productNames[p], w = f.state.products[p];
-    if (device === 'feed' || device === 'pack') {
-        const { current, waiting } = f.sharedStatus(device), supply = device === 'feed';
-        const detail = waiting ? waiting + (supply ? ' 台待料' : ' 件待包装') :
-            current ? '正在' + (supply ? '供料' : '包装') + ' · ' + productNames[current.product] : '空闲';
-        return { title: supply ? '原料仓' : '公共包装机', detail, job: current };
-    }
-    if (device === 'repair') return { title: '修复' + name + '机', detail: info.phase };
-    if (device === 'store') return { title: name + '仓库', detail:
-        info.stock + ' / ' + info.capacity + ' 件  ·  ' + (info.full ? '已满仓' : info.rank + ' 级') };
-    if (device === 'machine') return { title: productTitles[p], detail:
-        info.phase + '  ·  ' + displaySeconds(info.processSeconds) + ' 秒/件', job: w.cooking };
-    if (info.mergeJam) return { title: name + '合成机', detail: info.rawWaiting + ' 件原料等待合成', job: w.merging };
-    const detail = info.full ? '仓满停机' : info.packBlocked ? '等待包装' : w.merging ?
-        '合成中  ·  ' + displaySeconds(info.mergeSeconds) + ' 秒/次' : '集料 ' + info.stored + ' / ' + info.required;
-    return { title: name + '合成机', detail: detail + (info.rawWaiting ? '  ·  排队 ' + info.rawWaiting : ''), job: w.merging };
+const left = 74, width = 602, right = left + width;
+const muted = '#806347', warning = '#ad341c';
+const count = (values: number[]) => values.reduce((sum, n) => sum + n, 0);
+const rounded = (n: number) => Math.round(n * 100) / 100;
+
+// The same geometry is also used by the plain Paint host without sprites.
+const enamel = {
+    console: '#fff3ce', socket: '#f7da9d', cubby: '#7c381e', selected: '#e3f9bd',
+    load: '#087859', return: '#ffdfa1', invest: '#ffbd32', unavailable: '#e3cfaf',
+    tealHeader: '#075550', redHeader: '#971f14',
+};
+function plate(p: Paint, key: keyof typeof enamel, x: number, y: number, w: number, h: number) {
+    if (p.workshopArt) p.workshopArt(key, x + w/2, y + h/2, w, h);
+    else p.box(x, y, w, h, Math.min(20, h/2), enamel[key]);
 }
 
-// Prefer the empty side of the selected line. Geometry (never live cargo)
-// determines the card position, so a running machine can't move a button.
-export function cardPosition(view: View, slots: Station[], panel: Panel, height: number) {
-    const { product, device } = panel, width = 528;
-    const socket = slots.find(s => same(s, panel));
-    const onRail = panel.fromStock || !socket;
-    const anchor: Point = onRail ? [75 + product * 120, view.bottom] : atStation(view, socket);
-    const [cx, cy] = anchor;
-    const gap = onRail ? 22 : (socket!.size * .56 * view.scale + 53);
-    const min = view.top + 7, max = view.bottom - height - 22;
-    const center = limit(cx - width / 2, 16, 734 - width);
-    const positions = [cy - gap - height, cy + gap];
-    const obstacles = slots.filter(s => !same(s, panel) && s.device !== 'repair').map(s => ({
-        xy: atStation(view, s), r: s.size * view.scale * .5 + 12,
-        weight: s.product === product || s.device === 'pack' || s.device === 'feed' ? 8 : 1,
-    }));
-    let best = { x: center, y: max, above: true, score: Infinity };
-    for (const above of [true, false]) {
-        if (onRail && !above) break;
-        const ideal = positions[above ? 0 : 1];
-        const near = limit(ideal, min, max);
-        // The edge position leaves the neighbouring cooker visible when
-        // there is a vacant bay or a strip of courtyard behind it.
-        const edge = above ? Math.max(min, near - 175) : Math.min(max, near + 175);
-        for (const y of onRail ? [near] : [near, edge]) {
-            for (const x of [center, 16, 734 - width]) {
-                if (Math.abs(x - center) > 153) continue;
-                let score = Math.abs(near - ideal) * 100 + Math.abs(y - near) * .46 + Math.abs(x - center) * .22;
-                if ((device === 'pack' || device === 'merger') && above || device === 'feed' && !above) score += 130;
-                for (const { xy: [sx, sy], r, weight } of obstacles) {
-                    const dx = Math.max(0, x - sx, sx - x - width), dy = Math.max(0, y - sy, sy - y - height);
-                    score += weight * Math.max(0, r - Math.hypot(dx, dy));
-                }
-                if (score < best.score) best = { x, y, above, score };
-            }
-        }
-    }
-    return { ...best, width, tip: limit(cx, best.x + 36, best.x + width - 36) };
+function control(c: Card, label: string, x: number, y: number, w: number, run: () => void,
+    enabled: boolean, tone: 'load' | 'return' | 'invest' = 'load', size = 26, h = 78) {
+    plate(c.p, enabled ? tone : 'unavailable', x, y, w, h);
+    const ink = !enabled ? muted : tone === 'load' ? '#fffef3' : cocoa;
+    c.p.text(label, x + w/2, y + h/2 - 3, size, ink, true, 'center', w - 24);
+    if (enabled) c.hit(x, y, w, h, run);
 }
 
-export function drawPanel(p: Paint, g: Game, panel: Panel, view: View, slots: Station[],
-    first: Upgrade | undefined, click: Click) {
-    const { product: id, device, prerequisite } = panel, f = g.factory, a = f.info(id);
-    const store = device === 'store', locked = prerequisite !== undefined;
-    // Freeze the requested action for the entire selection, even if the queue drains.
-    const offers: Upgrade[] = device !== 'merger' ? [motor[device]!] :
-        first === 'merge' ? ['merge', 'rank'] : ['rank', 'merge'];
-    const design = device === 'machine' || device === 'pack' || store;
-    const showModel = design && !!p.workshopArt;
-    const extra = showModel ? 69 : 0;
-    const height = (locked ? 200 : device === 'feed' ? 359 : 122 + offers.length * 96) + extra;
-    const model = device === 'pack' ? 6 : store ? 7 : id;
-    const tier = workshopLayout(f).levels[model] || 1;
-    const { x, y, width, tip, above } = cardPosition(view, slots, panel, height);
-    const { title, detail, job } = status(g, panel);
-    const shared = device === 'feed' || device === 'pack';
-    const color = shared ? leaf : productInk[id];
-    const sy = above ? y + height + 1 : y;
-    p.box(x - 5, y + 6, width + 10, height + 11, 36, '#4d311b42');
-    for (let i = 0; i < 7; ++i) p.box(tip - 16 + i * 2, sy + (above ? i : -i) * 3 - 3, 32 - i * 4, 9, 4, cocoa);
-    finish(p, 'paper', x, y, width, height, 31);
-    click(x - 6, y - 5, width + 12, height + 18, 'stay');
-    closeButton(p, x + width - 46, y + 47);
-    click(x + width - 90, y + 3, 88, 88, 'dismiss');
-    p.box(x + 19, y + 13, 80, 80, 40, shared ? '#d0efd8' : productTint[id]);
-    if (store || device === 'merger' || locked) goodsArt(p, id, a.rank, x + 59, y + 52, 76);
-    else if (p.workshopArt && (device === 'machine' || device === 'repair')) {
-        const [, , w, h] = recipes[id].frames[tier - 1], scale = 85 / Math.max(w, h);
-        p.workshopArt(building(id, tier), x + 59, y + 52, w * scale, h * scale);
-    } else if (p.workshopArt && device === 'pack') p.workshopArt(packArt(tier), x + 59, y + 52, 86, 86);
-    else stationArt(p, shared ? device : id, x + 59, y + 52, 86);
-    p.text(locked ? productNames[id] + '产线未开放' : title,
-        x + 115, y + 35, 30, color, true, 'left', 316);
-    const subtitle = locked ? '需先修复' + productNames[prerequisite] + '机' : detail;
-    p.text(subtitle, x + 115, y + 73, 23, !locked && (a.mergeJam && device === 'merger' ||
-        shared && f.sharedStatus(device).waiting >= 2) ? '#a63e24' : caramel, true, 'left', 318);
-    if (locked) {
-        action(p, '前往' + productNames[prerequisite] + '机  ›', x + 24, y + 109, width - 48, 66, 'mint', 26);
-        click(x + 20, y + 101, width - 40, 85, 'locate');
+function portrait(c: Card, id: number, x: number, y: number, size: number) {
+    const { p, g, actions: { motion } } = c, speed = g.factory.state.units[id]?.speed ?? 0;
+    const pose = motion?.pose(id, speed);
+    const w = size * (pose?.scale ?? 1);
+    const cy = y + (size-w)/2 - (pose?.lift ?? 0)*.44;
+    if (p.workshopArt && (id === 16 || id === 17)) p.workshopArt('parcelBelt', x, cy, w, w*.88, true);
+    else machineIcon(p, id, x, cy, w, pose?.speed ?? speed);
+    if (pose && pose.shine > .01 && p.workshopArt) {
+        const r = pose.shine * 56;
+        p.workshopArt('spark', x + size*.34, y - size*.31, r, r);
+        p.workshopArt('spark', x - size*.42, y + size*.16, r*.65, r*.65);
+    }
+}
+
+function title(c: Card, id: number, description: string, progress?: number) {
+    const { p, y } = c;
+    const teal = id === 18 || (id !== 19 && seriesOf(id) === 1);
+    plate(p, teal ? 'tealHeader' : 'redHeader', 32, y + 8, 686, 129);
+    p.workshopArt?.('port', 128, y + 73, 134, 134);
+    portrait(c, id, 128, y + 72, 101);
+    p.text(machineNames[id], 211, y + 53, 36, ivory, true, 'left', 363);
+    p.text(description, 212, y + 96, 23, '#ffe7a1', true, 'left', 363);
+    if (progress !== undefined) meter(p, left + 8, y + 145, width - 16, progress, 14);
+}
+
+function upgrade(c: Card, id: number, k: Upgrade, y: number) {
+    const { p, g, hit, feedback } = c, f = g.factory;
+    const cost = f.cost(id, k), maxed = !Number.isFinite(cost), enough = g.coins >= cost;
+    const click = k === 'click', belt = id >= 16;
+    const name = click ? '点击效率' : belt ? '传送速度' : id >= 14 ? '包装速度' : '加工速度';
+    const rate = (step: number) => click ? rounded(f.clickRate(id, step) * 100) + '%' :
+        String(rounded(f.rate(id, step)));
+    const detail = rate(0) + (maxed ? '' : ' → ' + rate(1)) +
+        (click ? ' / 次' : belt ? ' 像素/秒' : ' 秒/件');
+    p.workshopArt?.(click ? 'tapHand' : 'speedDial', left + 33, y + 49, 58, 61, true);
+    p.text(name, left + 75, y + 27, 23, caramel, true, 'left');
+    p.text(detail, left + 75, y + 65, 25, cocoa, true, 'left', 279);
+    if (maxed) {
+        p.workshopArt?.('check', right - 172, y + 48, 42, 42);
+        p.text('已满级', right - 97, y + 48, 26, leaf);
         return;
     }
-    if (job) meter(p, x + 115, y + 93, 294, 1 - job.left / job.duration, 6);
-    if (showModel) {
-        const description = (store ? '全厂 · ' : '') + models[model][tier - 1];
-        p.text(description, x + 34, y + 124, 23, cocoa, true, 'left', 222);
-        for (let i = 0; i < maxLevel; i++)
-            p.workshopArt!(i < tier ? 'progress' : 'bar', x + 49 + i * 36, y + 151, 31, 13);
-        if (device === 'pack') {
-            p.text('全厂共用', x + 384, y + 135, 24, leaf);
-        } else {
-            const caption = store ? '定位产线  ›' : '出厂 ' + a.rank + ' 级  ›';
-            action(p, caption, x + 269, y + 106, 230, 55, 'gold', 23);
-            click(x + 265, y + 100, 242, 68, store ? 'locateMachine' : 'locateMerger');
-        }
+    const x = right - 233;
+    plate(p, enough ? 'invest' : 'unavailable', x, y + 8, 233, 82);
+    const cy = y + (enough ? 46 : 33);
+    p.art('icons', 0, x + 32, cy, 39);
+    p.text(numberText(cost), x + 103, cy, 25, cocoa, true, 'center', 100);
+    p.text(click ? '强化' : '提速', x + 187, cy, 24, cocoa);
+    if (!enough) {
+        p.text('还差 ' + numberText(cost - g.coins) + ' 金币', x + 116, y + 65, 20, warning,
+            true, 'center', 213);
+        return;
     }
-    offers.forEach((kind, i) => {
-        const top = y + 108 + extra + i * 96, q = g.quote(id, kind), reason = g.upgradeBlock(id, kind);
-        const rank = kind === 'rank', repair = kind === 'repair';
-        const label = rank ? '出厂等级' : store ? '仓库容量' : repair ? '投产现货' :
-            kind === 'speed' ? '加工速度' : kind === 'merge' ? '合成速度' : kind === 'feed' ? '转运速度' : '包装速度';
-        const max = rank ? a.rank + ' 级' : store ? a.capacity + ' 件' :
-            kind === 'feed' || kind === 'pack' || kind === 'speed' || kind === 'merge'
-                ? f.rate(id, kind) + (kind === 'merge' ? ' 次/分' : ' 件/分') : '';
-        p.box(x + 15, top, width - 30, 89, 20, i ? '#f5e6ca' : rank ? productTint[id] : '#ffe9b7');
-        p.text(label, x + 33, top + 24, 21, caramel, true, 'left');
-        p.text(q.max ? max : repair ? startingStock + ' 件' : q.detail, x + 33, top + 59, 26,
-            cocoa, true, 'left', 218);
-        const left = x + 263;
-        let what: PanelAction | 'stay' = kind;
-        let caption = '';
-        if (q.max) { caption = '已满级'; what = 'stay'; }
-        else if (reason) { caption = reason.message; what = 'stay'; }
-        const short = reason?.code === 'cash';
-        const tone = what === 'stay' ? 'disabled' : caption || i ? 'gold' : 'mint';
-        const ink = tone === 'mint' ? '#fffdf4' : cocoa;
-        finish(p, tone, left, top + 8, 243, 69, 25);
-        if (!short && caption) {
-            p.text(caption, left + 121, top + 43, 25, ink, true, 'center', 219);
-        } else {
-            const mid = top + (short ? 28 : 43);
-            cashIcon(p, left + 32, mid - 1, short ? 37 : 46);
-            p.text(numberText(q.cost), left + 108, mid,
-                short ? 21 : 25, ink, true, 'center', 110);
-            p.text(rank ? '升阶' : store ? '扩容' : repair ? '修复' : '提速', left + 201, mid, short ? 21 : 24, ink);
-            if (short) p.text(reason.message,
-                left + 121, top + 59, 21, '#903d23', true, 'center', 221);
-        }
-        click(left - 5, top, 252, 89, what);
+    hit(x, y + 8, 233, 82, () => {
+        const previous = f.state.units[id].speed;
+        if (!g.upgrade(id, k)) return;
+        c.actions.motion?.install(id, k, previous);
+        feedback(name + '已升级', 'buy');
     });
-    if (device === 'feed') {
-        crops.forEach((crop,i)=>{
-            const xx=x+36+i%4*121, yy=y+245+Math.floor(i/4)*67;
-            p.art('harvest',72+i,xx+5,yy,54);
-            p.text(crop,xx+32,yy-12,21,cocoa,true,'left');
-            p.text(numberText(f.state.supplies[i]),xx+32,yy+14,21,
-                f.state.supplies[i]?leaf:'#a33724',true,'left',69);
-        });
+}
+
+// The recipe is for the next batch. The job and its in-flight products keep
+// the grade they had when work started.
+function ingredients({ p, panel: { id }, g, y, actions, hit }: Card) {
+    const { supplies, genes } = g.factory.state, inputs = recipe(id);
+    const top = y + 177, single = inputs.length === 1;
+    const slot = single ? 242 : 176;
+    const spacing = single ? 302 : 213;
+    const start = 375 - spacing * inputs.length/2;
+    for (let i = 0; i <= inputs.length; ++i) {
+        const x = start + i*spacing, ingredient = inputs[i], output = i === inputs.length;
+        const rank = single ? 1 : genes[flavour(id)];
+        const missing = !output && !supplies[ingredient];
+        plate(p, 'socket', x - slot/2, top, slot, 164);
+        if (i) p.text(output ? '→' : '+', x - spacing/2, top + 75, 31, caramel);
+        if (output) goodsArt(p, id, rank, x, top + 52, 83);
+        else {
+            supplyIcon(p, ingredient, x, top + 52, 81);
+            if (ingredient >= 8 && actions.focus) hit(x - slot/2, top, slot, 164, () => actions.focus!(ingredient - 8));
+            else if (ingredient < 8 && actions.visitFarm) hit(x - slot/2, top, slot, 164, actions.visitFarm);
+        }
+        p.text(output ? productTitles[id] : crops[ingredient], x, top + 108, 22, cocoa, true, 'center', slot-13);
+        const value = output ? (single ? '1 份' : rank + ' 级 × 1') : '库存 ' + numberText(supplies[ingredient]);
+        p.text(value, x, top + 138, 22, missing ? warning : leaf, true, 'center', slot-14);
     }
+}
+
+function divider(p: Paint, y: number) {
+    p.box(left + 6, y, width - 12, 2, 1, '#c58b464d');
+    p.box(left + 6, y + 2, width - 12, 2, 1, '#fffff3bb');
+}
+
+function production(c: Card) {
+    const { g, p, y, panel, feedback } = c, { id } = panel;
+    const f = g.factory, { job, queued } = f.state.units[id];
+    const available = f.maxFill(id), amount = panel.amount ?? 1;
+    const missing = recipe(id).filter(s => f.state.supplies[s] === 0);
+    const status = !job ? (missing.length ? '缺料' : '待填料') : job.progress >= 1 ? '等待转运' :
+        '加工中  ' + Math.floor(job.progress * 100) + '%';
+    title(c, id, status + '  ·  未开工 ' + queued + ' 份', job?.progress ?? 0);
+    ingredients(c);
+    const used = queued + Number(!!job);
+    p.text('已填料  ' + used + ' / ' + capacity, left + 4, y + 374, 25, cocoa, true, 'left');
+    const detail = used >= capacity ? '已填满' : missing.length ? '缺' + missing.map(s => crops[s]).join('、') :
+        '可填 ' + available + ' 份';
+    p.text(detail, right - 4, y + 374, 24, !available && used < capacity ? warning : leaf, true, 'right', 301);
+
+    const top = y + 404;
+    plate(p, 'cubby', left, top, width, 86);
+    p.text(amount + ' 份', 375, top + 41, 33, ivory, true, 'center', 158);
+    for (const [x, delta] of [[left + 10, -10], [left + 114, -1], [right - 208, 1], [right - 104, 10]]) {
+        const next = Math.max(1, Math.min(capacity, amount + delta));
+        control(c, (delta < 0 ? '−' : '+') + Math.abs(delta), x, top + 10, 94,
+            () => { panel.amount = next; }, next !== amount, 'return', 26, 66);
+    }
+
+    // A running job leaves the queue before this panel can refund anything.
+    const fill = (n: number) => {
+        if (n > 0 && f.fill(id, n)) feedback('已填料 ' + n + ' 份', 'pop');
+    };
+    const refund = (n: number) => {
+        if (n > 0 && f.refund(id, n)) feedback('已取回 ' + n + ' 份', 'pop');
+        else feedback('可取回 ' + f.state.units[id].queued + ' 份');
+    };
+    const { focus, visitFarm, locate, boost } = c.actions;
+    const base = missing.find(s => s >= 8);
+    const needCrop = missing.some(s => s < 8);
+    if (used < capacity && base !== undefined && focus)
+        control(c, '前往' + machineNames[base - 8], left, y + 503, 292, () => focus(base - 8), true);
+    else control(c, '填料  ' + amount + ' 份', left, y + 503, 292, () => fill(amount), amount <= available);
+    if (used < capacity && needCrop && visitFarm)
+        control(c, '前往农庄', right - 292, y + 503, 292, visitFarm, true);
+    else control(c, '一键填满', right - 292, y + 503, 292, () => fill(f.maxFill(id)), available > 0);
+    control(c, '取回  ' + amount + ' 份', left, y + 592, 292, () => refund(amount), amount <= queued, 'return');
+    control(c, '全部取回', right - 292, y + 592, 292, () => refund(f.state.units[id].queued), queued > 0, 'return');
+    divider(p, y + 683);
+    upgrade(c, id, 'speed', y + 690);
+    upgrade(c, id, 'click', y + 791);
+    if (boost) control(c, '点击加速', left, y + 893, 292, () => boost(id), !!job && job.progress < 1);
+    if (panel.returnTo !== undefined && focus) {
+        const target = panel.returnTo;
+        control(c, '返回' + machineNames[target], right - 292, y + 893, 292, () => focus(target), true, 'return', 23);
+    } else if (id >= 2 && locate)
+        control(c, '定位发射器', right - 292, y + 893, 292, () => locate(id - 2), true, 'return');
+    else {
+        const n = id < 2 ? f.state.supplies[id + 8] : count(f.state.stock[id]);
+        p.text('库存 ' + numberText(n) + ' 份', right - 140, y + 931, 24, cocoa, true, 'center', 264);
+    }
+}
+
+function packaging(c: Card) {
+    const { p, panel, y, g } = c, { state } = g.factory;
+    const packer = panel.id >= 16 ? panel.id - 2 : panel.id, belt = packer + 2;
+    const job = state.units[packer].job;
+    const status = job ? '包装中  ·  ' + productTitles[job.id] + '  ' + job.rank + ' 级' : '等待包装';
+    title(c, packer, status, job?.progress ?? 0);
+    upgrade(c, packer, 'speed', y + 175);
+    upgrade(c, packer, 'click', y + 278);
+    plate(p, 'socket', left, y + 398, width, 102);
+    portrait(c, belt, left + 60, y + 449, 88);
+    p.text(machineNames[belt], left + 118, y + 449, 28, cocoa, true, 'left', 270);
+    p.text('在途 ' + state.lanes[packer - 14].length + ' 件', right - 22, y + 449, 23, caramel, true, 'right', 180);
+    upgrade(c, belt, 'speed', y + 511);
+    const { boost } = c.actions;
+    if (boost) control(c, '点击加速', left, y + 620, width, () => boost(packer), !!job);
+}
+
+function supplies(c: Card) {
+    const { p, g, y, actions } = c, f = g.factory;
+    title(c, 18, '共 ' + numberText(count(f.state.supplies)) + ' 份');
+    for (let i = 1; i < 4; ++i) divider(p, y + 158 + i * 100);
+    plate(p, 'socket', left, y + 558, width, 100);
+    crops.forEach((name, i) => {
+        const x = left + (i % 2) * 308, top = y + 158 + Math.floor(i / 2) * 100;
+        const n = f.state.supplies[i];
+        supplyIcon(p, i, x + 52, top + 50, 80);
+        p.text(name, x + 103, top + 31, 23, cocoa, true, 'left', 180);
+        p.text(numberText(n), x + 103, top + 68, 29, n ? leaf : muted, true, 'left', 180);
+    });
+    if (actions.visitFarm) control(c, '前往农庄', left, y + 679, width, actions.visitFarm, true, 'load', 26, 80);
+}
+
+function stock(c: Card) {
+    const { p, y, g, panel, hit, actions } = c, f = g.factory;
+    const selected = panel.product ?? 2;
+    title(c, 19, '共 ' + numberText(f.totalStock) + ' 件');
+    // Put the two products sharing each ingredient on the same row.
+    for (let i = 1; i < 6; ++i) divider(p, y + 155 + i * 82);
+    for (let id = 2; id < 14; ++id) {
+        const x = left + (id >= 8 ? 308 : 0), top = y + 156 + flavour(id) * 82;
+        const n = count(f.state.stock[id]), focus = id === selected;
+        if (focus) plate(p, 'selected', x, top, 294, 82);
+        goodsArt(p, id, 1, x + 42, top + 41, 70);
+        p.text(productTitles[id], x + 82, top + 24, 22, cocoa, true, 'left', 201);
+        p.text(numberText(n), x + 82, top + 56, 25, n ? leaf : muted, true, 'left', 164);
+        if (focus) p.workshopArt?.('check', x + 264, top + 56, 35, 35);
+        hit(x, top, 294, 82, () => { panel.product = id; });
+    }
+
+    const bins = f.state.stock[selected], w = width / maxGene;
+    p.text(productTitles[selected], left + 2, y + 677, 25, cocoa, true, 'left', 380);
+    p.text('分级库存', right - 2, y + 677, 22, caramel, true, 'right');
+    plate(p, 'cubby', left, y + 704, width, 158);
+    bins.forEach((n, i) => {
+        const x = left + (i + .5) * w;
+        p.text((i + 1) + '级', x, y + 730, 20, '#ffe5a8');
+        goodsArt(p, selected, i + 1, x, y + 777, 68);
+        p.text(numberText(n), x, y + 832, 22, ivory, true, 'center', w - 12);
+    });
+    const { locate } = actions;
+    if (locate) control(c, '定位发射器', left, y + 879, width,
+        () => locate(selected - 2), f.state.open[selected], 'invest', 26, 80);
+}
+
+export function drawPanel(p: Paint, g: Game, panel: Panel, bottom: number, hit: Hit, close: () => void,
+    feedback: Feedback, actions: Actions = {}): void {
+    const { id } = panel;
+    const height = id === 19 ? 1001 : id === 18 ? 798 : id >= 14 ? 736 : 1006;
+    const y = Math.round((bottom + 94 - height) / 2);
+    p.box(0, 94, 750, bottom - 94, 0, '#26170899');
+    hit(0, 94, 750, bottom - 94, close);
+    plate(p, 'console', 38, y, 674, height);
+    hit(32, y, 686, height, () => {});
+    const card = { p, g, panel, hit, feedback, y, actions };
+    if (id === 19) stock(card);
+    else if (id === 18) supplies(card);
+    else if (id >= 14) packaging(card);
+    else production(card);
+    if (p.workshopArt) p.workshopArt('dismiss', 639, y + 73, 70, 70);
+    else closeButton(p, 639, y + 73);
+    hit(597, y + 31, 84, 84, close);
 }

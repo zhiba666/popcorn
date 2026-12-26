@@ -3,21 +3,25 @@ import { deepStrictEqual, equal, ok } from 'node:assert/strict';
 import { customerMarks } from '../assets/scripts/board/BoardFeedback';
 import { cx, cy } from '../assets/scripts/board/BoardMotion';
 import { Game } from '../assets/scripts/Game';
-import { PRODUCTS } from '../assets/scripts/workshop/Factory';
+import { BoardFeedback } from '../assets/scripts/board/BoardFeedback';
 import { planOrder } from '../assets/scripts/orders/OrderPlan';
-import { customerFrames } from '../assets/scripts/Paint';
-import type { Effect, Host, Paint, Sheet } from '../assets/scripts/Paint';
+import { fx, type Effect, type Host, type Paint, type Sheet } from '../assets/scripts/Paint';
 import { Play } from '../assets/scripts/Play';
 
 // All gestures and feedback go through the public input, rendering and persistence interfaces.
 function board(level = 1, ...cells: number[]) {
     const g = new Game();
-    g.coins = 0; // Isolate board rewards from the farm's opening budget.
+    ok(g.build(0) && g.build(2));
+    g.supply.seed(8);
     for (const i of cells) {
         equal(g.board[i], null);
         g.board[i] = { kind: 'goods', product: 0, level };
     }
     return g;
+}
+
+function count(g: Game, level: number) {
+    return g.board.filter(c => c?.kind === 'goods' && c.product === 0 && c.level === level).length;
 }
 
 type Point = { x: number; y: number };
@@ -67,17 +71,6 @@ class Screen implements Host, Paint {
         this.play.render(this);
     }
     count(text: string) { return this.labels.filter(label => label.text === text).length; }
-    face(index: number) {
-        const face = this.artAt.find(a => a.sheet === 'customers' &&
-            a.index === customerFrames[index] && a.y > 115 && a.y < 200);
-        ok(face);
-        return face;
-    }
-    tapMachine(id: number) {
-        const machine = this.artAt.find(a => a.sheet === 'harvest' && a.index === 73 + id);
-        ok(machine, 'Missing machine ' + id);
-        this.tap(machine);
-    }
     tap(target: string | Point) {
         const p = typeof target === 'string' ? this.labels.slice().reverse().find(a => a.text === target) : target;
         ok(p, 'Missing button ' + target);
@@ -97,46 +90,48 @@ class Screen implements Host, Paint {
     }
 }
 
-test('six dispensers show only the bolt and up to four centered stock digits over their artwork', () => {
-    const s = new Screen(board()), g = s.play.game;
-    const stock = [8, 36, 579, 1024, 0, 61], ranks = [1, 2, 3, 4, 6, 7];
+test('all six dispenser plates reflect the current flavour and zero to five figure stock', () => {
+    const s = new Screen(Game.preset('complete')), g = s.play.game;
+    const stock = [8, 36, 579, 1024, 0, 12345];
     g.board.fill(null);
-    for (const product of PRODUCTS) {
-        const rank = ranks[product];
-        Object.assign(g.factory.state.products[product], { open: true, rank, capacityLevel: 4, stock: stock[product] });
-        g.board[28 + product] = { kind: 'source', product, level: rank };
+    for (const [product, amount] of stock.entries()) {
+        const row = g.factory.state.stock[product + 2];
+        row.fill(0);
+        row[0] = amount;
+        g.board[28 + product] = { kind: 'source', product, level: 1 };
     }
     s.draw();
-    equal(s.artAt.filter(a => a.sheet === 'stockPlate').length, 6);
-    for (const product of PRODUCTS) {
+    equal(s.artAt.filter(a => a.sheet === 'stockPlate' && a.y > 300).length, 6);
+    for (const [product, amount] of stock.entries()) {
         const x = cx(28 + product), y = cy(28 + product);
         const cell = s.artAt.filter(a => Math.abs(a.x - x) < 46 && Math.abs(a.y - y) < 46);
         const plate = cell.find(a => a.sheet === 'stockPlate')!;
         const digits = cell.filter(a => a.sheet === 'stockDigits');
-        const bolt = cell.find(a => a.sheet === 'icons' && a.index === 9)!;
         ok(cell.some(a => a.sheet === 'dispensers' && a.index === product));
-        ok(cell.every(a => ['tiles', 'dispensers', 'icons', 'stockPlate', 'stockDigits'].includes(a.sheet)));
-        ok(bolt.x < x && bolt.y < y);
+        ok(!cell.some(a => a.sheet === 'harvest')); // Each dispenser now has its own painted hopper.
         ok(plate.x === x && plate.y > y && plate.y + plate.h / 2 <= y + 46);
-        equal(digits.map(a => a.index).join(''), String(stock[product]));
+        if (amount >= 10000) {
+            ok(s.labels.some(l => l.text === '1.2万' && l.x === x && l.y === plate.y));
+            continue;
+        }
+        equal(digits.map(a => a.index).join(''), String(amount));
         equal((digits[0].x + digits[digits.length - 1].x) / 2, x);
         ok(digits.every(a => a.y === plate.y && Math.abs(a.x - x) + a.w / 2 <= 28));
-        equal(bolt.opacity === 1, stock[product] > 0);
-        ok(digits.every(a => (a.opacity === 1) === (stock[product] > 0)));
-        ok(!cell.some(a => a.sheet === 'harvest'));
-        ok(!s.labels.some(a => Math.abs(a.x - x) < 46 && Math.abs(a.y - y) < 46));
+        ok(digits.every(a => a.opacity === 1));
     }
 });
 
-test('a dispenser keeps its plate during a drag and lights up once on the first delivery to empty stock', () => {
+test('a lifted empty dispenser keeps its plate and glints only on the first packed refill', t => {
+    t.mock.method(Date, 'now', () => 100000);
     const g = board();
-    g.factory.deliverSupplies([4, 4, 0, 0, 0, 0, 0]);
-    while (g.factory.take(0)) { /* exhaust the starting stock */ }
+    g.supplies[8] = 2;
+    g.supply.state.stock[2].fill(0);
+    ok(g.supply.fill(2, 2));
     const s = new Screen(g);
     const digit = () => s.artAt.find(a => a.sheet === 'stockDigits' && Math.abs(a.y - cy(31) - 29) < 8 && a.x === cx(31))!;
     const glints = () => s.artAt.filter(a => a.sheet === 'icons' && a.index === 10 && a.y === digit().y);
     equal(digit().index, 0);
-    ok(digit().opacity < 1);
+    ok(s.colors.includes('#982f20'));
     s.hover(31, 23);
     const moved = s.artAt.find(a => a.sheet === 'stockDigits' && a.x === cx(23) && a.y < cy(23) + 35)!;
     ok(moved);
@@ -144,19 +139,16 @@ test('a dispenser keeps its plate during a drag and lights up once on the first 
     s.play.cancel();
     s.draw(.3);
     equal(digit().x, cx(31));
-    const arrival = s.play.game.factory.nextArrival(0);
-    ok(arrival !== null);
-    s.draw(arrival + .2);
-    equal(digit().index, 1);
-    equal(digit().opacity, 1);
-    equal(glints().length, 2);
-    s.draw(.3);
-    equal(glints().length, 0);
-    const next = s.play.game.factory.nextArrival(0);
-    ok(next !== null);
-    s.draw(next + .2);
-    equal(digit().index, 2);
-    equal(glints().length, 0);
+    for (const n of [1, 2]) {
+        for (let j = 0; j < 60 && s.play.game.supply.totalStock < n; ++j) s.play.tick(.5);
+        s.draw(.2);
+        equal(digit().index, n);
+        equal(digit().opacity, 1);
+        ok(!s.colors.includes('#982f20'));
+        equal(glints().length, n === 1 ? 2 : 0);
+        s.draw(.4);
+        equal(glints().length, 0);
+    }
 });
 
 test('holds cycle through four beats and successful shots cost stock without awarding coins', () => {
@@ -172,7 +164,7 @@ test('holds cycle through four beats and successful shots cost stock without awa
         const g = s.game;
         equal(g.factory.totalStock, stock - n);
         equal(s.artAt.filter(a => a.sheet === 'stockDigits' && Math.abs(a.x - cx(31)) < 44).map(a => a.index).join(''), String(stock - n));
-        equal(g.count(0, 1), n);
+        equal(count(g, 1), n);
         equal(g.coins, 0);
     }
     s.draw(.2);
@@ -181,7 +173,7 @@ test('holds cycle through four beats and successful shots cost stock without awa
     equal(s.pulses, stock); // The empty shot and release cannot pulse again.
     deepStrictEqual(s.sounds, [0, 1, 2, 3, 0, 1, 2, 3].map(n => ['pop', n]));
     equal(s.game.coins, 0);
-    equal(s.game.count(0, 1), stock);
+    equal(count(s.game, 1), stock);
 });
 
 test('rapid taps and uneven hold frames pulse once per successful shot', () => {
@@ -202,40 +194,10 @@ test('rapid taps and uneven hold frames pulse once per successful shot', () => {
     ok(s.vibrations.every(duration => duration === 'short'));
 });
 
-test('a single current order with a stocked production line does not interrupt a hold or display a pickup counter', t => {
-    t.mock.method(Date, 'now', () => 100000);
-    for (const fps of [30, 60, 120]) {
-        const g = board();
-        deepStrictEqual(g.current().filter(o => o.needs.every(n => n.product === 0)).map(o => o.id), ['R1']);
-        g.factory.deliverSupplies([64, 64, 0, 0, 0, 0, 0]);
-        g.advance(3600);
-        g.board = g.board.map(c => c?.kind === 'seal' ? null : c);
-        [5, 4, 3].forEach((level, i) => { g.board[i] = { kind: 'goods', product: 0, level }; });
-        const s = new Screen(g);
-        s.play.down(cx(31), cy(31));
-        for (let i = 0; i < fps; ++i) s.play.tick(1 / fps);
-        s.draw();
-        equal(s.game.count(0, 1), 10);
-        equal(s.pulses, 10);
-        ok(!s.labels.some(l => l.text.startsWith('已取')));
-        s.draw(.08);
-        ok(!s.labels.some(l => l.text.startsWith('已取')));
-        s.play.up(cx(31), cy(31));
-        s.draw(.4);
-        equal(s.game.coins, 0);
-        equal(s.game.count(0, 1), 11);
-        equal(s.game.factory.info(0).stock, 53);
-        s.tap({ x: cx(31), y: cy(31) });
-        equal(s.game.count(0, 1), 12);
-    }
-});
-
 test('a hold fills the last two slots and stops spending stock when the board is full', t => {
     t.mock.method(Date, 'now', () => 100000);
     const g = board();
-    g.done = ['R1'];
-    g.factory.deliverSupplies([64, 64, 0, 0, 0, 0, 0]);
-    g.advance(3600);
+    g.supply.seed(8);
     const slots = g.board.filter(c => c === null).length;
     const stock = g.factory.info(0).stock;
     const s = new Screen(g);
@@ -246,7 +208,7 @@ test('a hold fills the last two slots and stops spending stock when the board is
     const pulses = s.pulses;
     equal(pulses, slots);
     s.draw(.08);
-    ok(!s.labels.some(l => l.text.includes('棋盘已满')));
+    ok(s.labels.some(l => l.text.includes('棋盘已满')));
     s.draw(.5);
     s.play.up(cx(31), cy(31));
     s.tap({ x: cx(31), y: cy(31) });
@@ -254,88 +216,6 @@ test('a hold fills the last two slots and stops spending stock when the board is
     equal(s.game.factory.info(0).stock, stock - slots);
     equal(s.game.coins, 0);
     equal(s.sounds.length, slots);
-});
-
-test('empty stock leaves the board free of merge and upgrade guidance', t => {
-    t.mock.method(Date, 'now', () => 100000);
-    const g = board(1, 17, 18);
-    g.done = ['R1'];
-    deepStrictEqual(g.current().map(o => o.id), ['R2', 'B1', 'D1']);
-    g.cash = 1000;
-    ok(g.factory.apply(0, 'speed'));
-    g.board = g.board.map(c => c?.kind === 'seal' ? null : c);
-    while (g.factory.take(0)) { /* empty the only warehouse */ }
-    const s = new Screen(g);
-    ok(!s.labels.some(l => l.text.includes('先合成')));
-    equal(s.count('查看合成升阶效果  ›'), 0);
-    s.drop(17, 18);
-    s.draw(2);
-    s.tap({ x: cx(31), y: cy(31) });
-    equal(s.count('查看合成升阶效果  ›'), 0);
-    equal(s.pulses, 1);
-    s.tap('工 坊');
-    s.play.floor.request(s.play.game, 0, 'rank');
-    s.draw();
-    equal(s.game.cash, 1000);
-    equal(s.game.factory.info(0).rank, 1);
-    equal(s.pulses, 1);
-    s.tap('升阶');
-    deepStrictEqual(s.vibrations, ['short', 'short']);
-    equal(s.game.cash, 0);
-    equal(s.game.factory.info(0).rank, 2);
-    deepStrictEqual(s.game.done, g.done);
-    s.tap('合 成');
-    equal(s.game.board[31]?.level, 2);
-    ok(s.artAt.some(a => a.sheet === 'stockPlate' && a.x === cx(31)));
-});
-
-test('repair pulses once, while speed upgrades and unaffordable repairs stay quiet', () => {
-    for (const affordable of [false, true]) {
-        const g = board();
-        g.done = ['R1'];
-        g.cash = affordable ? 2000 : 1000;
-        const s = new Screen(g);
-        s.tap('工 坊');
-        s.tapMachine(0);
-        s.tap('提速');
-        equal(s.game.cash, g.cash - 1000);
-        s.tapMachine(1);
-        equal(s.pulses, 0);
-        s.tap('修复');
-        s.draw(2);
-        equal(s.game.factory.info(1).open, affordable);
-        deepStrictEqual(s.vibrations, affordable ? ['long'] : []);
-    }
-});
-
-test('with several orders, a stockout does not suggest switching orders or limit other pickups', t => {
-    t.mock.method(Date, 'now', () => 100000);
-    const g = board();
-    g.done = ['R1', 'B1', 'R2', 'F1', 'B2'];
-    g.cash = 1000;
-    ok(g.buy(1, 'repair'));
-    g.advance(600);
-    while (g.factory.take(0)) { /* Keep only the caramel warehouse stocked. */ }
-    g.board = g.board.map(c => c?.kind === 'seal' ? null : c);
-    for (const level of [2, 3, 4, 5, 6]) g.board[level] = { kind: 'goods', product: 1, level };
-    const source = g.board.findIndex(c => c?.kind === 'source' && c.product === 1);
-    const s = new Screen(g);
-    s.tap(s.face(0));
-    equal(s.count('河边慢慢吃'), 0);
-    ok(!s.labels.some(l => /先做|可先为|按此单备货/.test(l.text)));
-    equal(s.count('×'), 0);
-    s.tap({ x: cx(31), y: cy(31) });
-    ok(!s.labels.some(l => l.text.includes('先做')));
-    s.play.down(cx(source), cy(source));
-    s.draw(.37);
-    equal(s.game.count(1, 1), 1);
-    s.draw(.17);
-    s.draw(.17);
-    s.play.up(cx(source), cy(source));
-    s.draw();
-    equal(s.game.count(1, 1), 3);
-    deepStrictEqual(s.game.done, g.done);
-    equal(new Screen(s.game).count('目标'), 0);
 });
 
 test('pickup and merge vibrate with sound off, unlike moving, swapping and cancelling', () => {
@@ -356,30 +236,28 @@ test('pickup and merge vibrate with sound off, unlike moving, swapping and cance
     equal(s.sounds.length, 0);
 });
 
-test('double taps prefer visible seals and can merge goods already matching an order', () => {
-    const twice = (s: Screen, i: number) => {
-        for (let j = 0; j < 2; j++) s.tap({ x: cx(i), y: cy(i) });
-    };
-    const s = new Screen(board(1, 16, 17, 18));
-    twice(s, 18);
-    equal(s.pulses, 1);
-    equal(s.game.board[15]?.level, 2);
-    equal(s.game.board[18], null);
-    twice(s, 16);
-    equal(s.pulses, 2);
-    equal(s.game.board[16]?.level, 2);
-    equal(s.game.board[17], null);
-    equal(s.game.coins, 0);
-    ok(!s.labels.some(l => l.text.includes('新格子')));
-    equal(s.count('2 连合  +4'), 0);
-    const g = board(6, 16, 17);
-    const pair = new Screen(g);
-    ok(g.ready(g.current().find(o => o.id === 'R1')!));
-    twice(pair, 16);
-    equal(pair.count('仍要合成'), 0);
-    equal(pair.game.board[16]?.level, 7);
-    equal(pair.game.count(0, 6), 0);
-    equal(pair.game.count(0, 7), 1);
+test('double taps select without merging, then manual merges can reach the grade cap', () => {
+    const s = new Screen(board(10, 16, 17, 18, 23));
+    const tap = () => s.tap({ x: cx(16), y: cy(16) });
+    tap();
+    tap();
+    equal(s.pulses, 0);
+    equal(count(s.game, 10), 4);
+    s.drop(16, 17);
+    s.drop(18, 23);
+    equal(count(s.game, 11), 2);
+    ok(s.artAt.some(a => a.sheet === 'harvest' && a.index === 80));
+    s.drop(17, 23);
+    equal(count(s.game, 12), 1);
+    equal(s.pulses, 3);
+    ok(s.artAt.some(a => a.sheet === 'harvest' && a.index === 90));
+    const g = s.game;
+    g.board[16] = { ...g.board[23]! };
+    const restored = new Screen(g);
+    restored.drop(16, 23);
+    equal(restored.pulses, 0);
+    equal(count(restored.game, 12), 2);
+    equal(restored.game.coins, 0);
 });
 
 test('a visible seal keeps its lock while a dragged product moves and returns on cancellation', () => {
@@ -387,45 +265,20 @@ test('a visible seal keeps its lock while a dragged product moves and returns on
     const at = (cell: number) => s.artAt.filter(a => a.sheet === 'harvest' &&
         Math.abs(a.x - cx(cell)) < 46 && Math.abs(a.y - cy(cell)) < 46).map(a => a.index);
     deepStrictEqual(at(16), [90]);
-    deepStrictEqual(at(19), [20]);
-    const seal = s.artAt.find(a => a.sheet === 'harvest' && a.index === 20 && a.x === cx(19) && a.y === cy(19) - 6);
+    deepStrictEqual(at(15), [0]);
+    const seal = s.artAt.find(a => a.sheet === 'harvest' && a.index === 0 && a.x === cx(15) && a.y === cy(15) - 6);
     ok(seal && seal.w === 72 && seal.opacity === .85);
-    ok(s.artAt.some(a => a.sheet === 'icons' && a.index === 8 && a.x === cx(19) - 27 && a.w === 28));
+    ok(s.artAt.some(a => a.sheet === 'icons' && a.index === 8 && a.x === cx(15) - 27 && a.w === 28));
     deepStrictEqual(at(20), []);   // Hidden seal.
     deepStrictEqual(at(31), []);
-    s.hover(16, 19);
+    ok(s.artAt.some(a => a.sheet === 'dispensers' && a.index === 0 && a.x === cx(31)));
+    s.hover(16, 15);
     deepStrictEqual(at(16), []);
-    deepStrictEqual(at(19), [20, 90]);
+    deepStrictEqual(at(15), [0, 90]);
     s.play.cancel();
     s.draw(.3);
     deepStrictEqual(at(16), [90]);
-    deepStrictEqual(at(19), [20]);
-});
-
-test('double tap, drag and reload respect the grade cap without a bottom hint', () => {
-    const s = new Screen(board(10, 16, 17, 18, 23));
-    const twice = (i: number) => {
-        s.tap({ x: cx(i), y: cy(i) });
-        s.tap({ x: cx(i), y: cy(i) });
-    };
-    twice(16);
-    s.draw(.2);
-    equal(s.count('首次合成 · 黄油11级'), 0);
-    ok(s.artAt.some(a => a.sheet === 'harvest' && a.index === 80));
-    twice(16);
-    equal(s.count('还没有能配对的同级商品'), 0);
-    s.drop(18, 23);
-    equal(s.count('首次合成 · 黄油11级'), 0);
-    twice(16);
-    s.draw(.2);
-    equal(s.count('首次合成 · 黄油12级'), 0);
-    equal(s.game.count(0, 12), 1);
-    s.draw(1);
-    ok(s.artAt.some(a => a.sheet === 'harvest' && a.index === 90));
-    twice(16);
-    equal(s.count('商品已经满级，无法继续合成'), 0);
-    equal(s.pulses, 3);
-    equal(s.game.coins, 0);
+    deepStrictEqual(at(15), [0]);
 });
 
 test('separated taps, a cancelled touch and a background cycle cannot trigger a quick merge', () => {
@@ -441,56 +294,35 @@ test('separated taps, a cancelled touch and a background cycle cannot trigger a 
     s.play.show();
     s.draw();
     tap();
-    equal(s.game.count(0, 1), 2);
+    equal(count(s.game, 1), 2);
     equal(s.game.coins, 0);
 });
 
-test('drag highlights only seals, never ordinary merge, move or swap targets', () => {
-    const s = new Screen(board(3, 16, 17, 18));
+test('drag highlights matches and keeps the unlock label exclusive to seals', () => {
+    const s = new Screen(board(1, 16, 17, 18));
     const before = s.saved;
-    const targets = () => s.artAt.filter(a => a.sheet === 'tiles').flatMap((a, i) => a.index === 6 && a.w >= 68 && a.w <= 74 ? [i] : []);
+    const targets = () => s.artAt.filter(a => a.sheet === 'tiles' && (a.index === 4 || a.index === 5) && a.w < 80)
+        .map(a => [a.x, a.y]);
     for (const i of [17, 23, 31]) {
         s.hover(16, i);
-        deepStrictEqual(targets(), [29, 36]);
+        deepStrictEqual(targets(), [[cx(15), cy(15)]]);
         ok(!s.labels.some(l => /^(合成|移动|交换)$/.test(l.text)));
-        ok(!s.colors.some(c => ['#10764b', '#218442', '#16867d', '#3873be'].includes(c)));
+        equal(s.colors.filter(c => c === '#ffad12').length, 2);
+        equal(s.count('解封'), 0);
         s.play.cancel();
         s.draw(.3);
     }
     s.hover(16, 17);
-    s.play.move(cx(29), cy(29));
+    s.play.move(cx(15), cy(15));
     s.draw(.1);
     equal(s.count('解封'), 1);
-    deepStrictEqual(targets(), [29, 36]);
+    deepStrictEqual(targets(), [[cx(15), cy(15)]]);
     s.play.cancel();
     s.draw(.3);
     deepStrictEqual(targets(), []);
+    ok(!s.colors.includes('#ffad12'));
     equal(s.saved, before);
     equal(s.sounds.length, 0);
-});
-
-test('merging and unsealing matching goods proceed directly with or without a spare', () => {
-    for (const spare of [false, true]) {
-        const pair = new Screen(spare ? board(6, 16, 17, 18) : board(6, 16, 17));
-        pair.hover(16, 17);
-        equal(pair.count('合成'), 0);
-        equal(pair.count('会减少备货'), 0);
-        pair.play.up(cx(17), cy(17));
-        equal(pair.game.count(0, 7), 1);
-        equal(pair.game.count(0, 6), Number(spare));
-    }
-
-    const g = board();
-    g.board[7] = null; // Expose the level-six seal at the corner.
-    g.board[16] = { kind: 'goods', product: 0, level: 6 };
-    const s = new Screen(g);
-    s.hover(16, 0);
-    equal(s.count('解封'), 1);
-    s.play.up(cx(0), cy(0));
-    s.draw();
-    equal(s.count('仍要解封'), 0);
-    equal(s.game.board[0]?.level, 7);
-    equal(s.game.count(0, 6), 0);
 });
 
 test('unsealing joins the five-tier combo, exposes locked neighbours and expires after a pause', () => {
@@ -501,10 +333,10 @@ test('unsealing joins the five-tier combo, exposes locked neighbours and expires
     const g = s.game;
     equal(g.visible(14), true);
     equal(g.board[14]?.kind, 'seal');
-    equal(g.previewDrag(15, 14), '');
+    equal(g.previewDrag(15, 14), 'unseal');
     equal(g.board[15]?.kind, 'goods');
     s.drop(15, 22);
-    s.drop(22, 29);
+    s.drop(17, 14);
     s.drop(23, 24);
     s.drop(25, 37);
     s.draw(1.6);
@@ -531,8 +363,8 @@ test('grade six uses the ordinary merge feedback before and after reload', () =>
     restored.drop(18, 23);
     equal(restored.count(title), 0);
     deepStrictEqual(restored.sounds, [['merge', 0]]);
-    ok(restored.colors.includes('#35c795b3'));
-    equal(restored.game.count(0, 6), 1);
+    ok(restored.artAt.some(a => a.sheet === 'effects' && a.index === fx.mint && a.x === cx(23)));
+    equal(count(restored.game, 6), 1);
     equal(restored.game.coins, 0);
 });
 
@@ -542,46 +374,23 @@ test('isolated unsealing breaks the lock and reveals neighbours even without a c
     equal(s.game.visible(14), false);
     s.drop(16, 15);
     equal(s.game.visible(14), true);
-    equal(s.clips.filter(w => w < 32).length, 4);
+    equal(s.clips.filter(w => w > 34 && w < 48).length, 2);
+    ok(s.artAt.some(a => a.sheet === 'effects' && a.index === fx.ice));
     deepStrictEqual(s.sounds, [['unlock', 0]]);
     s.draw(.24);
-    ok(s.artAt.some(a => a.sheet === 'icons' && a.index === 10 && Math.abs(a.x - cx(14)) < 44));
+    ok(s.artAt.some(a => a.sheet === 'effects' && a.index === fx.star && Math.abs(a.x - cx(14)) < 44));
     s.draw(.4);
     equal(s.clips.length, 0);
     equal(s.game.board[14]?.kind, 'seal');
     equal(s.game.coins, 0);
 });
 
-test('unsealing a level-six order reacts without a first-merge prompt', () => {
-    const g = board();
-    g.board[15] = null; // Expose the original level-five seal on the left edge.
-    g.board[29] = { kind: 'goods', product: 0, level: 5 };
-    const s = new Screen(g);
-    s.hover(29, 14);
-    s.play.up(cx(14), cy(14));
-    s.draw(.11);
-    deepStrictEqual(s.sounds, [['unlock', 0]]);
-    equal(s.pulses, 1);
-    equal(s.clips.filter(w => w < 32).length, 4);
-    const star = s.artAt.findIndex(a => a.sheet === 'icons' && a.index === 10 && a.w === 31);
-    ok(star >= 0);
-    equal(s.count('首次合成 · 黄油6级'), 0);
-    equal(s.count('交付'), 1);
-    equal(s.game.count(0, 6), 1);
-    equal(s.game.coins, 0);
-    s.draw(.42);
-    ok(s.face(0).y < 176);
-    s.tap(s.labels.find(l => l.text === '交付')!);
-    equal(s.count('订单完成'), 0);
-    equal(s.game.coins, 500);
-});
-
 test('ordinary merges scatter crumbs, consecutive merges add glints, a pause resets both cues', () => {
     const s = new Screen(board(1, 16, 17, 18, 23, 24, 25));
-    const glints = () => s.artAt.filter(a => a.sheet === 'icons' && a.index === 10 && a.y > 300 && a.y < 1211).length;
+    const glints = () => s.artAt.filter(a => a.sheet === 'effects' && a.index === fx.star && a.y > 300 && a.y < 1211).length;
     s.drop(16, 17);
     equal(glints(), 0);
-    ok(s.colors.includes('#fff7ce'));
+    ok(s.artAt.some(a => a.sheet === 'effects' && a.index === fx.crumb));
     s.drop(18, 23);
     ok(glints() > 0);
     s.draw(1.6);
@@ -591,88 +400,21 @@ test('ordinary merges scatter crumbs, consecutive merges add glints, a pause res
 });
 
 test('one useful piece sends one trail to the first matching customer and surplus pieces do not replay it', () => {
-    const g = board(5, 16, 17, 18, 23);
+    const g = board(2, 16, 17, 18, 23);
     const s = new Screen(g);
     s.drop(16, 17);
-    const trails = () => s.artAt.filter(a => a.sheet === 'icons' && a.index === 10 && a.w === 31);
+    const trails = () => s.artAt.filter(a => a.sheet === 'effects' && a.index === fx.star && a.w === 33);
     equal(trails().length, 1);
-    ok(s.colors.includes('#35c795b3'));
-    s.draw(.24);
-    const dish = s.artAt.find(a => a.sheet === 'harvest' && a.index === 5 && a.y > 146 && a.y < 230 && a.x < 250);
+    ok(s.artAt.some(a => a.sheet === 'effects' && a.index === fx.mint));
+    s.draw(.32);
+    const dish = s.artAt.find(a => a.sheet === 'harvest' && a.index === 2 && a.y > 146 && a.y < 230 && a.x === 375);
     ok(dish);
     ok(Math.hypot(trails()[0].x - dish.x, trails()[0].y - dish.y) < dish.w / 2);
     s.draw(1.7);
     s.drop(18, 23);
-    equal(s.colors.includes('#35c795b3'), false);
+    equal(s.artAt.some(a => a.sheet === 'effects' && a.index === fx.mint), false);
     equal(trails().length, 0);
-    equal(s.game.count(0, 6), 2);
-});
-
-test('unfinished and ready ticket faces are inert, with delivery only on the button', () => {
-    const g = board(6, 16, 17);
-    g.cash = 1000;
-    g.done = ['R1', 'B1', 'B2'];
-    ok(g.buy(1, 'repair'));
-    g.board[18] = { kind: 'goods', product: 1, level: 7 };
-    const s = new Screen(g);
-    const before = s.saved;
-    s.tap(s.face(1));
-    equal(s.count('照片里的老街'), 0);
-    s.tap(s.face(0));
-    equal(s.count('×'), 0);
-    equal(s.sounds.length, 0);
-    equal(s.saved, before);
-    s.drop(16, 17);
-    equal(s.count('交付'), 2);
-    equal(s.count('+1,800'), 0);
-    equal(s.count('下次需要'), 0);
-    ok(s.colors.includes('#188261'));
-    equal(s.count('订单总览'), 0);
-    const ready = s.saved;
-    for (const [face, title, reward] of [[0, '晚班搭档', '+1,000'], [1, '照片里的老街', '+2,000']] as const) {
-        s.tap(s.face(face));
-        equal(s.count(title), 0);
-        equal(s.count(reward), 0);
-        equal(s.count('×'), 0);
-        equal(s.count('交付'), 2);
-        equal(s.saved, ready);
-    }
-    equal(s.game.done.length, 3);
-});
-
-test('a partial mixed order gets a check mark without a flying coin', () => {
-    const g = board(6, 16, 17, 18, 23);
-    g.cash = 1000;
-    ok(g.buy(1, 'repair'));
-    g.done = ['R1', 'R2', 'B1', 'B2', 'F1', 'F2', 'F3'];
-    for (const i of [18, 23]) g.board[i]!.product = 1;
-    const s = new Screen(g);
-    s.drop(16, 17);
-    s.draw(.17);
-    equal(s.game.coins, 0);
-    equal(s.count('✓'), 1);
-    equal(s.count('交付'), 0);
-    const coins = () => s.artAt.filter(a => a.sheet === 'icons' && a.index === 0 && a.y > 300 && a.y < 1211);
-    equal(coins().length, 0);
-    s.draw(.43);
-    equal(s.count('首次合成 · 黄油6级'), 0);
-    equal(coins().length, 0);
-    s.drop(18, 23);
-    equal(s.count('✓'), 0);
-    equal(s.count('交付'), 1);
-});
-
-test('legacy discovery data is ignored without changing goods or deliveries', () => {
-    const g = board(7, 16);
-    g.done = ['R1'];
-    const data = JSON.parse(g.save());
-    for (const discoveries of [undefined, [{}], ['0:6']]) {
-        const restored = new Game(JSON.stringify({ ...data, discoveries }));
-        ok(!restored.loadFailed);
-        deepStrictEqual(restored.board, g.board);
-        deepStrictEqual(restored.done, g.done);
-        ok(!('discoveries' in JSON.parse(restored.save())));
-    }
+    equal(count(s.game, 3), 2);
 });
 
 test('muted pickups and high-grade merges remain playable', () => {
@@ -685,332 +427,55 @@ test('muted pickups and high-grade merges remain playable', () => {
     equal(s.count('首次合成 · 黄油6级'), 0);
     equal(s.game.board[18]?.level, 6);
     s.tap({ x: cx(31), y: cy(31) });
-    equal(s.game.count(0, 1), 1);
+    equal(count(s.game, 1), 1);
     equal(s.game.coins, 0);
     deepStrictEqual(s.sounds, []);
 });
 
-test('shared customer badges skip surplus goods and update after delivery', () => {
-    const g = sharedStock();
-    g.board[17] = { ...g.board[16]! };
-    const plans = g.current().map(order => planOrder(g, order));
-    const bear = plans.find(p => p.order.id === 'B3')!.order;
-    const marks = customerMarks(g.board, plans);
-    equal(marks.size, 2);
+test('a higher piece gets a shared customer badge only while it can pay both orders', () => {
+    const g = Game.preset('complete');
+    const needs = [{ product: 0, level: 5, count: 1 }];
+    const plans = ['R1', 'N1'].map(id => ({ id, needs, gold: 400, stage: 1 }))
+        .map(o => planOrder(g, o));
+    equal(customerMarks(g.board, plans).size, 0);
+    for (const i of [16, 17]) g.board[i] = { kind: 'goods', product: 0, level: 6 };
+    const active = plans.map(p => planOrder(g, p.order));
+    const marks = customerMarks(g.board, active);
+    equal(marks.size, 1);
     equal(marks.get(g.board[16]!), '*');
     ok(!marks.has(g.board[17]!));
-    ok(g.deliver(bear));
-    equal(g.board[16], null);
-    const remaining = customerMarks(g.board, g.current().map(order => planOrder(g, order)));
-    equal(remaining.get(g.board[17]!), 'R2');
+    ok(g.discard(16));
+    equal(customerMarks(g.board, [planOrder(g, active[0].order)]).get(g.board[17]!), 'R1');
 });
 
-test('a partial mixed order marks its ready row, and delivery elsewhere immediately clears the shared credit', () => {
-    const g = board(6, 16, 17);
-    g.done.push('R1', 'B1', 'B2');
-    g.cash = 1000;
-    ok(g.buy(1, 'repair'));
-    const s = new Screen(g);
-    const bear = s.face(1), rabbit = s.face(0);
-    s.drop(16, 17);
-    equal(s.count('✓'), 1); // Only the finished row on the incomplete order needs a check.
+test('delivering clears the previous pickup trail and resets the merge sound tier', () => {
+    const g = board(3, 16);
+    const f = new BoardFeedback();
+    const item = g.board[16]!;
+    equal(f.merge(1, 16, item, false, true), 0);
+    equal(f.merge(1.2, 16, item, false, true), 1);
+    ok(f.pickup(g, 16, 1.2));
+    ok(f.advance(1.21, g.board));
+    ok(g.deliver(g.current()[0]));
+    f.finishOrder(g.board, 1.22);
+    ok(!f.advance(1.22, g.board));
+    equal(f.merge(1.22, 16, item, false, true), 0);
+});
+
+test('only the delivery button pays the prepared order, then settlement blocks repeated input', () => {
+    const s = new Screen(board(3, 16, 17));
+    const portrait = s.artAt.find(a => a.sheet === 'customers' && a.y < 220)!;
+    s.tap(portrait);
+    equal(s.game.done.length, 0);
     equal(s.count('交付'), 1);
-    s.draw(.4);
-    ok(s.face(1).y < bear.y && s.face(0).y < rabbit.y);
-    ok(s.artAt.some(a => a.sheet === 'icons' && a.index === 2 && Math.abs(a.y - cy(17)) < 46));
     s.tap('交付');
-    equal(s.count('订单完成'), 0);
-    deepStrictEqual(s.game.done, ['R1', 'B1', 'B2', 'R2']);
-    equal(s.count('继续'), 0);
-    equal(s.game.count(0, 7), 0);
-    equal(s.count('✓'), 0);
-    equal(s.count('交付'), 0);
-    equal(s.count('目标'), 0);
-});
-
-test('a regular delivery pays once and accepts input without a reward banner', () => {
-    for (const interact of [false, true]) {
-        const g = board(7, 16);
-        g.done = ['R1'];
-        const reward = g.current().find(o => o.id === 'R2')!.gold;
-        const s = new Screen(g);
-        s.tap('交付');
-        equal(s.count('订单送达'), 0);
-        equal(s.pulses, 1);
-        equal(s.count('继续'), 0);
-        equal(s.game.coins, reward);
-        equal(s.game.count(0, 7), 0);
-        if (interact) s.tap({ x: cx(31), y: cy(31) });
-        else s.draw(2);
-        equal(s.count('订单送达'), 0);
-        equal(s.game.coins, reward);
-        equal(s.game.count(0, 1), Number(interact));
-        deepStrictEqual(s.game.done, [...g.done, 'R2']);
-        equal(s.sounds.filter(([fx]) => fx === 'order').length, 1);
-    }
-});
-
-test('a delivery leaves the spare item and the next ticket visible immediately', () => {
-    const g = board(7, 16, 17);
-    g.done = ['R1', 'B1', 'B2'];
-    g.cash = 1000;
-    ok(g.buy(1, 'repair'));
-    const s = new Screen(g);
-    s.tap('交付');
-    s.draw(4);
-    equal(s.count('订单完成'), 0);
-    equal(s.game.coins, 1000);
-    equal(s.game.count(0, 7), 1);
-    equal(s.count('继续'), 0);
-    equal(s.count('✓'), 1);
-});
-
-function sharedStock() {
-    const g = board(7, 16);
-    g.done = ['R1', 'B1', 'B2'];
-    g.cash = 1000;
-    ok(g.buy(1, 'repair'));
-    g.board[18] = { kind: 'goods', product: 1, level: 7 };
-    return g;
-}
-
-test('a quick pair can finish a caramel order despite a lower-level request', () => {
-    for (const single of [false, true]) {
-        const g = sharedStock();
-        g.done = ['B1'];
-        g.board = g.board.map(c => c?.kind === 'seal' ? null : c);
-        g.board[18] = { kind: 'goods', product: 0, level: 6 };
-        g.board[16] = { kind: 'goods', product: 1, level: 6 };
-        if (!single) g.board[17] = { ...g.board[16] };
-        ok(g.ready(g.current().find(o => o.id === 'F1')!));
-        const s = new Screen(g);
-        for (let i = 0; i < 2; i++) s.tap({ x: cx(16), y: cy(16) });
-        equal(s.game.count(1, 7), single ? 0 : 1);
-        ok(s.play.game.ready(s.play.game.current().find(o => o.id === (single ? 'F1' : 'B2'))!));
-        equal(s.count('还没有能配对的同级商品'), 0);
-        equal(s.count('保留商品'), 0);
-    }
-});
-
-test('orders for unopened lines remain visible with no forced jump to construction', () => {
-    const g = board();
-    g.done = ['R1', 'R2', 'R3'];
-    ok(g.current().every(order => order.needs.some(n => n.product > 0)));
-    g.cash = 1000;
-    const s = new Screen(g);
-    equal(s.count('订单总览'), 0);
-    equal(s.count('下一台 · 焦糖机'), 0);
-    equal(s.count('交付'), 0);
-    equal(s.artAt.filter(a => a.sheet === 'customers' && a.y < 270).length, 3);
-    s.tap('工 坊');
-    ok(s.play.inWorkshop);
-    equal(s.count('全景'), 0);
-    equal(s.game.cash, g.cash);
-    deepStrictEqual(s.game.done, g.done);
-});
-
-test('each ready card serves that customer directly, even with an unfinished third ticket', () => {
-    for (const [index, id, gold] of [[0, 'R2', 1000], [1, 'B3', 2000]] as const) {
-        const g = sharedStock();
-        const s = new Screen(g);
-        const buttons = s.labels.filter(l => l.text === '交付').sort((a, b) => a.x - b.x);
-        equal(buttons.length, 2);
-        s.tap(buttons[index]);
-        equal(s.count('选择交付对象'), 0);
-        equal(s.count('继续'), 0);
-        ok(!s.labels.some(l => l.text.includes('升至')));
-        deepStrictEqual(s.vibrations, ['short']);
-        equal(s.game.coins, g.coins + gold);
-        deepStrictEqual(s.game.done, [...g.done, id]);
-        equal(s.game.count(0, 7), 0);
-        equal(s.count('交付'), 0);
-    }
-});
-
-test('shared stock is spent only by the selected delivery button', () => {
-    const g = sharedStock();
-    const s = new Screen(g);
-    equal(s.count('交付'), 2);
-    ok(!s.labels.some(l => l.text.includes('选择交付对象')));
-    s.tap({ x: 375, y: 1182 }); // Former choice prompt on the board.
-    equal(s.count('×'), 0);
-    equal(s.sounds.length, 0);
-    s.tap(s.face(2));
-    equal(s.count('修车间午休'), 0);
-    equal(s.count('×'), 0);
-    equal(s.sounds.length, 0);
-    equal(s.game.count(0, 7), 1);
-    deepStrictEqual(s.game.done, g.done);
-    equal(s.pulses, 0);
-    s.tap('交付');
-    equal(s.pulses, 1);
-    deepStrictEqual(s.game.done, [...g.done, 'B3']);
-    equal(s.game.coins, g.coins + 2000);
-    equal(s.game.count(0, 7), 0);
-    equal(s.count('交付'), 0);
-    s.tap(s.face(0));
-    equal(s.count('河边慢慢吃'), 0);
-    equal(s.count('×'), 0);
-});
-
-test('two customers can be served back to back with two matching items', () => {
-    const g = sharedStock();
-    g.board[17] = { kind: 'goods', product: 0, level: 7 };
-    const s = new Screen(g);
-    s.tap('交付');
-    equal(s.game.coins, g.coins + 2000);
-    equal(s.count('交付'), 1);
-    equal(s.game.count(0, 7), 1);
-    s.tap('交付');
-    equal(s.count('+1,800'), 0);
-    equal(s.game.count(0, 7), 0);
-    equal(s.game.coins, g.coins + 2000 + 1000);
-    deepStrictEqual(s.game.done, [...g.done, 'B3', 'R2']);
-});
-
-test('a regular order never unlocks or subsidises a machine', () => {
-    const g = sharedStock();
-    const s = new Screen(g);
-    s.tap('交付');
-    s.draw(3);
-    equal(s.game.quote(2, 'repair').cost, 12000);
-    equal(s.game.cash, g.cash);
-    equal(s.count('已完成修复草莓球机所需的订单'), 0);
-    equal(s.count('继续'), 0);
-    equal(s.count('订单完成'), 0);
-    equal(s.game.factory.info(2).open, false);
-});
-
-test('saves with and without an extraneous tracked order keep stock and allow direct delivery', () => {
-    const g = sharedStock();
-    for (const tracked of [undefined, 'R3', 'B3']) {
-        const loaded = new Game(JSON.stringify({ ...JSON.parse(g.save()), tracked }));
-        equal(loaded.loadFailed, false);
-        deepStrictEqual(loaded.board, g.board);
-        deepStrictEqual(loaded.done, g.done);
-        const s = new Screen(loaded);
-        ok(!('tracked' in JSON.parse(s.saved)));
-        equal(s.count('目标'), 0);
-        for (const face of [0, 1]) {
-            s.tap(s.face(face));
-            ok(!s.labels.some(l => /取消目标|按此单备货|继续备货/.test(l.text)));
-            equal(s.count('×'), 0);
-        }
-        s.tap('交付');
-        equal(s.game.count(0, 7), 0);
-        deepStrictEqual(s.game.done, [...g.done, 'B3']);
-    }
-});
-
-test('order counter retains progress without opening a customer book', () => {
-    const g = board();
-    g.done.push('R1', 'R2', 'R3', 'R4');
-    g.cash = 13000;
-    ok(g.buy(1, 'repair'));
-    g.done.push('F1', 'F2', 'F3');
-    ok(g.buy(2, 'repair'));
-    const s = new Screen(g);
-    const before = s.saved;
-    s.tap(g.done.length + ' / 180');
-    equal(s.count('街坊图鉴'), 0);
-    equal(s.count('订单总览'), 0);
-    equal(s.saved, before);
-});
-
-// Use real catalog chains. All lines are open and only the final six-item ticket remains.
-function lastOrder(prepared: number) {
-    const g = board();
-    g.cash = 800000;
-    for (const p of PRODUCTS.slice(1)) ok(g.buy(p, 'repair'));
-    g.board = g.board.map(c => c?.kind === 'seal' ? null : c);
-    g.done = g.orderList.slice(0, -1).map(o => o.id);
-    const [order] = g.current();
-    equal(order.id, 'J10');
-    for (const { product, level } of order.needs.slice(0, prepared))
-        g.board[g.board.indexOf(null)] = { kind: 'goods', product, level };
-    return new Screen(g);
-}
-
-test('the last group opens immediately on construction without a celebration gate', () => {
-    const g = new Game();
-    g.cash = 800000;
-    for (const p of PRODUCTS.slice(1)) ok(g.buy(p, 'repair'));
-    deepStrictEqual(g.done, []);
-    equal(g.current().length, 18);
-    const j1 = g.current().find(o => o.id === 'J1')!;
-    ok(g.prepareTicket(j1));
-    const s = new Screen(g);
-    s.tap('0 / 180');
-    equal(s.count('街坊图鉴'), 0);
-    s.tap(s.face(17));
-    equal(s.count('×'), 0);
-    s.tap('交付');
-    equal(s.count('订单完成'), 0);
-    equal(s.count('继续'), 0);
-    deepStrictEqual(s.game.done, ['J1']);
-    ok(s.game.current().some(o => o.id === 'J2'));
-});
-
-test('a partially stocked final ticket has no details link, pickup suggestion or delivery action', () => {
-    const s = lastOrder(3);
-    s.tap(s.face(17));
-    equal(s.count('✓'), 3);
-    ok(!s.labels.some(l => /详情|还缺|先取|解封|交付|×/.test(l.text)));
-    const g = s.game, rows = planOrder(g, g.current()[0]).rows;
-    equal(rows.filter(r => r.have).length, 3);
-    ok(rows.some(r => r.missing > 0));
-    const before = g.save();
-    ok(!g.deliver(g.current()[0]));
-    deepStrictEqual(g.board, JSON.parse(before).board);
-});
-
-test('all six final illustrations and their two rows stay visible throughout preparation', () => {
-    for (const prepared of [0, 3, 6]) {
-        const s = lastOrder(prepared);
-        const goods = s.artAt.filter(a => a.sheet === 'harvest' && a.y > 146 && a.y < 230);
-        deepStrictEqual(goods.map(a => a.index), [90, 17, 36, 49, 85, 95]);
-        equal(new Set(goods.map(a => a.y)).size, 2);
-    }
-});
-
-test('merging two tens immediately removes a row credit on the final order', () => {
-    const g = lastOrder(0).game;
-    for (const i of [16, 17]) g.board[i] = { kind: 'goods', product: 4, level: 10 };
-    const s = new Screen(g);
-    equal(s.count('✓'), 1);
-    s.drop(16, 17);
-    equal(s.count('✓'), 0);
-    equal(s.count('仍要合成'), 0);
-    equal(s.game.count(4, 11), 1);
-    equal(s.game.count(4, 10), 0);
-});
-
-test('the last delivery pays once, removes its portrait, and leaves the workshop playable after reload', () => {
-    const short = lastOrder(5);
-    short.tap({ x: 687, y: 207 });
-    equal(short.count('×'), 0);
-    equal(short.count('交付'), 0);
-    equal(short.count('✓'), 5);
-    const s = lastOrder(6);
-    const coins = s.game.coins, [order] = s.game.current();
-    s.tap(s.face(17));
-    equal(s.count('×'), 0);
-    s.tap('交付');
-    equal(s.game.coins, coins + order.gold);
-    equal(s.game.board.filter(c => c?.kind === 'goods').length, 0);
-    equal(s.game.done.length, 180);
-    equal(s.count('订单完成'), 0);
-    equal(s.count('订单全部送达'), 1);
-    equal(s.count('回顾庆典'), 0);
-    equal(s.artAt.filter(a => a.sheet === 'customers').length, 0);
-    const restored = new Screen(s.game);
-    equal(restored.count('订单全部送达'), 1);
-    equal(restored.count('订单总览'), 0);
-    ok(!restored.game.deliver(order));
-    restored.tap('180 / 180');
-    restored.tap('工 坊');
-    equal(restored.count('巧克力方'), 0);
-    restored.tapMachine(5);
-    equal(restored.count('巧克力爆米花方'), 1);
-    equal(restored.game.coins, coins + order.gold);
+    equal(s.game.coins, 100);
+    equal(s.game.done.length, 1);
+    equal(count(s.game, 3), 1);
+    ok(s.game.settling);
+    s.tap(portrait);
+    s.tap({ x: cx(31), y: cy(31) });
+    equal(s.game.coins, 100);
+    equal(count(s.game, 1), 0);
+    equal(s.sounds.filter(([kind]) => kind === 'order').length, 1);
 });

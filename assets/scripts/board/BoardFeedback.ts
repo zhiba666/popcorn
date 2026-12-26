@@ -1,8 +1,8 @@
-import { cx, cy } from './BoardMotion';
+import { cx, cy, mergeContact } from './BoardMotion';
 import { holdDelay } from '../Config';
 import type { Game, Item } from '../Game';
 import type { OrderPlan } from '../orders/OrderPlan';
-import { portrait } from '../Paint';
+import { fx, portrait } from '../Paint';
 import type { Paint } from '../Paint';
 
 // A shared badge replaces the portrait when more than one order can use a piece.
@@ -45,62 +45,66 @@ export function holdMeter(p: Paint, i: number, shots: number, untilFirst: number
     }
 }
 
-export const sparkleDuration = .5;
+type Burst = { cell: number; item: Item; start: number; power: number; duration: number };
 
-export function mergeSparkles(p: Paint, x: number, y: number, age: number, tier: number) {
-    // A single merge only scatters crumbs. Add glints, then a ring, as
-    // successive merges climb the five notes of the combo.
-    const n = 4 + tier * 2;
-    if (tier > 0) p.glints?.(x, y, 44 + tier * 5, age);
-    for (let j = 0; j < n; ++j) {
-        const theta = (2 * Math.PI * j) / n + 0.35 * age;
-        const r = 28 + (29 + 7 * tier) * Math.sin(age * Math.PI / 2);
-        const px = x + Math.sin(theta) * r, py = y + Math.cos(theta) * r + 19 * age ** 2;
-        if (tier && (!(j % 2) || tier >= 3)) {
-            p.art('icons', 10, px, py, (j % 2 ? 17 : 19 + 3 * tier) * (1 - age));
-        } else {
-            const size = (j % 2 ? 8 : 11) * (1 - age);
-            p.box(px - size / 2, py - size / 2, size, size * .8, size / 3, j % 2 ? '#ffbc50' : '#fff7ce');
-        }
-    }
-    if (tier >= 2 && age < 0.5) {
-        const r = 27 + age * 80, d = 6 * (1 - age);
-        for (let j = 0; j < 18; ++j) {
-            const a = j * Math.PI / 9;
-            p.box(x + Math.cos(a) * r - d / 2, y + Math.sin(a) * r - d / 2, d, d, d / 2, '#fff9ae');
-        }
+function scatter(p: Paint, x: number, y: number, t: number, count: number, radius: number, ice = false) {
+    // Fixed directions keep a particle on the same trajectory across frame rates.
+    const fade = Math.min(1, (1 - t) * 2.5), arc = t * (2 - t);
+    for (let j = 0; j < count; j++) {
+        const a = (j + .31) * Math.PI * 2 / count;
+        const r = 27 + radius * arc * (j % 2 ? .76 : 1);
+        const px = x + Math.cos(a) * r, py = y + Math.sin(a) * r - 25 * t + 47 * t * t;
+        const star = j % 3 === 0 && (ice || count > 4);
+        const size = star ? 27 * Math.sin(Math.PI * t) : (ice ? 19 : 11) * (1 - t * .68);
+        p.art('effects', star ? fx.star : ice ? fx.ice : fx.crumb, px, py, size,
+            size * (star ? 1 : .6 + .5 * Math.abs(Math.cos(a + 5 * t))), fade);
     }
 }
 
-// Break the actual lock into four pieces, then pass the light on to the
-// neighbours which changed from hidden to visible on this move.
+// The shackle jumps first, then the body drops away. The two cuts share
+// the original lock icon, including its highlight and keyhole.
 export function breakLock(p: Paint, cell: number, opened: number[], age: number) {
-    const u = Math.min(1, age / .48);
-    if (u < 1) {
-        p.glints?.(cx(cell), cy(cell), 56, u);
-        const x = cx(cell) - 27, y = cy(cell) + 24;
-        const split = Math.max(0, (u - .16) / .84);
-        const half = 22 + 5 * Math.sin(u * Math.PI);
-        for (const dx of [-1, 1]) for (const dy of [-1, 1]) {
-            const px = x + dx * (dy < 0 ? 26 : 43) * split;
-            const py = y - 19 * u - (dy < 0 ? 78 : 25) * split + 81 * split ** 2;
-            p.clip(px + (dx < 0 ? -half : 0), py + (dy < 0 ? -half : 0), half, half,
-                cut => cut.art('icons', 8, px, py, half * 2, half * 2, 1 - split ** 2));
+    const x = cx(cell), y = cy(cell);
+    if (age < .14) {
+        const size = 64 + Math.min(1, age / mergeContact) * 55;
+        p.art('effects', fx.cracks, x, y, size, size, Math.min(1, (.14 - age) / .065));
+    }
+    const t = Math.max(0, (age - mergeContact) / .4);
+    if (t < 1) {
+        const scale = 34 + 13 * Math.sin(Math.PI * Math.min(1, age / .2));
+        for (const shackle of [true, false]) {
+            const px = x - 27 + (shackle ? -18 : 22) * t;
+            const py = y + 24 + (shackle ? -105 : -39) * t + 83 * t * t;
+            const cut = py - .07 * scale;
+            p.clip(px - scale / 2, shackle ? py - scale / 2 : cut, scale, (shackle ? .43 : .57) * scale,
+                pass => pass.art('icons', 8, px, py, scale, scale, 1 - t * t));
         }
-        for (let j = 0; j < 7; ++j) {
-            const a = j * Math.PI * 2 / 7, r = 16 + 53 * split;
-            p.art('icons', 10, x + Math.sin(a) * r, y - 13 + Math.cos(a) * r + 14 * split ** 2,
-                (j % 2 ? 19 : 31) * Math.sin(Math.PI * u));
-        }
+        if (t > 0) scatter(p, x, y, t, 10, 33, true);
     }
     opened.forEach((i, slot) => {
-        const f = (age - .18 - slot * .045) / .39;
-        if (f <= 0 || f >= 1) return;
-        const r = 31 * Math.sin(Math.PI * f);
-        const k = 1 - (1 - f) ** 3;
-        p.art('icons', 10, cx(cell) + (cx(i) - cx(cell) + 26) * k, cy(cell) + (cy(i) - cy(cell) - 25) * k, r);
+        if (i < 0) return;
+        const u = (age - .18 - slot * .045) / .39;
+        if (u <= 0 || u >= 1) return;
+        const pulse = Math.sin(Math.PI * u), k = 1 - (1 - u) ** 3;
+        p.art('effects', fx.glow, cx(i), cy(i), 116, 116, .62 * pulse);
+        p.art('effects', fx.star, x + (cx(i) - x + 26) * k, y + (cy(i) - y - 25) * k, 40 * pulse);
     });
 }
+
+// A day opens the velvet panel, not the locks. Sweep a glint across the
+// remaining tiles without exposing the goods behind a second row of seals.
+function openPanel(p: Paint, cells: number[], age: number) {
+    cells.forEach((cell, slot) => {
+        const t = (age - .06 * slot) / .52;
+        if (cell < 0 || t <= 0 || t >= 1) return;
+        const pulse = Math.sin(Math.PI * t), x = cx(cell), y = cy(cell);
+        p.art('effects', fx.mint, x, y, 110, 110, .75 * pulse);
+        p.art('effects', fx.star, x - 32 + 64 * t, y - 26 - 8 * pulse, 35 * pulse);
+        p.art('effects', fx.star, x + 31, y + 28 - 10 * t, 22 * pulse);
+    });
+}
+
+type Opening = { origin?: number; cells: number[]; start: number; exposed?: boolean };
 
 type Credit = { orders: string[]; item: Item; cell: number; start: number };
 const restockDuration = .42;
@@ -111,7 +115,36 @@ export class BoardFeedback {
     private lastMerge = -10;
     private tier = 0;
     private credits: Credit[] = [];
+    private bursts = new Map<number, Burst>();
     private restocks = new Map<number, { start: number; fromEmpty: boolean }>();
+    private openings: Opening[] = [];
+
+    reveal(cells: number[], start: number, origin?: number) {
+        this.openings.push({ origin, cells, start });
+    }
+
+    openingLight(cell: number, now: number) {
+        for (const event of this.openings) {
+            if (event.origin === cell || event.cells.includes(cell))
+                return Math.min(1, (.72 - (now - event.start)) / .21);
+        }
+        return 0;
+    }
+
+    exposeTargets() {
+        // A drag needs every legal target immediately. Cancelling it must not hide them again.
+        for (const event of this.openings) event.exposed = true;
+    }
+
+    visibility(cell: number, now: number) {
+        for (const event of this.openings) {
+            const slot = event.cells.indexOf(cell);
+            if (event.exposed || slot < 0) continue;
+            const delay = event.origin === undefined ? slot * .06 : .22 + slot * .045;
+            return Math.max(0, Math.min(1, (now - event.start - delay) / .22));
+        }
+        return 1;
+    }
 
     restock(product: number, start: number, fromEmpty: boolean) {
         this.restocks.set(product, { start, fromEmpty });
@@ -120,6 +153,7 @@ export class BoardFeedback {
     stockPlate(p: Paint, product: number, stock: number, now: number, x: number, y: number, scale: number, sy: number) {
         const flash = this.restocks.get(product);
         p.art('stockPlate', 0, x, y, 74 * scale, 27 * scale);
+        if (!stock) p.box(x - 26 * scale, y - 9 * sy, 52 * scale, 18 * sy, 6 * scale, '#982f20');
         if (stock && flash && now > flash.start) {
             const pulse = Math.sin(Math.PI * (now - flash.start) / restockDuration);
             const alpha = Math.round(70 * pulse).toString(16).padStart(2, '0');
@@ -130,21 +164,44 @@ export class BoardFeedback {
             }
         }
         // Center whole digits between the rivets. Follow the machine's vertical recoil.
-        const digits = String(stock), step = 14 * scale;
+        if (stock >= 10000) {
+            p.text(Math.floor(stock / 1000) / 10 + '万', x, y, 16 * scale, '#fff2c4', true, 'center', 59 * scale);
+            return;
+        }
+        const digits = String(stock), step = (stock > 999 ? 12 : 14) * scale;
         for (let i = 0; i < digits.length; i++)
             p.art('stockDigits', Number(digits[i]), x + (i - (digits.length - 1) / 2) * step, y,
-                step, 18 * sy, stock ? 1 : .67);
+                step, 18 * sy);
     }
 
-    merge(now: number) {
+    merge(now: number, cell: number, item: Item, unlock: boolean, credited: boolean) {
         this.tier = now - this.lastMerge <= 1.5 ? Math.min(4, this.tier + 1) : 0;
         this.lastMerge = now;
+        // Sound follows the streak. A high grade also gets its full light on a single merge.
+        const power = Math.max(Math.floor(item.level / 4), Math.ceil(this.tier / 2));
+        if (!unlock && (!credited || item.level >= 8)) {
+            this.bursts.set(cell, { cell, item, start: now + mergeContact, power, duration: .31 + .065 * power });
+        }
         return this.tier;
     }
 
-    finishOrder() {
+    finishOrder(board: Game['board'], now: number) {
         this.lastMerge = -10;
-        this.credits = [];
+        // Keep the reactions for other customers' goods through a quick delivery.
+        this.advance(now, board);
+        this.openings = this.openings.filter(e => e.origin === undefined || board[e.origin]);
+    }
+
+    interrupt(cell: number) {
+        if (this.openings.length) {
+            this.openings = this.openings.filter(e => e.origin !== cell);
+            for (const event of this.openings) {
+                const slot = event.cells.indexOf(cell);
+                if (slot >= 0) event.cells[slot] = -1; // Keep the stagger of the other cells.
+            }
+        }
+        this.bursts.delete(cell);
+        if (this.credits.length) this.credits = this.credits.filter(event => event.cell !== cell);
     }
 
     pickup(game: Game, cell: number, now: number) {
@@ -157,7 +214,10 @@ export class BoardFeedback {
     }
 
     advance(now: number, board: Game['board']) {
-        const playing = !!(this.credits.length || this.restocks.size);
+        const playing = !!(this.credits.length || this.restocks.size || this.bursts.size || this.openings.length);
+        if (this.openings.length) this.openings = this.openings.filter(e => now - e.start < .72);
+        for (const [cell, b] of this.bursts)
+            if (board[cell] !== b.item || now - b.start >= b.duration) this.bursts.delete(cell);
         for (const [product, event] of this.restocks)
             if (now - event.start >= restockDuration) this.restocks.delete(product);
         if (this.credits.length) this.credits = this.credits.filter(event =>
@@ -165,17 +225,36 @@ export class BoardFeedback {
         return playing;
     }
 
+    sparkles(p: Paint, now: number, board: Game['board']) {
+        for (const { origin, cells, start } of this.openings) {
+            if (origin === undefined) openPanel(p, cells, now - start);
+            else breakLock(p, origin, cells, now - start);
+        }
+        for (const { cell, start, item, duration, power } of this.bursts.values()) {
+            const t = (now - start) / duration;
+            if (t > 0 && t < 1 && board[cell] === item)
+                scatter(p, cx(cell), cy(cell), t, 4 + 3 * power, 20 + 8 * power);
+        }
+    }
+
     // The mint pulse belongs to newly useful finished goods, including the
     // first of a pair. It leaves the permanent customer badge unobscured.
     highlight(p: Paint, now: number, board: Game['board']) {
+        for (const { cell, item, start, duration, power } of this.bursts.values()) {
+            const t = (now - start) / duration;
+            if (t <= 0 || t >= 1 || board[cell] !== item) continue;
+            const alpha = Math.sin(Math.PI * Math.sqrt(t)), size = 102 + power * 17 + t * 33;
+            p.art('effects', fx.glow, cx(cell), cy(cell), size, size, alpha);
+            if (item.level >= 8) p.art('effects', fx.rays, cx(cell), cy(cell), size, size, alpha);
+        }
         for (const { cell, item, start } of this.credits) {
             const u = (now - start) / .62;
-            if (u < 0 || u >= 1 || board[cell] !== item) continue;
+            if (u <= 0 || u >= 1 || board[cell] !== item) continue;
             const pulse = Math.sin(Math.PI * u);
-            const r = 34 + 19 * pulse, x = cx(cell), y = cy(cell);
-            p.box(x - r, y - r, r * 2, r * 2, r, '#35c795b3');
-            p.box(x - r + 5, y - r + 5, r * 2 - 10, r * 2 - 10, r - 5, '#f4ffd8');
-            for (const side of [-1, 1]) p.art('icons', 10, x + side * r, y - 23 * pulse, 30 * pulse);
+            const size = 92 + 43 * pulse;
+            p.art('effects', fx.mint, cx(cell), cy(cell), size, size, pulse);
+            for (const side of [-1, 1])
+                p.art('effects', fx.star, cx(cell) + side * 44, cy(cell) - 23 * pulse, 30 * pulse);
         }
     }
 
@@ -203,8 +282,8 @@ export class BoardFeedback {
             const r = 9 - 1.5 * j;
             const px = cx(event.cell) * (1 - u) + x * u + 44 * Math.sin(u * Math.PI) * (x > 375 ? -1 : 1);
             const py = cy(event.cell) * (1 - u) + y * u;
-            p.box(px - r, py - r, 2 * r, 2 * r, r, j ? '#ffda51' : '#fff8ab');
-            if (!j) p.art('icons', 10, px, py, 31);
+            p.art('effects', fx.glow, px, py, r * 4);
+            if (!j) p.art('effects', fx.star, px, py, 33);
         }
     }
 }

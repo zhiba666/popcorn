@@ -1,4 +1,4 @@
-import { columns, maxGoodsLevel, warehouseCapacity } from '../Config';
+import { columns, maxGoodsLevel, unlockDay, warehouseCapacity } from '../Config';
 import type { Item } from '../Config';
 
 type Board = readonly (Item | null)[];
@@ -8,13 +8,15 @@ export function canStore(item: Item): boolean {
     return item.kind === 'goods';
 }
 
-export function visible(board: Board, i: number): boolean {
+export function visible(board: Board, i: number, day = 1): boolean {
     if (board[i] === undefined) return false;
+    // Genes can clear a seal before its region opens. That tile stays usable.
     if (board[i]?.kind !== 'seal') return true;
+    if (day < unlockDay(i)) return false;
     return (i >= columns && board[i - columns]?.kind !== 'seal')
         || (i + columns < board.length && board[i + columns]?.kind !== 'seal')
         || (i % columns !== 0 && board[i - 1]?.kind !== 'seal')
-        || (i % columns !== columns - 1 && board[i + 1]?.kind !== 'seal');
+        || (i % columns !== columns - 1 && i + 1 < board.length && board[i + 1]?.kind !== 'seal');
 }
 
 // Prefer the closest empty tile, breaking ties from top left to bottom right.
@@ -34,15 +36,16 @@ export function emptyNear(board: Board, origin: number): number {
     return nearest;
 }
 
-export function previewDrag(board: Board, from: number, to: number, stored = 0): DragAction {
+export function previewDrag(board: Board, from: number, to: number, stored = 0, day = 1,
+    capacity = warehouseCapacity): DragAction {
     const a = board[from];
     const b = board[to];
     if (!a || a.kind === 'seal' || from === to || b === undefined) return '';
     if (b?.kind === 'warehouse') {
-        if (a.kind === 'source' || a.kind === 'processor') return 'swap';
-        return canStore(a) && stored < warehouseCapacity ? 'store' : '';
+        if (a.kind === 'source') return 'swap';
+        return canStore(a) && stored < capacity ? 'store' : '';
     }
-    if (b?.kind === 'seal' && !visible(board, to)) return '';
+    if (b?.kind === 'seal' && !visible(board, to, day)) return '';
     if (a.kind === 'goods' && (b?.kind === 'goods' || b?.kind === 'seal')
         && a.product === b.product && a.level === b.level) {
         if (a.level >= maxGoodsLevel) return '';

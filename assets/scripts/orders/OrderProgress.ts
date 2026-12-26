@@ -1,46 +1,56 @@
-import { customerCodes, customersPerLine, orders, ordersPerCustomer, productNames } from '../Config';
+import { launchDays, productRoute, warehouseCapacity } from '../Config';
 import type { Order } from '../Config';
+import { makeOrders } from './OrderRecipes';
 
-function supplied(order: Order, openLines: number) {
-    return order.stage < openLines && order.needs.every(item => item.product < openLines);
+// Route indices are independent of the product IDs used by inventory and art.
+// A launch day is the first order day, one day AFTER the blueprint reward.
+export { productRoute, launchDays };
+const riceBaseRewardDay = launchDays[productRoute.indexOf(6)] - 2;
+const storageDays = [3, 9, 18, 31, 48];
+
+function checkDay(day: number) {
+    if (!Number.isSafeInteger(day) || day < 1) throw new RangeError('经营日必须是正整数');
 }
 
-// Completed visits must form a prefix for each customer, in any interleaving.
-export function validOrderProgress(done: unknown, nextProduct?: number): done is string[] {
-    if (!Array.isArray(done) || done.length > orders.length) return false;
-    const openLines = nextProduct ?? productNames.length;
-    const visits = new Uint8Array(customerCodes.length);
-    for (const id of done) {
-        if (typeof id !== 'string') return false;
-        const customer = customerCodes.indexOf(id[0]);
-        if (customer < 0 || visits[customer] >= ordersPerCustomer) return false;
-        const order = orders[customer * ordersPerCustomer + visits[customer]++];
-        if (order.id !== id || !supplied(order, openLines)) return false;
-    }
-    return true;
+// Eligibility follows the calendar. Leaving a blueprint unbuilt does not
+// replace the new product with something the player already has.
+export function availableProducts(day: number): number[] {
+    checkDay(day);
+    return productRoute.filter((_, i) => launchDays[i] <= day);
 }
 
-// Opening a line releases three chains, even when their next recipe uses a future line.
-export function currentOrders(done: readonly string[], nextProduct?: number): Order[] {
-    const count = (nextProduct ?? productNames.length) * customersPerLine;
-    const visits = new Uint8Array(customerCodes.length);
-    for (const id of done) visits[customerCodes.indexOf(id[0])]++;
-    const current: Order[] = [];
-    for (let i = 0; i < count; i++) {
-        if (visits[i] < ordersPerCustomer) current.push(orders[i * ordersPerCustomer + visits[i]]);
-    }
-    return current;
+export function dayOrders(day: number): Order[] {
+    const available = availableProducts(day);
+    const debut = launchDays.indexOf(day);
+    return makeOrders(day, available, debut < 0 ? undefined : productRoute[debut]);
 }
 
-// A preset cannot skip an unavailable order to finish a later visit.
-export function presetOrders(openLines: number, completedLines: number): string[] {
-    const done: string[] = [];
-    for (let i = 0; i < completedLines * customersPerLine; i++) {
-        for (let j = 0; j < ordersPerCustomer; j++) {
-            const order = orders[i * ordersPerCustomer + j];
-            if (!supplied(order, openLines)) break;
-            done.push(order.id);
-        }
+// Capacity at the START of the day. Settle today's extra slot only once.
+export function capacityOn(day: number): number {
+    checkDay(day);
+    return warehouseCapacity + storageDays.filter(d => d < day).length;
+}
+
+// Keep the first upgrade accessible after day one. The five ranks cost
+// 10, 100, 1,000, 10,000 and 100,000 per ingredient, shared across series.
+const genePayouts = [
+    [1, 10], [8, 25], [16, 100], [21, 200], [31, 500],
+    [41, 2000], [51, 5000], [61, 10000], [71, 25000],
+];
+
+export function dayReward(day: number): {
+    gold: number; genes: number; blueprint: number | null; storage: number;
+} {
+    const revenue = dayOrders(day).reduce((total, order) => total + order.gold, 0);
+    const next = launchDays.indexOf(day + 1);
+    const blueprint = day === riceBaseRewardDay ? -1 : next < 0 ? null : productRoute[next];
+    let genes = 0;
+    for (const [start, amount] of genePayouts) {
+        if (day < start) break;
+        genes = amount;
     }
-    return done;
+    return {
+        gold: day % 5 === 0 ? revenue : Math.round(revenue / 5),
+        genes, blueprint, storage: Number(storageDays.includes(day)),
+    };
 }

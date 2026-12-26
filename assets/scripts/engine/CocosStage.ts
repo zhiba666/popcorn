@@ -362,23 +362,29 @@ export class CocosStage implements Drawing {
         if (this.changed || boxes.length !== this.boxCount) {
             boxes.length = this.boxCount;
             pen.clear();
-            for (const b of boxes) {
-                pen.fillColor = this.color(b.color);
+            for (let i = 0; i < boxes.length; ++i) {
+                const b = boxes[i];
                 if (b.points) {
-                    b.points.forEach(([x, y], i) => {
-                        if (!i) pen.moveTo(x - W / 2, H / 2 - y);
+                    for (let j = 0; j < b.points.length; ++j) {
+                        const [x, y] = b.points[j];
+                        if (!j) pen.moveTo(x - W / 2, H / 2 - y);
                         else pen.lineTo(x - W / 2, H / 2 - y);
-                    });
+                    }
                     if (b.w) {
+                        // Separate subpaths on the same belt share one stroke.
+                        const next = boxes[i+1];
+                        if (next?.points && next.w === b.w && next.color === b.color) continue;
                         pen.strokeColor = this.color(b.color);
                         pen.lineWidth = b.w;
                         pen.stroke();
                     } else {
+                        pen.fillColor = this.color(b.color);
                         pen.close();
                         pen.fill();
                     }
                     continue;
                 }
+                pen.fillColor = this.color(b.color);
                 const x = b.x - W / 2, y = H / 2 - b.y - b.h;
                 if (b.r > 0) pen.roundRect(x, y, b.w, b.h, Math.min(b.r, b.w / 2, b.h / 2));
                 else pen.rect(x, y, b.w, b.h);

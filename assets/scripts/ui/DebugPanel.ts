@@ -1,5 +1,5 @@
 import { crops, productNames } from '../Config';
-import { applyDebugAction, debugTimes, type DebugAction } from '../DebugActions';
+import { applyDebugAction, debugTimes, rawMaterials, type DebugAction } from '../DebugActions';
 import { numberText, type Paint } from '../Paint';
 import type { Preset } from '../Game';
 import type { Play } from '../Play';
@@ -7,13 +7,14 @@ import { action, button, cream, divider, green, ink, type Hit } from '../Ui';
 import { coinX, H, headerY, W, type Viewport } from '../Viewport';
 import { frame, type Dialog } from './Dialog';
 
-type Resource = 'coins' | 'cash' | 'supplies';
+type Currency = 'coins' | 'cash' | 'genes';
+type Resource = Currency | 'supplies';
 type Area = { x: number; y: number; w: number; h: number; run(): void };
 const contains = (a: Area, x: number, y: number) =>
     x >= a.x && x < a.x + a.w && y >= a.y && y < a.y + a.h;
 
-const stages: [Preset, string][] = [['start', '初期'], ['middle', '中期'], ['late', '后期'], ['complete', '完单']];
-const title = { board: '棋盘调试', factory: '工坊调试', farm: '农庄调试' };
+const stages: [Preset, string][] = [['start', '第 1 天'], ['middle', '第 8 天'], ['late', '第 68 天'], ['complete', '全解封']];
+const title = { board: '棋盘调试', factory: '工厂调试', farm: '农庄调试' };
 
 // Each page owns an instance. Draw with primitives so the farm can open
 // its controls even before the shop textures have loaded.
@@ -26,7 +27,7 @@ export class DebugPanel {
     private message = '';
     private ticket = 0;
     private pending?: Preset;
-    private currency: 'coins' | 'cash' = 'coins';
+    private currency: Currency = 'coins';
 
     constructor(private readonly play: Play, private readonly viewport: Viewport, private readonly relocate?: () => void) {}
 
@@ -77,7 +78,7 @@ export class DebugPanel {
         this.message = applyDebugAction(this.play.game, change);
         if (change.kind !== 'coins' && change.kind !== 'cash') {
             // Cached arrival times and tracked packages refer to the old production queues.
-            this.play.floor.leave();
+            this.play.floor.panel = undefined;
             if (change.kind === 'time') this.play.packing.clear();
         }
         this.play.persist();
@@ -98,7 +99,7 @@ export class DebugPanel {
             p.text('调试', coinX, y, 21, cream);
             const top = menuRow?.hitTop ?? 2;
             this.hit(coinX - 38, top, 76, 86 - top, () => {
-                this.currency = this.play.currentPage === 'factory' ? 'cash' : 'coins';
+                this.currency = this.play.currentPage === 'farm' ? 'cash' : 'coins';
                 this.opened = true;
             });
             return;
@@ -116,7 +117,7 @@ export class DebugPanel {
     }
 
     private resourceName(resource: Resource) {
-        return resource === 'coins' ? '金币' : resource === 'cash' ? '钞票' : this.crop === 'all' ? '全部原料' : crops[this.crop];
+        return resource === 'coins' ? '金币' : resource === 'cash' ? '钞票' : resource === 'genes' ? '基因道具' : this.crop === 'all' ? '全部原料' : rawMaterials[this.crop];
     }
 
     private drawMain(dialog: Dialog) {
@@ -142,29 +143,30 @@ export class DebugPanel {
             }, true, 23, 'danger');
         };
 
-        row(['金币 ' + numberText(g.coins), '钞票 ' + numberText(g.cash)], 124, i => {
-            this.currency = i ? 'cash' : 'coins';
-        }, this.currency === 'coins' ? 0 : 1);
+        const currencies: Currency[] = ['coins', 'cash', 'genes'];
+        row(currencies.map(k => this.resourceName(k) + ' ' + numberText(g[k])), 124, i => {
+            this.currency = currencies[i];
+        }, currencies.indexOf(this.currency));
         amounts(this.currency, 202, this.currency === 'coins' ? [1000, 10000, 100000] : [10000, 100000, 1000000]);
         divider(p, 93, y + 289, 564);
         p.text('原料', 93, y + 321, 26, ink, true, 'left');
         p.text('成品库存 ' + numberText(g.factory.totalStock) + ' 件', 657, y + 321, 24, green, true, 'right', 380);
-        ['全部', ...crops].forEach((name, i) => {
+        ['全部', ...rawMaterials].forEach((name, i) => {
             const crop = i === 0 ? 'all' : i - 1;
-            const x = 91 + i % 4 * 145, top = y + 350 + Math.floor(i / 4) * 89;
+            const x = 91 + i % 5 * 116, top = y + 350 + Math.floor(i / 5) * 89;
             const selected = crop === this.crop;
-            const amount = crop === 'all' ? crops.length + ' 种' : numberText(g.factory.state.supplies[crop]);
-            p.box(x, top, 133, 80, 18, selected ? green : '#f5e6c7');
-            p.text(name, x + 66, top + 23, 25, selected ? cream : ink);
-            p.text(amount, x + 66, top + 56, 24, selected ? '#ffe38e' : green, true, 'center', 119);
-            hit(x, top, 133, 80, () => { this.crop = crop; this.message = ''; });
+            const amount = crop === 'all' ? rawMaterials.length + ' 种' : numberText(g.factory.state.supplies[crop]);
+            p.box(x, top, 105, 80, 18, selected ? green : '#f5e6c7');
+            p.text(name, x + 52, top + 23, 25, selected ? cream : ink);
+            p.text(amount, x + 52, top + 56, 24, selected ? '#ffe38e' : green, true, 'center', 99);
+            hit(x, top, 105, 80, () => { this.crop = crop; this.message = ''; });
         });
         amounts('supplies', 532, [10, 100, 1000]);
         if (page === 'board') {
             const list = g.current();
             this.ticket = list.length ? this.ticket % list.length : 0;
             const order = list[this.ticket];
-            row(['补满库存', order ? order.id + '  ▸' : '已完成', '备齐订单'], 628, i => {
+            row(['成品 +32', order ? order.id + '  ▸' : '已完成', '备齐订单'], 628, i => {
                 if (!i) this.apply({ kind: 'refill' });
                 else if (order && i === 1) this.ticket = (this.ticket + 1) % list.length;
                 else if (order) this.apply({ kind: 'prepare', id: order.id });
@@ -177,7 +179,7 @@ export class DebugPanel {
                 this.close();
             });
         } else {
-            row(['补齐原料', '补满库存', '全部出库'], 628, i => {
+            row(['补齐原料', '成品 +32', '全部出库'], 628, i => {
                 if (!i) this.apply({ kind: 'supplies', crop: 'all', amount: 1000 });
                 else this.apply({ kind: i === 1 ? 'refill' : 'dispatch' });
             });
@@ -191,7 +193,7 @@ export class DebugPanel {
                     y + 734 + (i - (rows.length - 1) / 2) * 30, 24, ink, true, 'center', 560));
             }
         } else if (page === 'factory') {
-            const stock = g.factory.state.products.filter(w => w.open).map(w => w.stock);
+            const stock = g.factory.products.filter(w => w.open).map(w => w.stock);
             p.text('各线库存   ' + stock.join('   /   '), 375, y + 734, 25, ink, true, 'center', 560);
         } else {
             row(['补至 512', '各消耗 64'], 705, i =>

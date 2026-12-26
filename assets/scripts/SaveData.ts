@@ -1,96 +1,60 @@
-import type { Farm } from './farm/Farm';
-import {
-    initialBoard, maxGoodsLevel, processingLevel, processingSize, warehouseCapacity,
-} from './Config';
-import type { Item, Processing } from './Config';
-import { canStore } from './board/BoardRules';
-import { validOrderProgress } from './orders/OrderProgress';
-import { Factory, PRODUCTS } from './workshop/Factory';
+import { initialBoard, maxGoodsLevel, unlockDay } from './Config';
+import type { Item } from './Config';
+import { dayOrders, capacityOn } from './orders/OrderProgress';
+import { BoardSupply } from './BoardSupply';
 import type { FactorySave } from './workshop/Factory';
+import { Farm } from './farm/Farm';
 
 export type Save = {
-    at: number;
-    factory: FactorySave;
-    board: (Item | null)[];
-    coins: number;
-    cash: number;
-    done: string[];
-    sound: boolean;
-    music: boolean;
-    v: 9;
-    farm: Parameters<typeof Farm.load>[0];
-    warehouse: Item[];
-    processing: Processing;
+    v: 10; cash: number; farm: ReturnType<Farm['snapshot']>; at: number; day: number; genes: number; coins: number;
+    factory: FactorySave; board: (Item | null)[]; warehouse: Item[];
+    done: string[]; sound: boolean; music: boolean;
 };
+const unsigned = (n: number) => Number.isSafeInteger(n) && n >= 0;
 
-function unsigned(value: number): boolean {
-    return Number.isSafeInteger(value) && value >= 0;
-}
-
-// A customer supplies the entire batch, even for products whose dispenser is still locked.
-function validProcessing(batch: Processing): boolean {
-    if (!batch || !unsigned(batch.product) || batch.product >= PRODUCTS.length || !Array.isArray(batch.cells))
-        return false;
-    if (batch.cells.length === 0) return true;
-    if (batch.cells.length !== processingSize ** 2) return false;
-    let units = 0;
-    for (const item of batch.cells) {
-        if (item === null) continue;
-        if (item.kind !== 'goods' || item.product !== batch.product ||
-            !unsigned(item.level) || item.level < 1 || item.level > processingLevel) return false;
-        units += 2 ** (item.level - 1);
-    }
-    return units === processingSize ** 2;
-}
-
-function validSave(data: Save, factory: Factory): boolean {
-    if (data.factory?.version !== 6 || !data.factory.supplies || !validProcessing(data.processing)
-        || !unsigned(data.at) || !unsigned(data.coins) || !unsigned(data.cash)
-        || typeof data.music !== 'boolean' || typeof data.sound !== 'boolean') return false;
-
+function validSave(data: Save, supply: BoardSupply) {
+    if (!unsigned(data.at) || !unsigned(data.day) || !data.day || !unsigned(data.coins) || !unsigned(data.cash) ||
+        !unsigned(data.genes) || !supply.validFor(data.day) ||
+        typeof data.music !== 'boolean' || typeof data.sound !== 'boolean') return false;
+    const orders = dayOrders(data.day);
+    if (!Array.isArray(data.done) || new Set(data.done).size !== data.done.length ||
+        !data.done.every(id => orders.some(o => o.id === id && o.needs.every(n => supply.state.open[n.product + 2])))) return false;
     const original = initialBoard();
-    if (!Array.isArray(data.board) || data.board.length !== original.length) return false;
-    if (!Array.isArray(data.warehouse) || data.warehouse.length > warehouseCapacity ||
-        !data.warehouse.every(item => item && canStore(item))) return false;
-    const products = PRODUCTS.map(p => factory.info(p));
-    const sources = PRODUCTS.map(() => 0);
-    const pieces = data.board.concat(data.warehouse);
-    let warehouses = 0, processors = 0;
-    for (let i = 0; i < pieces.length; i++) {
-        const item = pieces[i];
+    if (!Array.isArray(data.board) || data.board.length !== original.length ||
+        !Array.isArray(data.warehouse) || data.warehouse.length > capacityOn(data.day) ||
+        !data.warehouse.every(c => c?.kind === 'goods')) return false;
+    const sources = [0, 0, 0, 0, 0, 0];
+    let warehouses = 0;
+    for (const [i, item] of data.board.concat(data.warehouse).entries()) {
+        const seal = original[i];
+        if (seal?.kind === 'seal') {
+            const cleared = seal.level < supply.state.genes[seal.product % 6];
+            if (cleared && item?.kind === 'seal') return false;
+            if (!cleared && unlockDay(i) > data.day && item?.kind !== 'seal') return false;
+        }
         if (item === null) continue;
-        if (item.kind === 'warehouse' || item.kind === 'processor') {
-            if (item.product !== 0 || item.level !== 1) return false;
-            if (item.kind === 'warehouse') warehouses++;
-            else processors++;
-        } else if (item.kind === 'seal') {
-            const seal = original[i];
-            if (seal?.kind !== 'seal' || item.product !== seal.product || item.level !== seal.level) return false;
+        const {kind, product, level} = item;
+        if (!unsigned(product) || product >= 12 || !unsigned(level) || !level || level > maxGoodsLevel) return false;
+        if (kind === 'seal') {
+            if (seal?.kind !== 'seal' || seal.product !== product || seal.level !== level) return false;
+        } else if (kind === 'warehouse') {
+            if (product !== 0 || level !== 1) return false;
+            warehouses++;
         } else {
-            if (!unsigned(item.product) || !products[item.product]?.open
-                || !unsigned(item.level) || item.level < 1 || item.level > maxGoodsLevel) return false;
-            if (item.kind === 'source') {
-                if (item.level !== products[item.product].rank) return false;
-                sources[item.product]++;
-            } else if (item.kind !== 'goods') return false;
+            if (!supply.state.open[product + 2]) return false;
+            if (kind === 'source' && level === 1) sources[product % 6]++;
+            else if (kind !== 'goods') return false;
         }
     }
-    if (warehouses !== 1 || processors !== 1) return false;
-    if (PRODUCTS.some(p => sources[p] !== Number(products[p].open)
-        || (products[p].open && p > 0 && !products[p - 1].open))) return false;
-    return validOrderProgress(data.done, PRODUCTS.find(p => !products[p].open));
+    return warehouses === 1 && sources.every((n, i) => n === Number(supply.state.open[i + 2]));
 }
 
 export function readSave(raw: string) {
     const data: Save = JSON.parse(raw);
-    // Keep board positions and warehouse order when discarding retired pieces from older saves.
-    if (data && typeof data === 'object' && 'depot' in data) {
-        const retired = (item: { kind: string } | null) => item?.kind === 'building' || item?.kind === 'souvenir';
-        if (Array.isArray(data.board)) data.board = data.board.map(item => retired(item) ? null : item);
-        if (Array.isArray(data.warehouse)) data.warehouse = data.warehouse.filter(item => !retired(item));
-    }
-    if (data?.v !== 9) throw new Error('游戏存档版本不匹配');
-    const factory = new Factory(data.factory);
-    if (!validSave(data, factory)) throw new Error('游戏存档无效');
-    return { data, factory };
+    if (data?.v !== 10 || !data.factory || !data.farm) throw Error('经营存档版本不符');
+    const wallet = { coins: data.coins, cash: data.cash };
+    const farm = Farm.load(data.farm, wallet);
+    const supply = new BoardSupply(farm, data.factory);
+    if (!validSave(data, supply)) throw Error('经营存档无效');
+    return { data, supply, wallet, farm };
 }

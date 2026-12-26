@@ -1,221 +1,102 @@
-// balance/order-design.xlsx — 单品明细, grouped by atlas position, then visit.
-// Each [product index, grade] is one item. No runtime generation or workbook dependency.
-export const coinsPerUnit = 500;
-export const recipes: [number, number][][][] = [
-    [ // 01 R
-        [[0, 6]],
-        [[0, 7]],
-        [[0, 8]],
-        [[0, 7], [0, 8], [1, 6]],
-        [[0, 6], [0, 9], [2, 7]],
-        [[0, 10]],
-        [[1, 8], [4, 7], [5, 10]],
-        [[0, 7], [0, 8], [0, 9], [1, 7], [1, 9], [2, 8], [5, 7]],
-        [[0, 11], [1, 9]],
-        [[0, 8], [0, 10], [0, 11]],
-    ],
-    [ // 02 B
-        [[1, 6]],
-        [[1, 7]],
-        [[0, 7], [1, 7]],
-        [[1, 8], [2, 6], [2, 7]],
-        [[0, 7], [1, 6], [1, 9]],
-        [[1, 10]],
-        [[1, 10], [2, 7], [3, 8]],
-        [[0, 7], [1, 7], [1, 10], [3, 9], [5, 7]],
-        [[0, 9], [0, 11]],
-        [[0, 10], [1, 10], [4, 7], [4, 10], [5, 7]],
-    ],
-    [ // 03 D
-        [[2, 6]],
-        [[0, 6], [2, 6]],
-        [[2, 8]],
-        [[2, 7], [2, 8], [3, 6]],
-        [[0, 8], [1, 6], [1, 7], [1, 8]],
-        [[0, 9], [1, 9]],
-        [[0, 7], [0, 10], [1, 7], [5, 7]],
-        [[0, 7], [0, 9], [1, 7], [2, 7], [2, 8], [3, 7], [4, 7], [5, 9]],
-        [[0, 11], [2, 9]],
-        [[0, 7], [1, 9], [2, 11], [4, 9], [5, 7]],
-    ],
-    [ // 04 F
-        [[0, 6], [1, 6]],
-        [[0, 6], [1, 7]],
-        [[0, 6], [1, 8]],
-        [[1, 9]],
-        [[0, 8], [1, 9]],
-        [[1, 7], [1, 10]],
-        [[0, 10], [1, 6], [1, 9], [4, 6]],
-        [[0, 7], [1, 11], [5, 8]],
-        [[1, 8], [1, 10], [3, 11], [5, 7]],
-        [[0, 6], [1, 9], [1, 12], [5, 6]],
-    ],
-    [ // 05 L
-        [[0, 6], [3, 6]],
-        [[0, 7], [2, 6]],
-        [[1, 6], [1, 8]],
-        [[0, 9]],
-        [[1, 8], [1, 9]],
-        [[1, 7], [3, 10]],
-        [[0, 10], [1, 7], [2, 9]],
-        [[0, 11], [2, 7], [4, 8]],
-        [[1, 10], [2, 8], [2, 11], [3, 7]],
-        [[0, 9], [2, 7], [3, 12]],
-    ],
-    [ // 06 A
-        [[1, 6], [2, 6]],
-        [[0, 6], [0, 7]],
-        [[1, 6], [4, 8]],
-        [[4, 9]],
-        [[2, 8], [2, 9]],
-        [[0, 10], [2, 7]],
-        [[0, 9], [2, 7], [2, 10]],
-        [[0, 11], [1, 7], [3, 7], [4, 7]],
-        [[1, 7], [2, 11], [3, 8], [5, 10]],
-        [[1, 7], [2, 9], [2, 12]],
-    ],
-    [ // 07 N
-        [[0, 6], [2, 7]],
-        [[0, 8], [1, 6]],
-        [[2, 9]],
-        [[1, 8], [2, 9]],
-        [[2, 7], [2, 10]],
-        [[0, 7], [1, 9], [2, 10]],
-        [[0, 8], [2, 6], [2, 11]],
-        [[0, 8], [2, 10], [5, 11]],
-        [[0, 11], [1, 11], [3, 9]],
-        [[1, 7], [2, 12], [4, 11]],
-    ],
-    [ // 08 H
-        [[2, 6], [2, 7]],
-        [[0, 6], [0, 8]],
-        [[0, 6], [0, 8], [1, 6], [2, 7]],
-        [[0, 8], [0, 9]],
-        [[0, 10], [1, 6], [3, 6]],
-        [[0, 10], [1, 7], [3, 9]],
-        [[0, 6], [0, 11], [2, 8]],
-        [[0, 8], [0, 10], [2, 11]],
-        [[0, 9], [3, 12]],
-        [[0, 7], [0, 11], [0, 12]],
-    ],
-    [ // 09 C
-        [[1, 7], [2, 6]],
-        [[1, 6], [2, 8]],
-        [[0, 8], [1, 8]],
-        [[0, 9], [4, 8]],
-        [[0, 7], [1, 10]],
-        [[1, 6], [2, 10], [3, 6], [3, 9]],
-        [[0, 11], [1, 8], [3, 6]],
-        [[3, 8], [4, 10], [5, 11]],
-        [[1, 9], [1, 11], [5, 11]],
-        [[0, 11], [1, 11], [2, 7], [4, 11]],
-    ],
-    [ // 10 T
-        [[3, 8]],
-        [[0, 6], [1, 7], [3, 8]],
-        [[0, 7], [2, 6], [2, 9]],
-        [[1, 6], [3, 10]],
-        [[3, 6], [3, 9], [3, 10]],
-        [[1, 11], [2, 8]],
-        [[0, 10], [1, 10], [3, 10], [4, 7]],
-        [[3, 6], [3, 7], [3, 12], [4, 7]],
-        [[1, 6], [3, 6], [3, 7], [3, 10], [3, 12], [4, 7], [4, 9]],
-        [[0, 10], [1, 10], [2, 7], [2, 8], [2, 11], [3, 11], [4, 9], [5, 10]],
-    ],
-    [ // 11 G
-        [[0, 7], [3, 7]],
-        [[0, 8], [1, 6], [2, 7]],
-        [[0, 7], [2, 9], [3, 6]],
-        [[1, 6], [2, 10]],
-        [[0, 9], [3, 6], [4, 10]],
-        [[0, 8], [0, 11]],
-        [[0, 6], [2, 11], [4, 6], [5, 10]],
-        [[0, 6], [0, 12], [2, 8]],
-        [[0, 7], [1, 7], [1, 9], [1, 10], [2, 7], [2, 12]],
-        [[0, 8], [0, 10], [2, 7], [2, 10], [2, 12], [3, 8], [3, 10], [5, 8]],
-    ],
-    [ // 12 E
-        [[4, 8]],
-        [[0, 7], [1, 8], [3, 6]],
-        [[0, 6], [1, 7], [2, 9]],
-        [[1, 10], [3, 6]],
-        [[2, 10], [3, 9], [4, 6]],
-        [[0, 7], [1, 11], [3, 7]],
-        [[3, 7], [3, 11], [4, 10]],
-        [[1, 12], [2, 6], [2, 8]],
-        [[1, 8], [2, 7], [2, 10], [3, 9], [3, 12]],
-        [[0, 8], [1, 6], [2, 9], [2, 11], [3, 6], [3, 10], [3, 11], [4, 11]],
-    ],
-    [ // 13 U
-        [[2, 6], [4, 8]],
-        [[4, 6], [4, 9]],
-        [[0, 7], [4, 7], [4, 9], [5, 7]],
-        [[1, 6], [4, 8], [4, 10]],
-        [[0, 7], [2, 10], [3, 6], [4, 8], [4, 9]],
-        [[1, 9], [3, 8], [4, 11]],
-        [[0, 7], [2, 6], [4, 7], [4, 10], [4, 11], [5, 9]],
-        [[2, 10], [4, 12], [5, 8]],
-        [[0, 7], [0, 11], [1, 10], [1, 12]],
-        [[0, 7], [1, 9], [1, 10], [1, 12], [4, 12]],
-    ],
-    [ // 14 V
-        [[0, 8], [4, 6]],
-        [[3, 6], [3, 9]],
-        [[0, 8], [3, 7], [3, 9]],
-        [[1, 6], [2, 8], [3, 8], [3, 9], [5, 8]],
-        [[1, 9], [3, 6], [3, 7], [3, 8], [3, 10]],
-        [[0, 7], [1, 6], [1, 11], [2, 6], [3, 9]],
-        [[2, 9], [3, 6], [3, 8], [4, 10], [4, 11]],
-        [[0, 10], [1, 8], [5, 12]],
-        [[3, 7], [3, 10], [3, 12], [5, 11]],
-        [[1, 7], [1, 12], [2, 10], [3, 9], [3, 12]],
-    ],
-    [ // 15 I
-        [[4, 8], [5, 6]],
-        [[0, 6], [2, 9]],
-        [[0, 7], [1, 8], [4, 9]],
-        [[2, 10], [3, 6], [3, 7], [4, 7]],
-        [[0, 7], [1, 6], [1, 8], [3, 8], [4, 8], [4, 10]],
-        [[1, 8], [4, 9], [4, 11]],
-        [[0, 6], [0, 8], [0, 10], [2, 11], [5, 9]],
-        [[1, 8], [3, 12], [5, 10]],
-        [[0, 11], [1, 6], [3, 6], [3, 12], [4, 10]],
-        [[1, 10], [1, 12], [2, 7], [2, 9], [4, 12]],
-    ],
-    [ // 16 Q
-        [[1, 7], [5, 8]],
-        [[0, 6], [3, 6], [4, 9], [5, 6]],
-        [[0, 6], [5, 10]],
-        [[5, 6], [5, 9], [5, 10]],
-        [[1, 8], [5, 11]],
-        [[0, 9], [1, 7], [4, 11], [5, 6], [5, 9]],
-        [[0, 10], [2, 6], [3, 11], [4, 6], [5, 6], [5, 8], [5, 10]],
-        [[0, 7], [2, 10], [3, 10], [4, 12]],
-        [[1, 7], [2, 8], [4, 12], [5, 12]],
-        [[0, 12], [1, 10], [2, 11], [5, 7], [5, 8], [5, 12]],
-    ],
-    [ // 17 K
-        [[1, 8], [3, 7]],
-        [[0, 6], [2, 7], [3, 8], [5, 8]],
-        [[1, 10], [4, 6]],
-        [[0, 9], [1, 6], [1, 10]],
-        [[0, 8], [4, 11]],
-        [[2, 7], [3, 6], [3, 11], [5, 10]],
-        [[1, 12], [2, 6], [2, 8], [5, 7]],
-        [[1, 11], [2, 11], [3, 11], [4, 7]],
-        [[1, 6], [2, 7], [3, 6], [3, 12], [4, 7], [4, 12]],
-        [[0, 8], [1, 9], [1, 11], [1, 12], [3, 9], [5, 7], [5, 12]],
-    ],
-    [ // 18 J
-        [[0, 7], [2, 7], [5, 7]],
-        [[2, 7], [2, 9], [4, 6]],
-        [[4, 6], [4, 8], [5, 8], [5, 9]],
-        [[2, 10], [3, 6], [5, 9]],
-        [[4, 6], [5, 6], [5, 7], [5, 11]],
-        [[1, 10], [3, 11], [4, 7], [5, 6]],
-        [[1, 7], [2, 6], [3, 8], [5, 12]],
-        [[2, 7], [5, 11], [5, 12]],
-        [[0, 8], [2, 12], [4, 7], [5, 12]],
-        [[0, 12], [1, 8], [3, 7], [4, 10], [5, 11], [5, 12]],
-    ],
-];
+import { customerCodes, maxGoodsLevel, productRoute } from '../Config';
+import type { Order } from '../Config';
+
+type Needs = Order['needs'];
+type Pick = (length: number) => number;
+
+// Rebuild a day's complete menu from its number alone. Delivering a ticket,
+// changing inventory, or reloading a save cannot reroll the other tickets.
+function dailyPicker(day: number): Pick {
+    let state = Math.imul(day % 2147483647, 0x9e3779b1);
+    return length => {
+        if (length < 1) throw Error('订单可选项不足');
+        state = (Math.imul(state, 1664525) + 1013904223) >>> 0;
+        return Math.floor(state / 4294967296 * length);
+    };
+}
+
+// At five coins per second, four base butter jobs at five seconds pay 100.
+// Use the original factory time even after motor or gene upgrades, then
+// apply the combination bonus once and round only the final payout.
+export function orderGold(needs: Needs): number {
+    const value = needs.reduce((sum, n) => {
+        const position = productRoute.indexOf(n.product);
+        if (position < 0) throw Error('未知订单商品');
+        return sum + 5 * (5 + .5 * position) * n.count * 2 ** (n.level - 1);
+    }, 0);
+    return Math.round(value * (10 + needs.length - 1) / 10);
+}
+
+// Each row is one order's grades. At six orders, three are singles,
+// two are pairs and the last is a trio. Only one item reaches the peak.
+function grades(day: number, pick: Pick): number[][] {
+    if (day === 1) return [[3]];
+    if (day === 2) return [[3], [3]];
+    if (day === 3) return [[3], [3, 2]];
+    // Raising all grades at once would double the work overnight. Stagger
+    // each step across the menu and raise the highest target last.
+    const grade = (delay: number) => Math.min(maxGoodsLevel - 1,
+        3 + [8, 17, 31, 55].filter(start => day >= start + delay).length);
+    const result = [[grade(0) - 1], [grade(2)]];
+    if (day >= 7) result.push([grade(4) - 1 + pick(2)]);
+    result.push([grade(1), grade(0) - 1]);
+    if (day >= 11) result.push([grade(3), grade(2) - 1 + pick(2)]);
+    if (day >= 16) result.push([grade(5) + 1, grade(1) - 1, grade(2) - 1]);
+    return result;
+}
+
+// Anchor two rotating products to prevent a long dry spell for any flavour.
+// Fill the remaining slots from today's eligible menu, without replacement.
+function menu(day: number, available: number[], debut: number | undefined, count: number, pick: Pick) {
+    const target = Math.min(count, available.length, 4 + pick(3));
+    const choices = available.slice(), selected: number[] = [];
+    function take(product: number) {
+        const index = choices.indexOf(product);
+        if (index < 0 || selected.length === target) return;
+        selected.push(product);
+        choices.splice(index, 1);
+    }
+    if (debut !== undefined) take(debut);
+    const offset = day % available.length * 2;
+    take(available[offset % available.length]);
+    take(available[(offset + 1) % available.length]);
+    while (selected.length < target) take(choices[pick(choices.length)]);
+    // Rotate the easy and hard roles as well as the product selection.
+    const first = debut === undefined ? 0 : 1;
+    for (let i = selected.length - 1; i > first; --i) {
+        const j = first + pick(i - first + 1);
+        [selected[i], selected[j]] = [selected[j], selected[i]];
+    }
+    return selected;
+}
+
+export function makeOrders(day: number, available: number[], debut?: number): Order[] {
+    const pick = dailyPicker(day);
+    const rows = grades(day, pick);
+    const active = menu(day, available, debut, rows.length, pick);
+    // Introduce a new line in a single-item order. Leave existing recipes to
+    // cover the combination orders, even if its blueprint is still unbuilt.
+    const repeatable = active.filter(p => p !== debut);
+    // The three customers in each flavour group prefer that flavour across
+    // both food families. Draw each portrait at most once per day.
+    const guests = Array.from({ length: 6 }, (_, flavour) =>
+        customerCodes.split('').filter((_, i) => i % 6 === flavour));
+    let lastPair: number[] = [];
+    return rows.map((levels, index) => {
+        const extra = repeatable.filter(p => guests[p % 6].length > 0);
+        const primary = active[index] ?? extra[pick(extra.length)];
+        const fans = guests[primary % 6];
+        const code = fans.splice(day === 1 ? 0 : pick(fans.length), 1)[0];
+        const products = [primary];
+        while (products.length < levels.length) {
+            const choices = repeatable.filter(p => !products.includes(p) &&
+                (levels.length !== 2 || !lastPair.includes(primary) || !lastPair.includes(p)));
+            products.push(choices[pick(choices.length)]);
+        }
+        if (levels.length === 2) lastPair = products;
+        const needs = products.map((product, i) => ({
+            product, level: product === debut ? Math.min(levels[i], 3 + Math.floor(day / 30)) : levels[i], count: 1,
+        }));
+        return { id: code + day, stage: day, needs, gold: orderGold(needs) };
+    });
+}

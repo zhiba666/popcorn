@@ -1,26 +1,12 @@
+import { ingredients, type Item } from './Config';
 import type { Paint, Surface } from './Paint';
 
 export const cocoa = '#59301d', leaf = '#10634f', caramel = '#89471e', ivory = '#fff8df';
 export const ink = '#64361e', honey = '#ffcb56', cream = '#fff6d7', green = '#187765';
 export type Hit = (x: number, y: number, w: number, h: number, run: () => void) => void;
-// Two mint notes with a gold seal. These primitives share one Cocos graphics batch.
-export function cashIcon(p: Pick<Paint, 'box'>, x: number, y: number, size: number) {
-    const u = size / 60;
-    const rect = (dx: number, dy: number, w: number, h: number, r: number, colour: string) =>
-        p.box(x + dx * u, y + dy * u, w * u, h * u, r * u, colour);
-    rect(-26, -14, 56, 37, 7, '#63351d');
-    rect(-24, -12, 52, 32, 5, '#56b890');
-    rect(-30, -21, 56, 37, 7, '#64371e');
-    rect(-27, -18, 50, 31, 5, '#adeaa1');
-    rect(-26, -18, 48, 5, 3, '#f5ffda');
-    rect(-25, -15, 46, 26, 4, '#168060');
-    rect(-21, -11, 38, 18, 5, '#56c78c');
-    rect(-17, -11, 30, 3, 1, '#86e7a0');
-    for (const dx of [-23, 13]) rect(dx, -5, 6, 6, 3, '#dcffb4');
-    rect(-14, -14, 24, 24, 12, '#0b654a');
-    rect(-11, -11, 18, 18, 9, '#fff1a2');
-    rect(-8, -8, 12, 12, 6, '#ffb223');
-    rect(-6, -8, 5, 4, 2, '#fffbd0');
+
+export function cashIcon(p: Pick<Paint, 'art'>, x: number, y: number, size: number) {
+    p.art('icons', 1, x, y, size);
 }
 
 const base: Record<Surface, string> = {
@@ -59,6 +45,18 @@ export function button(p: Paint, hit: Hit, label: string, x: number, y: number, 
 
 export function icon(p: Paint, i: number, x: number, y: number, w: number, opacity = 1) {
     p.art('icons', i, x, y, w, w, opacity);
+}
+
+// Match each family on the tray, receipts and warehouse shelves, even at ticket size.
+export function foodGrade(p: Paint, item: Pick<Item, 'product' | 'level'>, right: number, y: number,
+                          size: number, opacity = 1) {
+    const rice = item.product >= ingredients.length;
+    const w = size * (item.level >= 10 ? 1.54 : 1.15), h = size + 2;
+    const r = rice ? h / 2 : size * .37;
+    const alpha = opacity >= 1 ? '' : Math.round(opacity * 255).toString(16).padStart(2, '0');
+    p.box(right - w - 1.5, y - h / 2 - 1.5, w + 3, h + 3, r + 1.5, '#ffe6ad' + alpha);
+    p.box(right - w, y - h / 2, w, h, r, (rice ? '#204b73' : cocoa) + alpha);
+    p.text(String(item.level), right - w / 2, y, Math.round(size), ivory + alpha);
 }
 
 export function tag(p: Paint, label: string, x: number, y: number, w: number, fill = ink, size = 21) {

@@ -8,6 +8,23 @@ export function produce(p:Brush,i:number,x:number,y:number,n:number,alpha=1) {
     p.art('harvest',72+i,x,y,n,n,alpha);
 }
 
+// Standing, swaying and falling plants use the same slot of a four-plant strip.
+export function riceStrip(row:number,col:number,ripe:boolean) {
+    const variant=((row*13)^(Math.floor(col/4)*7))%3;
+    return (ripe?'riceRipe':'riceCut')+variant;
+}
+
+export const riceHeight=(ripe:boolean)=>ripe?55:17;
+
+export function riceStalk(p:Brush,x:number,y:number,row:number,col:number,left:number,
+                          angle:number,scale=1,alpha=1) {
+    const sprout=left>0 && left<8;
+    const id=sprout?'riceSprout'+((row+col)%2):riceStrip(row,col,!left)+'-'+(col%4);
+    const h=(sprout?42:riceHeight(!left))*scale;
+    // A sprite rotates around its centre. Follow the arc so the root stays in the ripple.
+    p.image(id,x+Math.sin(angle)*h/2,y-Math.cos(angle)*h/2,50*scale,h,alpha,angle);
+}
+
 export function sprite(p:Brush,id:number|string,x:number,y:number,w:number,h=w,opacity=1,angle=0,flip=false) {
     p.image(typeof id==='number'?'farm'+id:id,x,y,w,h,opacity,angle,flip);
 }

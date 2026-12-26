@@ -21,7 +21,7 @@ interface FarmHost {
 
 // A row can yield several pickups in one frame. Play one gesture at a time.
 const soundInterval:Record<HarvestKind,number>={
-    corn:.22, milk:.48, cane:.2, berry:.18, nut:.31, wheat:.27, cocoa:.34,
+    corn:.22, milk:.48, cane:.2, berry:.18, rice:.24, nut:.31, wheat:.27, cocoa:.34,
 };
 
 export class FarmScreen {
@@ -45,6 +45,7 @@ export class FarmScreen {
         if (prepareExtra) this.extra = new ArtTask(prepareExtra);
     }
 
+    private get extraReady(){return !this.extra || this.extra.state==='ready'}
     get upgradeOpen(){return !!this.upgrades}
     private get state() {
         if (this.base.state !== 'ready') return this.base.state;
@@ -99,7 +100,7 @@ export class FarmScreen {
         if(input?.harvested) {
             if(f.visualClock>=this.nextSound) {
                 const kind=f.toolKind;
-                this.play.sound(kind);
+                this.play.sound(kind==='rice'?'wheat':kind);
                 this.nextSound=f.visualClock+soundInterval[kind];
             }
             if(f.visualClock-this.lastPulse>.2) {
@@ -108,7 +109,7 @@ export class FarmScreen {
             }
         }
         const box=f.lastBox, before=g.cash;
-        g.advance(dt,undefined,visible);
+        g.advance(dt,visible);
         if(g.cash>before) {
             // Combine closely spaced batches in the HUD only. Each batch is already paid.
             if(f.visualClock-this.lastPayment>.4)this.deliveredCash=0;
@@ -121,7 +122,7 @@ export class FarmScreen {
             this.cancel();
             this.upgrades=new FarmUpgrades(input.completed);
         }
-        this.view.follow(f,dt);
+        this.view.follow(f,dt,this.extraReady);
         if(f.visualClock-this.savedAt>=5){this.savedAt=f.visualClock;this.play.persist()}
     }
 
@@ -129,7 +130,7 @@ export class FarmScreen {
         const h=this.height, row=this.viewport.menuRow, bleed=row?.bleed||0;
         const state = this.state;
         if(state==='ready') {
-            this.view.draw(p,this.game,h,bleed,this.stick,row,!this.extra || this.extra.state==='ready');
+            this.view.draw(p,this.game,h,bleed,this.stick,row,this.extraReady);
         } else {
             p.box(0,-bleed,W,h+bleed,0,'#255b45');
             const progress = this.base.state === 'loading' && this.progress !== undefined ? ' ' + this.progress + '%' : '';
@@ -147,7 +148,7 @@ export class FarmScreen {
             p.box(x,82,width,37,18,'#0a513f');
             p.text(text,x+width/2,100,23,'#fff6cc',true,'center',width-8);
         }
-        drawTabs(shared,{page:'farm',extra:this.viewport.extra,row,hasFarm:true});
+        drawTabs(shared,{page:'farm',extra:this.viewport.extra,row,hasFarm:true,buildReady:this.game.blueprint!==undefined});
         this.upgrades?.render(p,this.game,h,bleed);
     }
 
