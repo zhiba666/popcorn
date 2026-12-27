@@ -9,6 +9,7 @@ import { dayOrders } from '../cocos/assets/scripts/orders/OrderProgress';
 
 function built() {
     const g = new Game();
+    g.farm.fields[0].open = true;
     ok(g.build(0) && g.build(2));
     return g;
 }
@@ -23,6 +24,8 @@ test('a new game needs both free machines before its first delivery', () => {
     equal(g.blueprint, 0);
     ok(g.freeBuild);
     ok(!g.canSupply(order) && !g.prepareTicket(order));
+    ok(!g.build(0));
+    g.farm.fields[0].open = true;
     ok(!g.build(2) && g.build(0));
     equal(g.board[center], null);
     equal(g.blueprint, 2);
@@ -33,7 +36,7 @@ test('a new game needs both free machines before its first delivery', () => {
     ok(!g.freeBuild && !g.build(2));
     equal(g.fire(center), -1);
     ok(g.canSupply(order) && !g.ready(order));
-    equal(g.reward().blueprint, 1);
+    equal(g.reward().blueprint, null);
     ok(!g.build(3));
     deepStrictEqual(g.supplies, [0, 0, 10, 0, 0, 0, 0, 0, 0, 0]);
 });
@@ -47,6 +50,17 @@ test('blueprints appear after confirmation and wait for one free dispenser slot'
     equal(g.blueprint, undefined);
     ok(!g.build(3));
     ok(g.confirmDay());
+    equal(g.day, 2);
+    equal(g.blueprint, undefined);
+    equal(g.reward().blueprint, 1);
+    ok(!g.build(3));
+    equal(g.coins, 120);
+    equal(g.genes, 10);
+    for (const ticket of g.current()) {
+        ok(g.canSupply(ticket) && g.prepareTicket(ticket) && g.deliver(ticket));
+    }
+    ok(g.confirmDay());
+    equal(g.day, 3);
     equal(g.blueprint, 3);
     ok(!g.freeBuild);
     const caramel = g.current().find(o => o.needs[0].product === 1)!;
@@ -66,8 +80,8 @@ test('blueprints appear after confirmation and wait for one free dispenser slot'
     ok(!g.build(3) && !g.build(4));
     ok(g.canSupply(caramel) && !g.ready(caramel));
     equal(g.cash, cash);
-    equal(g.coins, 120);
-    equal(g.genes, 10);
+    equal(g.coins, 960);
+    equal(g.genes, 20);
 });
 
 test('the current demand lists only unserved orders without reserving stock', () => {
@@ -90,7 +104,7 @@ test('the current demand lists only unserved orders without reserving stock', ()
 
 test('only built products and usable board pieces count toward an order', () => {
     const g = built();
-    const order = dayOrders(2).find(o => o.needs[0].product === 1)!;
+    const order = dayOrders(3).find(o => o.needs[0].product === 1)!;
     g.board[16] = { kind: 'goods', product: 1, level: 12 };
     equal(planOrder(g, order).state, '未完成');
     ok(!g.deliver(order));

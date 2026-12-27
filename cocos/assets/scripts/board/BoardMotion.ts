@@ -1,10 +1,18 @@
-import { holdInterval } from '../Config';
+import { columns, holdInterval } from '../Config';
 import type { Item } from '../Game';
+import { boardGoodsSize } from '../Paint';
+import { W } from '../Viewport';
 
-// Shared by the board frame, moving pieces and inverse touch mapping.
-export const tileTop = 355;
-export const cx = (i: number) => 375 + ((i % 7) - 3) * 92;
-export const cy = (i: number) => tileTop + 46 + Math.floor(i / 7) * 92;
+// Grow up from the lower edge. Touch, flight paths, and the frame share this grid.
+export const tileSize = 96, rows = 9;
+export const boardWidth = columns * tileSize, boardHeight = rows * tileSize;
+export const tileLeft = (W - boardWidth) / 2, tileTop = 1183 - boardHeight;
+export const cx = (i: number) => tileLeft + (i % columns + .5) * tileSize;
+export const cy = (i: number) => tileTop + (Math.floor(i / columns) + .5) * tileSize;
+export function cellAt(x: number, y: number) {
+    const c = Math.floor((x - tileLeft) / tileSize), r = Math.floor((y - tileTop) / tileSize);
+    return c < 0 || c >= columns || r < 0 || r >= rows ? -1 : r * columns + c;
+}
 export const flightTime = 0.15;
 export const mergeContact = .075;
 
@@ -145,8 +153,8 @@ export class BoardMotion {
                 return at;
             },
         });
-        // The food sprite sits six units above its pose. Start at the brass spout, or at the chest lid.
-        const outletX = dispenser ? x - 5 : x, outletY = dispenser ? y + 15 : y - 8;
+        // Launch from the brass spout or the chest lid.
+        const outletX = dispenser ? x - 5 : x, outletY = dispenser ? y + 9 : y - 14;
         this.active.set(goods, {
             start: now, duration: flightTime + settle,
             at(age) {
@@ -176,7 +184,7 @@ export class BoardMotion {
                     // A quick release may happen before the hover animation has raised the piece.
                     const arc = Math.max(0, from.y - y + 53) * .6 * Math.sin(Math.PI * t);
                     return { ...pose(x, y), incoming: { item: goods, x: mix(from.x, x, easeOut(t)),
-                        y: mix(from.y - 6, y - 12, t * t) - arc, size: 78 * from.sx * (1 - t * t) } };
+                        y: mix(from.y, y - 12, t * t) - arc, size: boardGoodsSize(goods.level) * from.sx * (1 - t * t) } };
                 }
                 const bounce = spring((age - .13) / .16);
                 return pose(x, y + 4 * bounce, 1 + .09 * bounce, 1 - .12 * bounce);

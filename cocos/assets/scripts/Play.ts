@@ -1,6 +1,6 @@
 import { Game } from './Game';
 import type { Item, Order, Preset } from './Game';
-import { attracted, BoardMotion, cx, cy, flightTime, HeldMotion, mergeContact, pose, tileTop } from './board/BoardMotion';
+import { attracted, BoardMotion, cellAt, cx, cy, flightTime, HeldMotion, mergeContact, pose } from './board/BoardMotion';
 import type { Pose } from './board/BoardMotion';
 import { BoardFeedback } from './board/BoardFeedback';
 import { drawNotice, drawSelection, selectionY } from './board/BoardHints';
@@ -27,7 +27,8 @@ import { drawWarehouse } from './ui/WarehouseDialog';
 
 type Modal = 'calendar' | 'demand' | 'chain' | 'settlement' | 'warehouse' | 'config' | 'restart' | '';
 type Rect = { x: number; y: number; w: number; h: number };
-type Area = Rect & { control?: 'close' } & ({ run: () => void } | { slide: (x: number) => void });
+type Area = Rect & { control?: 'close'; machine?: number } & ({ run: () => void } | { slide: (x: number) => void });
+const boostInterval = .2;
 type Touch = {
     x: number;
     y: number;
@@ -254,7 +255,22 @@ export class Play {
         if (this.untilSave <= 0) this.save();
         const t = this.touch;
         const frameEnd = this.time + 1e-9; // Allow for rounding when summing frame times.
-        if (t && !t.drag && frameEnd >= t.next && this.g.board[t.from]?.kind === 'source') {
+        if (t?.hit?.machine !== undefined) {
+            if (!this.inWorkshop || pendingArt) this.cancel();
+            else if (!t.scrolled && frameEnd >= t.next) {
+                // The held machine survives redraws. Timestamp each release at the
+                // current tick so a parcel still traverses its whole chute.
+                const id = t.hit.machine;
+                if (this.packing.boost(f, id, this.time)) {
+                    this.floor.motion.tap(id);
+                    this.cue('boost');
+                    this.persist();
+                } else if (!t.repeat) this.cue('denied');
+                // Even an idle or blocked machine consumes the long press.
+                t.repeat = true;
+                t.next = (frameEnd >= t.next + boostInterval ? this.time : t.next) + boostInterval;
+            }
+        } else if (t && !t.drag && frameEnd >= t.next && this.g.board[t.from]?.kind === 'source') {
             t.repeat = true;
             // Carry small frame delays forward, but skip missed shots after a stall.
             if (!this.fire(t.from, t)) t.next = Infinity;
@@ -278,9 +294,7 @@ export class Play {
         this.motion.advance(this.time);
     }
     private cell(x: number, y: number) {
-        const c = Math.floor((x - 53) / 92),
-            r = Math.floor((this.boardY(y) - tileTop) / 92);
-        return c < 0 || c >= 7 || r < 0 || r >= 9 ? -1 : r * 7 + c;
+        return cellAt(x, this.boardY(y));
     }
     private get browsingOrders() {
         return !this.modal && this.page === 'board' && !!this.plans.length;
@@ -352,6 +366,9 @@ export class Play {
         }
         if (t.onFloor && this.inWorkshop) {
             const dx = x - t.x, dy = this.sceneY(y - t.y);
+            // Leaving the housing cancels both actions, even if the finger
+            // returns before moving far enough to pan.
+            if (t.hit?.machine !== undefined && !inside(t.hit, x, y)) t.hit = undefined;
             if (t.scrolled || Math.hypot(dx, dy) > 10) {
                 t.scrolled = true;
                 t.x = x;
@@ -417,7 +434,7 @@ export class Play {
         if (t.stripStart !== undefined) this.strip.snap();
         this.touch = undefined;
         this.dirty = true;
-        if (t.repeat || t.scrolled) return;
+        if (t.repeat || t.scrolled || (t.hit?.machine !== undefined && !this.inWorkshop)) return;
         if (t.hit) {
             if ('run' in t.hit && inside(t.hit, x, y)) {
                 this.areas = [];
@@ -507,7 +524,6 @@ export class Play {
         if (j < 0) {
             const source = this.g.board[i];
             if (!this.g.board.includes(null)) { this.cue('denied'); this.notify('棋盘已满'); }
-            else if (source?.kind === 'source' && !hold) this.machine(source.product + 2);
             else this.notify('库存不足');
             if (source && this.page === 'board' && !this.modal) this.motion.respond(source, i, this.time, 'blocked');
             this.dirty = true;
@@ -675,6 +691,7 @@ export class Play {
         const g = this.g;
         this.floor.draw(this.p, g, this.time, this.floorBottom, this.packing, {
             hit: this.hit,
+            machine: (machine, x, y, w, h, run) => this.areas.push({ ...this.hitRect(x, y, w, h), run, machine }),
             closePressed: this.closePressed,
             slide: (x, y, w, h, slide) => this.areas.push({ ...this.hitRect(x, y, w, h), slide }),
             cue: (event, variant) => this.cue(event, variant),

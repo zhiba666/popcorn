@@ -1,8 +1,8 @@
 import { crops } from '../Config';
-import { atMillIntake, atMillOutlet, fields, depth, distance, layout, nearMachine, nearPlants, onRoad, plantPosition, walkable } from './FarmMap';
-import type { Machine, Spot } from './FarmMap';
+import { fields, depth, distance, layout, withinReach, nearPlants, onRoad, plantPosition, walkable } from './FarmMap';
+import type { Machine, Shelf, Spot } from './FarmMap';
 import { construction, harvest, hitPower, newSkills, playerValues, startingCoins, startingCash, spendableCash, trainingOptions,
-    workerSpeed, workerValues, option, loadingValues, loadingPrices } from './FarmGrowth';
+    workerHitPower, workerSpeed, workerValues, option, loadingValues, loadingPrices } from './FarmGrowth';
 import type { PlayerKey, Skills, Option } from './FarmGrowth';
 import { FarmLine, lineValues } from './FarmLine';
 
@@ -10,6 +10,7 @@ export { clamp, depth, distance } from './FarmMap';
 export type { Spot } from './FarmMap';
 
 export const gateRadius=86, ringDepth=.77, flightSeconds=.58, pickupSeconds=.34;
+export const cashFlightSeconds=.3, cargoFlightSeconds=.34;
 export const playerCapacity=playerValues.bag[0];
 const stationSeconds=1.5, roadMultiplier=1.5;
 export const workerStep=.25, handoffSeconds=.35;
@@ -18,21 +19,49 @@ export const harvestKinds = ['corn','milk','cane','berry','rice','nut','wheat','
 // staples move to the first two warehouse slots, followed by the six flavours.
 export const farmToSupply = [0,2,3,4,1,5,6,7];
 export type HarvestKind = typeof harvestKinds[number];
-type Action = typeof layout.fields[number]['stations'][number]['action'] | 'loader';
+type Action = typeof layout.fields[number]['stations'][number]['action'] | 'office' | 'worker' | 'loader';
 export type FarmStation = Spot & { area:number; action:Action; radius:number };
-export const loaderStation:FarmStation={...layout.loader,area:0,action:'loader',radius:78};
-export const dock={...layout.dispatch,radius:112};
+export const officeStation:FarmStation={...layout.office,area:0,action:'office',radius:78};
+// Contracts share the office entrance, but deposits belong to the selected team.
+export const loaderStation:FarmStation={...officeStation,action:'loader'};
+export const workerStations:FarmStation[]=fields.map(({area})=>({...officeStation,area,action:'worker'}));
+function entrance(s:FarmStation) {
+    return s===loaderStation||s===workerStations[s.area]?officeStation:s;
+}
+export const dock={...layout.dispatch,radius:112,kind:'dispatch' as const};
 function inRing(p:Spot,ring:Spot & {radius:number}) {
     return Math.hypot(p.x-ring.x,(p.y-ring.y)/ringDepth)<=ring.radius;
 }
 export type Wallet={coins:number; cash:number};
 type Snapshot=ReturnType<Farm['snapshot']>;
 type Dwell={station:FarmStation;elapsed:number;seconds:number};
+type Funding=Dwell & {amount:number;paid:number;bundle:number};
 type Delivery={machine:Machine;elapsed:number;seconds:number;amount:number;sent:number};
+type Parcel={area:number;amount:number;arrival:number};
+type Cargo={target:Shelf|typeof dock;elapsed:number;next:number;parcels:Parcel[]};
+type BeforeLanding=(remaining:number)=>void;
 
 export function unloadSeconds(amount:number) {
     return amount<=10 ? .6 : amount<=30 ? .6+(amount-10)/50 :
         amount<=60?1+(amount-30)/60:Math.min(2,1.5+(amount-60)/80);
+}
+
+// A parcel changes owner on landing. Large loads share a bounded number of
+// arcs, with a separate parcel at every product boundary to preserve FIFO.
+function cargoPlan(target:Cargo['target'],goods:number[],space:number,output:number):Cargo|undefined {
+    const pickup=target.kind==='shelf';
+    const total=pickup?Math.min(space,output):goods.reduce((a,b)=>a+b,0);
+    if(!total)return;
+    const seconds=total===1?.45:unloadSeconds(total);
+    const size=Math.ceil(total/(1+Math.floor((seconds-.4)/.1+1e-8)));
+    const parcels:Parcel[]=[];
+    const add=(area:number,n:number)=>{
+        for(;n>0;n-=size)parcels.push({area,amount:Math.min(n,size),arrival:0});
+    };
+    if(pickup)add(target.area,total);
+    else goods.forEach((qty,i)=>add(i,qty));
+    parcels.forEach((parcel,i)=>parcel.arrival=parcels.length===1?seconds:.4+(seconds-.4)*i/(parcels.length-1));
+    return {target,elapsed:0,next:0,parcels};
 }
 
 export const plots=fields.map(({area,plot,name,units})=>({
@@ -43,37 +72,27 @@ export type Worker=Spot & {bag:number;cursor:number;right:boolean;returning:bool
 export type Plant=Spot & {readyAt:number;cycle:number;ground:number;damage:number;hitAt:number};
 export type Field={
     plot:typeof plots[number]; gate:Spot; stations:FarmStation[]; plants:Plant[];
-    open:boolean; canUnlock:()=>boolean; gathered:number; workers:Worker[]; training:Skills; line:FarmLine;
+    open:boolean; canBuild:()=>boolean; canUnlock:()=>boolean;
+    gathered:number; workers:Worker[]; training:Skills; line:FarmLine;
 };
 export type Reward=Spot & {area:number;age:number;angle:number;pickupOnly?:boolean;pile?:number;amount?:number};
 
-function createField(plot:Field['plot'],area:number,canUnlock:()=>boolean):Field {
+function createField(plot:Field['plot'],area:number,available:()=>boolean):Field {
     const scene=layout.fields[area];
     const plants=Array.from({length:plot.rows*plot.cols},(_,j)=>{
         return {...plantPosition(area,j),
             readyAt:0,cycle:plot.grow,ground:0,damage:0,hitAt:0};
     });
     return {plot,gate:scene.gate,stations:scene.stations.map(s=>({...s,area})),plants,
-        open:area===0,canUnlock,gathered:0,workers:[],training:newSkills(),line:new FarmLine(area)};
-}
-
-// Only upgrades local to this field count. Player skills and shared
-// product genes progress independently of farm expansion.
-const workerKeys=Object.keys(workerValues) as PlayerKey[];
-export function fieldUpgrade({line,workers,training}:Field):'mill'|'worker'|undefined {
-    if(!line.mill)return 'mill';
-    if(workers.length<construction.worker.length)return 'worker';
-    for(const key of workerKeys)if(training[key]<workerValues[key].length-1)return 'worker';
-    return line.nextUpgrade;
+        open:false,gathered:0,workers:[],training:newSkills(),line:new FarmLine(area),
+        canBuild(){return !this.line.mill && available()},
+        canUnlock(){return !this.open && this.line.mill && available()}};
 }
 
 export function stationVisible(f:Field,action:Action) {
-    if(action==='unlock')return !f.open && f.canUnlock();
-    if(!f.open)return false;
-    switch(action) {
-        case 'mill': return true;
-        case 'worker': case 'loader': return f.line.mill;
-    }
+    if(action==='unlock')return f.canUnlock();
+    if(action==='mill' && f.canBuild())return true;
+    return f.open && f.line.mill;
 }
 
 export function insidePlot(plot:Field['plot'],x:number,y:number) {
@@ -108,10 +127,8 @@ const counts=()=>crops.map(()=>0);
 const count=(x:number)=>Number.isSafeInteger(x)&&x>=0;
 
 export class Farm {
-    readonly fields:Field[]=plots.map((p,i)=>createField(p,i,()=>{
-        const previous=this.fields[i-1];
-        return !!previous?.open && !fieldUpgrade(previous);
-    }));
+    // Each area has two distinct visits: build its mill, then open its land.
+    readonly fields:Field[]=plots.map((p,i)=>createField(p,i,()=>i===0||this.fields[i-1].open));
     readonly player={...layout.spawn};
     readonly skills=newSkills();
     readonly rewards:Reward[]=[];
@@ -143,33 +160,40 @@ export class Farm {
     lastCatch = -Infinity;
     facing: 'front'|'back'|'left'|'right'='front';
     dwell?: Dwell;
+    funding?: Funding;
+    cargo?: Cargo;
+    private readonly deposits=new Map<FarmStation,number>();
+    private finished?:FarmStation;
     private delivery?: Delivery;
     get pack(){return this.bags.reduce((a,b,i)=>a+b+this.goods[i],0)}
     get capacity() {return playerValues.bag[this.skills.bag]}
     private toolArea=0;
     get toolKind() { return harvestKinds[this.toolArea]; }
-    get reach() { return playerValues.reach[this.skills.reach]; }
+    get reach() { return harvest.reach; }
     get pickupReach() { return harvest.pickup; }
     get bladeAngle() { return this.heading + 1.31 * Math.sin(this.swing); }
     get station() {
-        if(this.fields[0].line.mill&&inRing(this.player,loaderStation))return loaderStation;
+        if(stationVisible(this.fields[0],'office')&&inRing(this.player,officeStation))return officeStation;
         for(const field of this.fields)for(const s of field.stations) {
             if(inRing(this.player,s) && stationVisible(field,s.action))return s;
         }
     }
     private get interaction() {
+        if(this.atDock)return dock;
         const station=this.station;
         if(station)return station;
         for(const f of this.fields) {
             if(!f.open||!f.line.mill)continue;
-            const {mill}=layout.fields[f.plot.area];
-            if(nearMachine(this.player,mill))return mill;
+            const {mill,shelf}=layout.fields[f.plot.area];
+            // In the gap, deliver the matching crop first to free bag space.
+            if(this.bags[mill.area]&&withinReach(this.player,mill))return mill;
+            if(withinReach(this.player,shelf))return shelf;
         }
     }
     get staffed() {return this.fields.some(f=>f.workers.length>0)}
     stop() {this.moving=false;this.toolTime=0}
 
-    price({area,action}:FarmStation) {
+    cost({area,action}:FarmStation) {
         const f=this.fields[area];
         if(!f||!stationVisible(f,action))return;
         switch(action) {
@@ -178,6 +202,12 @@ export class Farm {
             case 'mill':return f.line.mill?undefined:construction.mill;
             case 'loader':return this.loader?undefined:construction.loader;
         }
+    }
+
+    paid(s:FarmStation) {return this.deposits.get(s)??0}
+    price(s:FarmStation) {
+        const cost=this.cost(s);
+        return cost===undefined?undefined:cost-this.paid(s);
     }
 
     options({area,action}:FarmStation):Option[] {
@@ -191,12 +221,15 @@ export class Farm {
         }
     }
     private pay(cost?:number,building?:FarmStation) {
-        if(!cost||spendableCash(this.cash,this.fields[0].line,building)<cost)return false;
+        if(cost===undefined||spendableCash(this.cash,this.fields[0].line,building)<cost)return false;
         this.wallet.cash-=cost;
         return true;
     }
     purchase(s:FarmStation) {
-        if(this.station!==s||!this.pay(this.price(s),s))return false;
+        if(this.station!==entrance(s)||!this.pay(this.price(s),s))return false;
+        this.deposits.delete(s);
+        this.funding=undefined;
+        this.finished=entrance(s);
         const f=this.fields[s.area];
         switch(s.action) {
             case 'unlock': f.open=true; break;
@@ -206,9 +239,49 @@ export class Farm {
         }
         return true;
     }
+
+    // Menu hires start only after the player selects Hire. Walking up to the
+    // speed or training drawer must never commit money to another employee.
+    startFunding(s:FarmStation) {
+        if(this.station!==entrance(s)||this.funding)return false;
+        const total=this.cost(s);
+        if(!total)return false;
+        const amount=Math.min(total-this.paid(s),spendableCash(this.cash,this.fields[0].line,s));
+        if(!amount)return false;
+        this.finished=undefined;
+        this.dwell=undefined;
+        const seconds=cashFlightSeconds+(stationSeconds-cashFlightSeconds)*amount/total;
+        // Limit the visible stream to about one note per 60 ms. Each note
+        // counts as a whole bundle, even at the most expensive field.
+        const bundle=Math.max(1,Math.round(total*.06/(stationSeconds-cashFlightSeconds)));
+        this.funding={station:s,elapsed:0,seconds,amount,paid:0,bundle};
+        return true;
+    }
+
+    private fund(s:FarmStation,dt:number) {
+        if(!this.funding&&!this.startFunding(s))return;
+        const v=this.funding!;
+        v.elapsed+=dt;
+        const t=(v.elapsed-cashFlightSeconds)/(v.seconds-cashFlightSeconds);
+        if(t<=0)return;
+        const due=v.elapsed+1e-8>=v.seconds?v.amount:
+            v.amount-Math.ceil((v.amount*(1-t)-1e-8)/v.bundle)*v.bundle;
+        if(due<=v.paid)return;
+        const amount=Math.min(due-v.paid,spendableCash(this.cash,this.fields[0].line,s));
+        if(amount){
+            this.wallet.cash-=amount;
+            this.deposits.set(s,this.paid(s)+amount);
+            v.paid+=amount;
+        }
+        if(v.paid===v.amount||!amount){
+            this.funding=undefined;
+            if(this.price(s)===0)return s;
+            if(entrance(s)===officeStation)this.finished=officeStation;
+        }
+    }
     upgrade(s:FarmStation,key:string) {
         const item=this.options(s).find(o=>o.key===key);
-        if(this.station!==s||!item||item.level>=item.max||!this.pay(item.cost))return false;
+        if(this.station!==entrance(s)||!item||item.level>=item.max||!this.pay(item.cost))return false;
         const f=this.fields[s.area];
         if(s.action==='loader')this.loadLevel++;
         else if(s.action==='worker')f.training[key as PlayerKey]++;
@@ -240,14 +313,16 @@ export class Farm {
         this.interruptDwell();
         this.dwell=undefined;
         this.rewards.length=0;
-        this.player.x=f.gate.x;
+        this.player.x=f.gate.x+155;
         this.player.y=f.gate.y+(area<4?105:-105);
-        if(!this.canWalk(this.player.x,this.player.y))this.player.y=f.gate.y;
+        if(!this.canWalk(this.player.x,this.player.y))Object.assign(this.player,f.gate);
         return true;
     }
 
     interruptDwell() {
         this.delivery=undefined;
+        this.cargo=undefined;
+        this.funding=undefined;
         if(this.dwell && this.dwell.elapsed<this.dwell.seconds)this.dwell=undefined;
     }
     private refreshBag() {
@@ -256,10 +331,10 @@ export class Farm {
         this.packArea=Math.max(0,(this.packProcessed?this.goods:this.bags).findIndex(Boolean));
     }
 
-    private transfer(machine:Machine,dt:number) {
+    private feedMill(machine:Machine,dt:number) {
         const {area}=machine, line=this.fields[area].line;
         const cargo=this.bags;
-        if(cargo[area]&&atMillIntake(this.player,machine)){
+        if(cargo[area]){
             const amount=cargo[area];
             const visit=this.delivery ??= {machine,elapsed:0,seconds:unloadSeconds(amount),amount,sent:0};
             visit.elapsed+=dt;
@@ -275,21 +350,66 @@ export class Farm {
             if(!done)return;
             this.delivery=undefined;
         }
-        if(!line.output||!atMillOutlet(this.player,machine))return;
-        const n=Math.min(line.output,this.capacity-this.pack);
-        if(!n)return;
-        line.output-=n;
-        this.goods[area]+=n;
-        this.packProcessed=true;
-        this.packArea=area;
     }
 
-    private stay(target:FarmStation|Machine|undefined,dt:number) {
+    private transfer(target:Cargo['target'],dt:number,beforeLanding?:BeforeLanding) {
+        if(!this.cargo){
+            const output=target.kind==='shelf'?this.fields[target.area].line.output:0;
+            this.cargo=cargoPlan(target,this.goods,this.capacity-this.pack,output);
+        }
+        const visit=this.cargo;
+        if(!visit)return;
+        visit.elapsed+=dt;
+        while(visit.next<visit.parcels.length){
+            const {area,amount,arrival}=visit.parcels[visit.next];
+            if(visit.elapsed+1e-8<arrival)break;
+            visit.next++;
+            // Advance both machines and loaders up to this landing before
+            // freeing shelf space or making the new stock available to ship.
+            beforeLanding?.(Math.max(0,visit.elapsed-arrival));
+            if(target.kind==='shelf'){
+                const line=this.fields[area].line;
+                const n=Math.min(amount,line.output,this.capacity-this.pack);
+                if(!n)continue;
+                line.output-=n;
+                this.goods[area]+=n;
+                this.packProcessed=true;
+                this.packArea=area;
+            }else{
+                const qty=Math.min(amount,this.goods[area]);
+                if(!qty)continue;
+                const last=this.queue[this.queue.length-1];
+                if(last?.area===area)last.qty+=qty;
+                else this.queue.push({area,qty});
+                this.pending[area]+=qty;
+                this.goods[area]-=qty;
+                this.refreshBag();
+            }
+        }
+        if(visit.next===visit.parcels.length)this.cargo=undefined;
+    }
+
+    private stay(target:FarmStation|Machine|Shelf|typeof dock|undefined,dt:number,beforeLanding?:BeforeLanding) {
         if(target!==this.dwell?.station)this.dwell=undefined;
+        if(this.funding&&target!==entrance(this.funding.station))this.funding=undefined;
+        if(target!==this.finished)this.finished=undefined;
         if(target!==this.delivery?.machine)this.delivery=undefined;
-        if(!target)return;
+        if(target!==this.cargo?.target)this.cargo=undefined;
+        if(!target||this.finished===target)return;
         if('kind' in target){
-            this.transfer(target,dt);
+            if(target.kind==='mill'){
+                this.cargo=undefined;
+                this.feedMill(target,dt);
+            }else{
+                this.delivery=undefined;
+                this.transfer(target,dt,beforeLanding);
+            }
+            return;
+        }
+        if(this.funding)return this.fund(this.funding.station,dt);
+        if(this.cost(target)&&!this.options(target).length){
+            // Do not buy a building just by running across its pad.
+            if(!this.moving&&dt>0)return this.fund(target,dt);
             return;
         }
         const visit=this.dwell ??= {station:target,elapsed:0,seconds:stationSeconds};
@@ -299,22 +419,6 @@ export class Farm {
             visit.elapsed=visit.seconds;
             return target;
         }
-    }
-
-    // Crossing the dock leaves finished goods in delivery order. Only the
-    // player can do this, and raw ingredients stay in the backpack.
-    private dropOff() {
-        if(!this.atDock)return;
-        for(let area=0;area<this.goods.length;area++){
-            const qty=this.goods[area];
-            if(!qty)continue;
-            const last=this.queue[this.queue.length-1];
-            if(last?.area===area)last.qty+=qty;
-            else this.queue.push({area,qty});
-            this.pending[area]+=qty;
-            this.goods[area]=0;
-        }
-        this.refreshBag();
     }
 
     private loadRate(active:boolean) {
@@ -405,7 +509,7 @@ export class Farm {
             }
             left=walk(w,a,left,speed,f.plot);
             if(!left)return;
-            const reach=workerValues.reach[levels.reach], pickup=harvest.workerPickup;
+            const reach=harvest.workerReach, pickup=harvest.workerPickup;
             const cut=a.readyAt<=this.clock+1e-8;
             if(cut&&!a.ground){
                 const wait=w.actionTime||harvest.workerBeat*100/workerValues.swing[levels.swing];
@@ -415,7 +519,7 @@ export class Farm {
                 left-=wait;
             }
             const strike=cut&&!a.ground;
-            const power=hitPower(levels.swing);
+            const power=workerHitPower(levels.swing);
             this.near(f,w,Math.max(reach,pickup),(b,d2,j)=>{
                 if(j<first||j>=end)return;
                 if(strike&&d2<=reach*reach)this.hit(f,b,power);
@@ -467,7 +571,7 @@ export class Farm {
         while(this.rewards[0]?.age>=flightSeconds)this.rewards.shift();
     }
 
-    control(dt:number,dx=0,dy=0) {
+    control(dt:number,dx=0,dy=0,beforeLanding?:BeforeLanding) {
         this.advanceRewards(dt);
         let hit=false,harvested=false,target=this.interaction,held=dx||dy?0:dt;
         for(let left=Math.min(dt,.25);left>1e-8;left-=1/60){
@@ -487,8 +591,7 @@ export class Farm {
                 target=next;
             }
         }
-        if(this.goods.some(Boolean))this.dropOff();
-        return {hit,harvested,completed:this.stay(target,held)};
+        return {hit,harvested,completed:this.stay(target,held,beforeLanding)};
     }
     canWalk(x:number,y:number) {
         return walkable(x,y,this.fields)&&!this.fields.some(f=>!f.open&&insidePlot(f.plot,x,y));
@@ -519,7 +622,7 @@ export class Farm {
     private visitPlants(f:Field):'hit'|'harvest'|undefined {
         const i=f.plot.area, reach=this.reach, pickup=this.pickupReach;
         const strike=this.hitWait<=1e-8, power=hitPower(this.skills.swing);
-        let space=f.line.mill?this.capacity-this.pack:0, harvested=false, swung=false;
+        let space=this.capacity-this.pack, harvested=false, swung=false;
         if(!strike&&!space)return;
         this.near(f,this.player,Math.max(reach,pickup),(a,d2)=>{
             let fresh=false;
@@ -551,6 +654,7 @@ export class Farm {
         return {player:{...this.player},clock:this.clock,skills:{...this.skills},hitWait:this.hitWait,
             bags:this.bags.slice(),goods:this.goods.slice(),incoming:this.incoming.slice(),
             loader:this.loader,loadLevel:this.loadLevel,loadProgress:this.loadProgress,
+            ...(this.deposits.size?{deposits:Array.from(this.deposits,([s,paid])=>({area:s.area,action:s.action,paid}))}:{}),
             queue:this.queue.map(b=>({...b})),shipped:this.shipped.slice(),
             packArea:this.packArea,packProcessed:this.packProcessed,
             fields:this.fields.map(f=>({open:f.open,gathered:f.gathered,workers:f.workers.map(w=>({...w})),
@@ -599,14 +703,15 @@ export class Farm {
         farm.refreshBag();
         for(const [i,f] of farm.fields.entries()){
             const d=state.fields[i];
-            if(typeof d.open!=='boolean'||(!i&&!d.open)||(i&&d.open&&!farm.fields[i-1].open)||
+            if(typeof d.open!=='boolean'||(i&&(d.open||d.line.mill)&&!farm.fields[i-1].open)||
                 !count(d.gathered)||!Array.isArray(d.workers)||d.workers.length>construction.worker.length)
                 throw Error('田地存档异常');
             f.open=d.open;
             f.gathered=d.gathered;
             f.line=FarmLine.load(d.line,i);
             train(f.training,d.training,workerValues);
-            if((!f.open&&f.line.mill)||(!f.line.mill&&(d.workers.length||farm.bags[i]||
+            if((!f.open&&(farm.bags[i]||f.gathered||f.line.input||f.line.output||f.line.priceLevel||f.line.millLevel))||
+                ((!f.open||!f.line.mill)&&(d.workers.length||
                 farm.goods[i]||farm.pending[i]||farm.shipped[i]||(!i&&(farm.loader||farm.loadLevel))))||
                 farm.incoming[farmToSupply[i]]>farm.shipped[i]||
                 (!d.workers.length&&Object.values(f.training).some(Boolean)))throw Error('农庄设施异常');
@@ -629,6 +734,17 @@ export class Farm {
                 a.damage=d.damage[j];
                 a.hitAt=d.hitAt[j];
             });
+        }
+        if(state.deposits!==undefined){
+            if(!Array.isArray(state.deposits))throw Error('解锁进度异常');
+            for(const {area,action,paid} of state.deposits){
+                const s=action==='worker'?workerStations[area]:
+                    action==='loader'&&area===0?loaderStation:
+                    farm.fields[area]?.stations.find(a=>a.action===action);
+                if(!count(area)||!s||!count(paid)||!paid||paid>=(farm.cost(s)??0)||farm.deposits.has(s))
+                    throw Error('解锁进度异常');
+                farm.deposits.set(s,paid);
+            }
         }
         if(!validPoint(state.player)||!farm.canWalk(state.player.x,state.player.y))
             throw Error('玩家位置异常');

@@ -34,7 +34,7 @@ export const productTint = ['#ffe0cf', '#c4f1e7', '#dbefbd', '#ffd5e3', '#e9d8fd
 
 export type Surface = 'paper' | 'gold' | 'mint' | 'berry' | 'disabled' | 'ledger' |
     'frame' | 'counter' | 'rail' | 'slot' | 'shadow';
-export type ShopPart = 'ticket' | 'clip' | 'ribbon';
+export type ShopPart = 'ticket' | 'ribbon';
 
 export interface Paint {
     image?(id: string, x: number, y: number, w: number, h: number): void;
@@ -79,6 +79,10 @@ export function machineArt(p: Paint, product: number, x: number, y: number, w: n
 export function goodsFrame(product: number, level: number) {
     return product * maxGoodsLevel + level - 1;
 }
+
+// Both sheets already gain opaque area at each tier. Allow extra growth in
+// the last two forms, whose detail can extend behind the customer portrait.
+export const boardGoodsSize = (level: number) => 88 + (level - 1) * .1 + Math.max(0, level - 10) * 2.45;
 
 // The two unflavoured factory machines follow all product-specific dispensers.
 export function baseMachineArt(p: Paint, id: number, x: number, y: number, size: number, opacity = 1) {

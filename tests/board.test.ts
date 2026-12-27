@@ -3,9 +3,9 @@ import { deepStrictEqual, equal, ok } from 'node:assert/strict';
 import { Play } from '../cocos/assets/scripts/Play';
 import { Game } from '../cocos/assets/scripts/Game';
 import { center, productTitles } from '../cocos/assets/scripts/Config';
-import { cx, cy } from '../cocos/assets/scripts/board/BoardMotion';
+import { boardHeight, boardWidth, cellAt, cx, cy, tileLeft, tileSize, tileTop } from '../cocos/assets/scripts/board/BoardMotion';
 import { orderBottom } from '../cocos/assets/scripts/orders/OrderTickets';
-import { atlas } from '../cocos/assets/scripts/Paint';
+import { atlas, boardGoodsSize } from '../cocos/assets/scripts/Paint';
 import { H, headerY, Viewport } from '../cocos/assets/scripts/Viewport';
 import { drawBoardHeader } from '../cocos/assets/scripts/ui/Navigation';
 import type { Hit } from '../cocos/assets/scripts/Ui';
@@ -15,6 +15,7 @@ import { index, recorder } from './cocosDrawing';
 // free machines have been built and the first supply of butter is available.
 function started() {
     const g = new Game();
+    g.farm.fields[0].open = true;
     ok(g.build(0) && g.build(2));
     g.supply.seed(8);
     return g;
@@ -90,6 +91,40 @@ test('header targets fit beside the host capsule and the balance still reports e
     }
 });
 
+test('the enlarged board is anchored at the bottom and all 63 tiles share their rendered and tappable edges', () => {
+    equal(tileSize, 96);
+    equal(tileTop, 319);
+    equal(tileTop + boardHeight, 1183);
+    equal(boardWidth, 7 * tileSize);
+    equal(boardHeight, 9 * tileSize);
+    const edge = tileSize / 2 - .1;
+    for (let i = 0; i < 63; i++) {
+        for (const dx of [-edge, edge]) for (const dy of [-edge, edge])
+            equal(cellAt(cx(i) + dx, cy(i) + dy), i);
+    }
+    equal(cellAt(tileLeft - .1, cy(0)), -1);
+    equal(cellAt(tileLeft + boardWidth, cy(0)), -1);
+    equal(cellAt(cx(0), tileTop - .1), -1);
+    equal(cellAt(cx(0), tileTop + boardHeight), -1);
+
+    for (const extra of [0, 288, 466]) {
+        const { play, draw, art } = board(extra, Game.preset('complete').save());
+        const corners = [0, 6, 56, 62];
+        for (const [j, cell] of corners.entries())
+            play.game.board[cell] = { kind: 'goods', product: 0, level: j + 1 };
+        draw();
+        for (const [j, cell] of corners.entries()) {
+            const x = cx(cell), y = cy(cell) + play.boardInset;
+            ok(art.sprites.some(sprite => sprite.sprite.startsWith('tile') && sprite.x === x && sprite.y === y));
+            const px = x + (j % 2 ? edge : -edge), py = (y + (j < 2 ? -edge : edge)) * H / (H + extra);
+            play.down(px, py);
+            play.up(px, py);
+            draw();
+            ok(art.labels.has((j + 1) + ' 级'));
+        }
+    }
+});
+
 test('the balance notice covers the selection row without discarding or deselecting the bottom item', () => {
     const short = new Viewport(), tall = new Viewport(), douyin = new Viewport();
     short.fit(375, 667);
@@ -120,7 +155,7 @@ test('the balance notice covers the selection row without discarding or deselect
         const notice = '123,456,789 金币';
         const y = details[1];
         ok(y - 23 >= play.boardInset + orderBottom(play.boardInset, !!view.menuRow));
-        ok(y + 26 < cy(0) + play.boardInset - 46);
+        ok(y + 26 < tileTop + play.boardInset);
         deepStrictEqual(labels.get(notice), [375, y]);
         ok(!labels.has('丢弃') && !labels.has('基因改造'));
         tap(...details);
@@ -152,7 +187,7 @@ test('the status bar between orders and tiles shows the selected product, action
         r.clear();
         play.render(r.p);
         ok(!r.labels.has('待补') && !r.labels.has('腾格'));
-        return [...r.labels].filter(([, [, y]]) => y > orderBottom(0, false) && y < cy(0) - 46)
+        return [...r.labels].filter(([, [, y]]) => y > orderBottom(0, false) && y < tileTop)
             .map(([name]) => name);
     }
     function tap(name: string) {
@@ -173,7 +208,7 @@ test('the status bar between orders and tiles shows the selected product, action
     deepStrictEqual(draw(), ['i', '黄油爆米花', '3 级', '丢弃']);
     const xs = draw().map(name => r.labels.get(name)![0]);
     deepStrictEqual(xs, xs.slice().sort((a, b) => a - b));
-    ok(!r.sprites.some(s => s.sprite.startsWith('harvest') && s.y > orderBottom(0, false) && s.y < cy(0) - 46));
+    ok(!r.sprites.some(s => s.sprite.startsWith('harvest') && s.y > orderBottom(0, false) && s.y < tileTop));
     play.down(439, 1182);
     play.up(439, 1182);
     draw();
@@ -355,7 +390,7 @@ test('six backgrounds and the machine base address the illustrated tile sheet', 
     }
 });
 
-test('goods and dispensers retain their art, locks and stock with live grade labels', () => {
+test('goods grow with grade and retain locks and stock counters without numeric corner labels', () => {
     const { play, art, draw } = board();
     const cells = [16, 17, 18, 23];
     const levels = [1, 9, 10, 12];
@@ -367,11 +402,16 @@ test('goods and dispensers retain their art, locks and stock with live grade lab
     ok(!art.images.some(name => name.startsWith('badges')));
     ok(art.images.includes('dispensers0') && art.images.includes('stockPlate0'));
     ok(art.images.some(name => name.startsWith('stockDigits')));
-    ok(art.sprites.some(s => s.sprite === 'icons3' && s.x === cx(15) - 27));
+    ok(art.sprites.some(s => s.sprite === 'icons3' && s.x === cx(15) - 33));
     ok(art.sprites.some(s => s.sprite === 'shadow' && s.width === 68 && s.x === cx(15) && s.y === cy(15) + 25));
     cells.forEach((cell, i) => {
         const sprite = 'harvest' + [0, 8, 9, 11][i];
-        ok(art.sprites.some(s => s.sprite === sprite && s.x === cx(cell) && s.y === cy(cell) - 6));
+        const frame = art.sprites.find(s => s.sprite === sprite && s.x === cx(cell) && s.y === cy(cell));
+        ok(frame);
+        equal(frame.width, boardGoodsSize(levels[i]));
+        ok(frame.width > 78 && frame.width <= tileSize);
+        if (i) ok(frame.width > boardGoodsSize(levels[i - 1]));
+        ok(!art.labels.has(String(levels[i])));
     });
     play.down(cx(23), cy(23));
     play.move(cx(17), cy(17));
@@ -379,6 +419,7 @@ test('goods and dispensers retain their art, locks and stock with live grade lab
     const lifted = art.sprites.filter(s => s.sprite === 'harvest11');
     equal(lifted.length, 1);
     ok(lifted[0].y < cy(17));
+    ok(!art.labels.has('12'));
     ok(!art.images.some(name => name.startsWith('badges')));
 });
 
@@ -442,6 +483,7 @@ test('the warehouse tile stores drags and ejects to a free tile after moving and
         const next = board(extra, saved());
         next.drag(17);
         ok(next.art.labels.has('棋盘仓库') && next.art.labels.has('1 / 5'));
+        ok(!next.art.labels.has('1'));
         next.tap('取出');
         ok(!next.art.labels.has('棋盘仓库'));
         const restored = new Game(next.saved());
@@ -596,15 +638,16 @@ test('first ticket: manual drag, no double tap, live settlement gate and a singl
         ok(next.art.labels.has('第 1 天结算'));
         const old = next.play.game;
         equal(old.fire(center), -1);
-        next.drag(center);
+        // The smaller day-one settlement places its button over the bottom of the dispenser on tall phones.
+        next.tap('dispensers0');
         equal(old.done.length, 1);
         next.tap('领取并进入第 2 天');
         equal(old.coins, 120);
         equal(old.genes, 10);
         equal(old.day, 2);
-        equal(old.blueprint, 3);
+        equal(old.blueprint, undefined);
         ok(!old.confirmDay());
-        equal(old.current().length, 3);
+        deepStrictEqual(old.current().map(t => t.needs), [3, 4, 5].map(level => [{ product: 0, level, count: 1 }]));
         const restored = new Game(next.saved());
         equal(restored.day, 2);
         equal(restored.genes, 10);
@@ -718,6 +761,7 @@ test('order products open their chain in place before construction and when read
     const { play, tap, art, draw } = board(0, new Game().save());
     const dish = art.sprites.find(s => s.sprite === 'harvest2' && s.y < 230)!;
     ok(dish);
+    ok(!art.labels.has('3'));
     play.down(dish.x, dish.y);
     play.up(dish.x, dish.y);
     draw();
@@ -727,6 +771,7 @@ test('order products open their chain in place before construction and when read
     ok(art.labels.has('1 级') && art.labels.has('12 级'));
     ok(!art.sprites.some(s => s.sprite.startsWith('harvest') && s.width > 100));
     tap('uiClose');
+    play.game.farm.fields[0].open = true;
     tap('工 厂');
     equal(play.game.blueprint, 0);
     ok(art.labels.has('免费建造'));

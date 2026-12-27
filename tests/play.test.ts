@@ -32,6 +32,7 @@ test('new main sessions enter the farm, except when a paid day still requires co
     equal(play.currentPage, 'farm');
     const g = play.game;
     play.selectPage('board');
+    g.farm.fields[0].open = true;
     ok(g.build(0) && g.build(2));
     ok(g.prepareTicket(g.current()[0]));
     draw();
@@ -49,13 +50,15 @@ test('new main sessions enter the farm, except when a paid day still requires co
     next.label('农 庄');
     equal(visits, 2);
     equal(next.play.game.day, 2);
-    equal(next.play.game.blueprint, 3);
+    equal(next.play.game.blueprint, undefined);
+    equal(next.play.game.reward().blueprint, 1);
 });
 
 test('background cancels held shots, preserves audio preferences and settles pending production once', t => {
     let now = 100000;
     t.mock.method(Date, 'now', () => now);
     const g = new Game();
+    g.farm.fields[0].open = true;
     ok(g.build(0) && g.build(2));
     g.supplies[8] = 10;
     ok(g.supply.fill(2, 10));
@@ -84,6 +87,7 @@ test('background cancels held shots, preserves audio preferences and settles pen
 test('dragging in flight, swapping, and cancelling never duplicate stock or sell a piece', () => {
     const {play, tap} = screen();
     const g = play.game;
+    g.farm.fields[0].open = true;
     ok(g.build(0) && g.build(2));
     g.supply.seed(5);
     tap(cx(center), cy(center));
@@ -133,6 +137,7 @@ test('restart cancellation and failed writes leave the current day and inventory
     equal(next.day, 1);
     equal(next.factory.totalStock, 0);
     equal(next.cash, 40);
+    ok(next.farm.fields.every(field => !field.open && !field.line.mill));
     equal(next.blueprint, 0);
 });
 

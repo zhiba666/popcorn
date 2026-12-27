@@ -2,7 +2,7 @@
   "mainBundleCompressionType": "merge_dep",
   "packages": {
     "bytedance-mini-game": {
-      "appid": "testappId",
+      "appid": "tt37a84115a9d3cbb002",
       "orientation": "portrait"
     }
   },

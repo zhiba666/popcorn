@@ -5,7 +5,7 @@ import { BoardSupply, PRODUCTS } from './BoardSupply';
 import type { FactorySave } from './workshop/Factory';
 import { Farm } from './farm/Farm';
 
-export const saveVersion = 12;
+export const saveVersion = 15;
 export const saveKey = 'popcorn-economy-v' + saveVersion;
 
 export type Save = {

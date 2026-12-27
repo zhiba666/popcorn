@@ -31,8 +31,10 @@ export function orderGold(needs: Needs): number {
 // then stagger the higher grades so the whole menu never doubles at once.
 function grades(day: number, pick: Pick): number[][] {
     if (day === 1) return [[3]];
-    if (day === 2) return [[4], [5], [4]];
-    if (day === 3) return [[4], [5], [5, 4]];
+    // Only butter is available on day two. Introduce caramel once on day
+    // three, then combine both products on the following day.
+    if (day === 2) return [[3], [4], [5]];
+    if (day === 3) return [[4], [5], [4]];
     if (day === 4) return [[4], [5], [3], [5, 4]];
     const grade = (delay: number) =>
         5 + [13, 26, 45, 72].filter(start => day >= start + delay).length;

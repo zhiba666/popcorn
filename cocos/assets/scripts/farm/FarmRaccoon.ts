@@ -1,9 +1,7 @@
 import type { SkinAtlas } from '../Decor';
 
 const page = 'raccoon';
-export const raccoonArt: SkinAtlas = {
-    raccoonPortrait: { page, rect: [4, 1004, 192, 156] },
-};
+export const raccoonArt: SkinAtlas = {};
 
 // Front, right, back, front-right, back-right. All directions share the same
 // 192px cell and boot baseline at y=184. Left-facing views mirror these frames.

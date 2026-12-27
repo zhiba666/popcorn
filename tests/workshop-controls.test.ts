@@ -1,15 +1,15 @@
-import { equal, ok } from 'node:assert/strict';
+import { deepStrictEqual, equal, ok } from 'node:assert/strict';
 import { test } from 'node:test';
 import { machineRoute } from '../cocos/assets/scripts/BoardSupply';
 import { Game } from '../cocos/assets/scripts/Game';
-import { Factory, maxSpeed } from '../cocos/assets/scripts/workshop/Factory';
-import { controlsAt, expansionSeconds, FactoryCamera, ringBayReady, screen, stations, storePlacement } from '../cocos/assets/scripts/workshop/FactoryMap';
+import { maxSpeed } from '../cocos/assets/scripts/workshop/Factory';
+import { controlsAt, expansionSeconds, screen, stations, storePlacement } from '../cocos/assets/scripts/workshop/FactoryMap';
 import { FactoryRoom } from '../cocos/assets/scripts/workshop/FactoryRoom';
 import { PackingFeedback } from '../cocos/assets/scripts/workshop/PackingFeedback';
 import { recorder } from './cocosDrawing';
 import { benchKey, benchTurn, machineModel } from '../cocos/assets/scripts/workshop/WorkshopLayout';
 
-test('panning separates the orchard from the factory while equipment, dials and gauges stay attached', () => {
+test('panning separates the orchard from the factory while equipment and gauges stay attached', () => {
     const g=Game.preset('complete'), room=new FactoryRoom(), r=recorder();
     for(let id=2;id<14;id++)ok(g.factory.fill(id,2));
     const draw=()=>{
@@ -25,12 +25,12 @@ test('panning separates the orchard from the factory while equipment, dials and 
         equal(connectors.length,12);
         const state=r.sprites.filter(s=>s.sprite==='works/badgeCorn'||s.sprite==='works/badgeRice');
         ok(state.length>=12);
+        ok(pos('settings')<0 && pos('settingsSmall')<0 && !r.labels.has('⚙'));
         const v=room.camera.view(1211,3);
         for(const st of stations(g.factory).filter(s=>s.id>=2 && s.id<14)){
             const a=controlsAt(v,st);
             ok(state.some(b=>Math.abs(b.x-a.panelX)<35 &&
               Math.abs(b.y-a.panelY-a.slope*(b.x-a.panelX))<.01));
-            ok(r.sprites.some(b=>b.sprite==='works/settingsSmall' && b.x===a.gx && b.y===a.gy));
         }
         return ['horizon','meadow','ground3',front,housing].map(key=>at(key).x);
     };
@@ -41,8 +41,24 @@ test('panning separates the orchard from the factory while equipment, dials and 
     for(const dx of [roomX,benchX,motorX])ok(Math.abs(dx-12)<.001);
 });
 
-test('inset controls keep separate finger targets and a clear boost area at every hall scale', () => {
-    const f = new Factory(), camera = new FactoryCamera();
+function machineTargets(game: Game, room: FactoryRoom) {
+    const areas: { id: number; left: number; top: number; w: number; h: number }[] = [];
+    room.draw(recorder().p, game, 0, 1211, new PackingFeedback(), {
+        hit() {}, construct() {}, feedback() {},
+        machine(id, left, top, w, h) {
+            ok(left >= 0 && top >= 94 && left + w <= 750 && top + h <= 1211);
+            areas.push({ id, left, top, w, h });
+        },
+    });
+    // Check the full movement allowance around a touch before it becomes a pan.
+    const margin = 10;
+    return (x: number, y: number) => areas.filter(a =>
+        x + margin >= a.left && x - margin <= a.left + a.w &&
+        y + margin >= a.top && y - margin <= a.top + a.h).map(a => a.id);
+}
+
+test('machine centres, stores and their signs remain distinct finger targets at every hall scale', () => {
+    const game = new Game(), room = new FactoryRoom(), f = game.factory, camera = room.camera;
     for (const [stage, count] of [3, 8, 12, 14].entries()) {
         f.expand(stage);
         for (const id of machineRoute.slice(0, count)) if (!f.state.open[id]) ok(f.build(id));
@@ -52,45 +68,35 @@ test('inset controls keep separate finger targets and a clear boost area at ever
             camera.zoomAt(1211, factor, [375, 605]);
             const v = camera.view(1211, stage);
             const sites = stations(f);
-            const gears = sites.filter(s => s.id < 18).map(s => controlsAt(v, s));
-            for (const a of gears) {
-                ok(a.touch >= 46 && a.touch > a.cog);
-                for (const b of gears) {
-                    ok(Math.abs(b.x - a.gx) > a.touch / 2 || Math.abs(b.y - a.gy) > a.touch / 2);
-                    if (a === b) continue;
-                    const gap = (a.touch + b.touch) / 2;
-                    ok(Math.abs(b.gx - a.gx) >= gap || Math.abs(b.gy - a.gy) >= gap);
-                }
+            const targets = machineTargets(game, room);
+            for (const s of sites.filter(s => s.id < 18)) {
+                const { x, y, w, bodyTop, bodyBottom } = controlsAt(v, s);
+                ok(w >= 46 && bodyBottom - bodyTop >= 46);
+                ok(bodyTop <= y - 10 && bodyBottom >= y + 10);
+                if (x >= 0 && x <= 750 && y >= 94 && y <= 1211)
+                    deepStrictEqual(targets(x, y), [s.id], 'machine ' + s.id + ' in hall ' + stage);
             }
             for (const s of sites.filter(s => s.id >= 18)) {
                 const [x, y] = screen(v, s.x, s.y);
                 const { top, cy, height } = storePlacement(v, stage, s.id);
                 ok(top < y && y < top + height);
                 ok(top < cy && cy < top + height);
-                for (const gear of gears) for (const targetY of [y,cy]) {
-                    ok(Math.abs(gear.gx-x)>gear.touch/2 || Math.abs(gear.gy-targetY)>gear.touch/2,
-                        'store and sign must remain tappable at station '+s.id);
-                }
+                for (const targetY of [y,cy])
+                    deepStrictEqual(targets(x, targetY), [], 'store and sign must remain tappable at station ' + s.id);
             }
         }
     }
 });
 
-test('the two central machines keep clear of neighbouring dials throughout the circular expansion', () => {
-    const camera=new FactoryCamera(), factory=Game.preset('complete').factory;
+test('the two central machines keep clear of neighbouring tap targets throughout the circular expansion', () => {
+    const game=Game.preset('complete'), room=new FactoryRoom(), camera=room.camera;
     camera.expand(1211,2,3);
     for(let i=0;i<=60;i++){
         const view=camera.view(1211,3), e=view.expansion;
-        const sites=stations(factory,undefined,e).filter(s=>s.id<16 &&
-            (!e || e.progress>=ringBayReady || (s.id!==7 && s.id!==13)));
-        for(const st of sites.filter(s=>s.id<2)){
-            const a=controlsAt(view,st);
-            for(const other of sites){
-                if(st===other)continue;
-                const b=controlsAt(view,other), gap=(a.touch+b.touch)/2;
-                ok(Math.abs(a.gx-b.gx)>=gap || Math.abs(a.gy-b.gy)>=gap);
-                ok(Math.abs(a.x-b.gx)>b.touch/2 || Math.abs(a.y-b.gy)>b.touch/2);
-            }
+        const targets=machineTargets(game,room);
+        for(const st of stations(game.factory,undefined,e).filter(s=>s.id<2)){
+            const {x,y}=controlsAt(view,st);
+            deepStrictEqual(targets(x,y),[st.id], 'machine '+st.id+' at frame '+i);
         }
         camera.advance(expansionSeconds/60);
     }
@@ -122,7 +128,7 @@ test('overview mounts idle indicators on the machine, preserves alerts and resto
     ok(r.labels.has('待填料'));
 });
 
-test('overview traces both shortages to the base machines and keeps the downstream icons clear of gears', () => {
+test('overview traces both shortages to the base machines and keeps the downstream icons clear of machine centres', () => {
     const game=Game.preset('complete'), room=new FactoryRoom(), r=recorder();
     const {units,supplies}=game.factory.state;
     for(const unit of units) {
@@ -149,13 +155,13 @@ test('overview traces both shortages to the base machines and keeps the downstre
     for(const key of ['works/plainPopcorn','works/plainRice'])
         equal(r.images.filter(k=>k===key).length,6);
     for(const st of sites.filter(s=>s.id<14)) {
-        const {x,y,panelY,gx,gy,cog}=controlsAt(view,st);
+        const {x,y,panelY}=controlsAt(view,st);
         const key=st.id<2?'works/badgeMissing':st.id<8?'works/plainPopcorn':'works/plainRice';
         const onBench=[6,7,9,10,11,12,13].includes(st.id);
         const mark=r.sprites.find(s=>s.sprite===key && Math.abs(s.x-x)<35 &&
             (onBench ? Math.abs(s.y-panelY)<18 : s.y<y && s.y>y-75));
         ok(mark,'missing indicator for station '+st.id);
-        ok(Math.hypot(mark.x-gx,mark.y-gy)>(mark.width+cog)/2);
+        ok(Math.hypot(mark.x-x,mark.y-y)>mark.width/2);
     }
     for(const z of [.54,.56,.54,.62]) {
         room.camera.zoomAt(1211,z/room.camera.view(1211,3).scale,[375,605]);

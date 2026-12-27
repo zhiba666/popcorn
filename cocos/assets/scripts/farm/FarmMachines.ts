@@ -40,36 +40,74 @@ export function machineIcon(p: Brush, i: number, kind: 'mill', x: number, y: num
     if (kind === 'mill') millBody(p, i, x, y, size, size);
 }
 
-// Stay on the same pad when the farmer steps onto it. Put the quantity on the
-// exposed end of the sign, opposite the farmer's body and basket.
+// Keep the amount readable when a farmer is standing in front of the label.
 function freeSide(pad: Spot, player?: Spot) {
     if (!player || player.y < pad.y - 31 || player.y > pad.y + 110 || Math.abs(player.x - pad.x) > 116) return 0;
     return player.x > pad.x ? -1 : 1;
 }
 
-function intake(p: Brush, x: number, y: number, {line}: Field, dir: number, side: number) {
+function intake(p: Brush, x: number, y: number, {line}: Field, side: number) {
     const n = balanceText(line.input, side ? 64 : 93);
     const label = (side ? '' : '原料 ') + n + (line.input < line.raw ? '/' + line.raw : '');
     sign(p, 'signTimber', x, y, 222, 64);
-    sprite(p, 'compassArrow', x - (side || 1) * 74, y - 4, 34, 34, 1, dir * Math.PI / 2);
-    p.text(label, x + (side ? side * 64 : 16), y - 6, 24, '#fff6d9', true, 'center', side ? 59 : 137);
+    p.text(label, x + side * 64, y - 6, 24, '#fff6d9', true, 'center', side ? 59 : 169);
     p.box(x - 84, y + 10, 168, 10, 5, '#361d0c');
     const w = 166 * line.millProgress;
     if (w > 0) p.box(x - 83, y + 11, w, 8, Math.min(4, w / 2), '#8bec82');
 }
 
-function outlet(p: Brush, x: number, y: number, i: number, {line}: Field, age: number, side: number) {
-    const n = line.output, full = n >= recipe.capacity;
-    const count = n + '/' + recipe.capacity;
-    sign(p, n ? 'signTeal' : 'signFaded', x, y, 212, 59);
-    if (n) {
-        const u = ease(age, 0, Math.min(.22, line.millSeconds));
-        const pop = 4 * u * (1 - u);
-        packet(p, i, x - 61 * (side || 1), y - 6 - pop * 11, 55 + pop * 8);
+// The first few bags appear individually. Thereafter each third of the rack
+// adds another bag, with the top of the pyramid reserved for full stock.
+const stacks: [number,number][][] = [
+    [[0,-19]],
+    [[-29,-19],[29,-19]],
+    [[-29,-19],[29,-19],[0,-59]],
+    [[-44,-19],[44,-19],[0,-19],[0,-59]],
+    [[-44,-19],[44,-19],[0,-19],[-22,-59],[22,-59]],
+    [[-44,-19],[44,-19],[0,-19],[-22,-59],[22,-59],[0,-99]],
+];
+function shelfStack(n: number) {
+    return stacks[n <= 2 ? n - 1 : 2 + Math.floor(3 * n / recipe.capacity)];
+}
+
+function bounce(age: number, seconds: number) {
+    const u = ease(age, 0, Math.min(.22, seconds));
+    return 4 * u * (1 - u);
+}
+
+export function topPacket({line}: Field, age: number) {
+    const pile = shelfStack(line.output);
+    const [dx,dy] = pile[pile.length - 1];
+    return { x: dx, y: dy - 15 * bounce(age, line.millSeconds) };
+}
+
+function display(p: Brush, x: number, y: number, i: number, {line,open}: Field, age: number, covered: boolean) {
+    // Use only the uninterrupted grain of the truck's top rail for the boards.
+    sprite(p, shadow, x, y + 50, 175, 36, .73);
+    for (const dx of [-52, 52]) {
+        p.box(x + dx - 11, y + 6, 22, 51, 6, '#6e2a0b');
+        p.box(x + dx - 8, y + 9, 15, 45, 4, '#ba6120');
     }
-    const prefix = side ? '' : !n ? '成品 ' : full ? '满 ' : '';
-    const dx = side ? 62 * side : n ? 26 : 0;
-    p.text(prefix + count, x + dx, y, side ? 23 : 26, full ? '#ffdc6c' : '#fff8dc', true, 'center', side ? 57 : 132);
+    p.box(x - 70, y - 41, 140, 77, 12, '#6e2a0b');
+    p.box(x - 68, y - 39, 136, 53, 10, '#ffcd59');
+    for (let row = 0; row < 3; row++)
+        p.image('truckRail', x, y - 29 + 16 * row, 128, 16, 1, 0, row === 1, undefined, [16,0,130,26]);
+    if (!open) return;
+    const n = line.output, full = n >= recipe.capacity;
+    if (n) {
+        const pile = shelfStack(n), size = pile.length > 3 ? 47 : 57;
+        sprite(p, shadow, x, y + 2, n > 1 ? 141 : 69, 23, .69);
+        for (let j = 0; j < pile.length; j++) {
+            const [dx,dy] = pile[j];
+            const pop = j === pile.length - 1 ? bounce(age, line.millSeconds) : 0;
+            packet(p, i, x + dx, y + dy - 15 * pop, size + 7 * pop);
+        }
+    }
+    const cy = y + (covered ? -153 : 30);
+    sign(p, n ? 'signTeal' : 'signFaded', x, cy, 153, 47);
+    const prefix = !n ? '成品 ' : full ? '满 ' : '';
+    p.text(prefix + n + '/' + recipe.capacity, x, cy, n ? 26 : 23,
+        full ? '#ffdc6c' : '#fff8dc', true, 'center', 113);
 }
 
 function hopper(p: Brush, x: number, y: number, i: number, {line}: Field, fed: number) {
@@ -126,10 +164,11 @@ function ghost(p: Brush, area: number, x: number, y: number) {
 
 export function machines(p: Brush, field: Field, i: number, ox: number, oy: number, t: number,
                          motion: MachineMotion = still, build?: BuildTimes, player?: Spot) {
-    const {mill: m, intake: entry, pickup} = layout.fields[i];
+    const {mill: m, intake: entry, shelf} = layout.fields[i];
     if (!field.line.mill) return ghost(p, i, m.x + ox, m.y + oy);
     if (assemble(p, 'mill', i, ox, oy, build)) return;
     mill(p, m.x + ox, m.y + oy, i, field, t, motion);
-    intake(p, entry.x + ox, entry.y + oy, field, Math.sign(m.y - entry.y), freeSide(entry, player));
-    outlet(p, pickup.x + ox, pickup.y + oy, i, field, motion.milled, freeSide(pickup, player));
+    if (field.open) intake(p, entry.x + ox, entry.y + oy, field, freeSide(entry, player));
+    const covered = !!player && player.y > shelf.y && player.y < shelf.y + 145 && Math.abs(player.x - shelf.x) < 100;
+    display(p, shelf.x + ox, shelf.y + oy, i, field, motion.milled, covered);
 }

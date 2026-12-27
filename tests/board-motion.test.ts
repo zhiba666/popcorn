@@ -1,6 +1,7 @@
 import { test } from 'node:test';
 import { deepStrictEqual, equal, ok } from 'node:assert/strict';
 import { center, columns, holdInterval, type Item } from '../cocos/assets/scripts/Config';
+import { boardGoodsSize } from '../cocos/assets/scripts/Paint';
 import { attracted, BoardMotion, cx, cy, flightTime, held, HeldMotion, mergeContact, pose } from '../cocos/assets/scripts/board/BoardMotion';
 
 const machine: Item = { kind: 'source', product: 0, level: 1 };
@@ -66,7 +67,7 @@ test('rapid chest crossings inherit the live pickup pose and can be released int
     }
     const m = new BoardMotion(), at = drag.sample(x + 34, y, .07);
     m.store(chest, goods, at, center, .07);
-    deepStrictEqual(m.sample(chest, .07)!.incoming, { item: goods, x: at.x, y: at.y - 6, size: 78 * at.sx });
+    deepStrictEqual(m.sample(chest, .07)!.incoming, { item: goods, x: at.x, y: at.y, size: boardGoodsSize(goods.level) * at.sx });
     deepStrictEqual(drag.sample(x, y, .15), held(x, y, .15, center, .1));
 });
 
@@ -122,7 +123,7 @@ test('stopping a chest cancels its incoming food and retrieval has no dispenser 
     const m = new BoardMotion(), x = cx(center), y = cy(center);
     m.store(chest, goods, held(x + 18, y, 0), center, 0);
     const entering = m.sample(chest, .07)!.incoming!;
-    ok(entering.x < x + 3 && entering.y < y - 20 && entering.size < 78);
+    ok(entering.x < x + 3 && entering.y < y - 20 && entering.size < boardGoodsSize(goods.level));
     m.stop(chest);
     ok(!m.playing);
     m.fire(chest, center, goods, center - 1, .08);

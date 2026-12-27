@@ -8,7 +8,6 @@ export const controlArt: SkinAtlas = {
     stationActive: { page, rect: [204, 4, 192, 192] },
     upgradeArrow: { page, rect: [404, 4, 192, 192] },
     rgBasket: { page, rect: [4, 204, 192, 192] },
-    areaMedal: { page, rect: [404, 204, 192, 192] },
     compassArrow: { page, rect: [4, 404, 192, 192] },
     farm35: { page, rect: [204, 404, 192, 192] },
     farm34: { page, rect: [404, 404, 192, 192] },

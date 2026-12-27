@@ -259,8 +259,19 @@ test('the first farm stays playable at the same scale before and after scenery l
     }
     const mill = farm.fields[0].stations.find(s => s.action === 'mill')!;
     Object.assign(farm.player, {x:mill.x,y:mill.y});
-    screen.tick(1.5);
-    ok(farm.fields[0].line.mill);
+    for (let i = 0; i < 15; ++i) screen.tick(.05);
+    ok(!farm.fields[0].line.mill);
+    ok(farm.cash > 20 && farm.cash < 40);
+    equal(farm.price(mill), farm.cash - 20);
+    for (let i = 0; i < 15; ++i) screen.tick(.05);
+    ok(farm.fields[0].line.mill && !farm.fields[0].open);
+    equal(farm.cash, 20);
+    Object.assign(farm.player, farm.fields[0].gate);
+    screen.tick(1.4);
+    ok(!farm.fields[0].open);
+    screen.tick(.1);
+    ok(farm.fields[0].open && farm.fields[1].canBuild());
+    equal(farm.cash, 20);
     // The top edge of the corn field keeps the hills in the same frame.
     const {x, y} = farm.fields[0].plants[0];
     Object.assign(farm.player, {x, y});
@@ -443,14 +454,17 @@ test('the board atlas preserves the stock plate and all ten digits in order', as
 
 test('all bundles can share a Cocos stage without replacing frames or sampling outside their textures', async () => {
     ok(boardArt.tray && bundleArt.resources.backdrop && !('shop4' in index));
-    for (const id of ['shop5', 'tile7', 'shade', 'sun']) ok(!(id in index), id);
+    for (const id of ['shop5', 'shop8', 'tile7', 'shade', 'sun']) ok(!(id in index), id);
     ok(!Object.keys(index).some(id => /^(fit\d+|book[012])$/.test(id)));
-    for (const id of ['shop6', 'shop7', 'shop8', 'book3']) ok(index[id], id);
+    for (const id of ['shop6', 'shop7', 'book3']) ok(index[id], id);
+    const oldClip = await sharp('cocos/assets/production/harvest.png')
+        .extract({left: 1264, top: 134, width: 204, height: 118}).extractChannel('alpha').raw().toBuffer();
+    ok(!oldClip.some(Boolean));
     for (const id of ['balance', 'bar', 'build', 'pin', 'progress', 'lit', 'tile', 'rice6-1', 'grain',
-        'm4', 'm7', 'maxed', 'icon10', 'icon15', 'barrier', 'boxes', 'warehouse'])
+        'm4', 'm7', 'maxed', 'icon10', 'icon15', 'barrier', 'boxes', 'warehouse', 'settings', 'settingsSmall'])
         ok(!('works/' + id in workshopArt), id);
     for (const id of ['vignette', 'wooden', 'card', 'socket', 'gold', 'green',
-        'settings', 'settingsSmall', 'plainPopcorn', 'plainRice', 'console'])
+        'plainPopcorn', 'plainRice', 'console'])
         equal(workshopArt['works/' + id].page, 'hud0', id);
     for (let i = 0; i < 6; i++) for (let level = 1; level <= 6; level++) {
         equal(workshopArt['works/rice' + i + '-' + level].page, 'hud0');
@@ -504,6 +518,7 @@ test('the safe area, menu and long-screen extensions have the same inverse touch
 
 function unlocked() {
     const g = new Game();
+    g.farm.fields[0].open = true;
     ok(g.build(0) && g.build(2));
     g.coins = 4_321;
     g.cash = 500_000;
@@ -613,17 +628,25 @@ test('all three tabs share a wallet and preserve the farm location, bag and char
             equal(play.game.coins, 4321);
         }
         tap('农 庄');
-        // The corn intake must exist before raw crops can enter the bag.
-        play.game.farm.fields[0].line.mill = true;
+        // An already open field can be harvested even if the mill is missing.
+        const f = play.game.farm, corn = f.fields[0];
+        ok(corn.open && !corn.line.mill);
         farm.key('w', true);
-        for (let i = 0; i < 24; ++i) farm.tick(.05);
+        for (let i = 0; i < 60 && f.player.y > corn.plot.y; ++i) farm.tick(.05);
         farm.key('w', false);
+        ok(Math.abs(f.player.y - corn.plot.y) < 20);
+        farm.key('d', true);
+        for (let i = 0; i < 5; ++i) farm.tick(.05);
+        farm.key('d', false);
         farm.key('a', true);
-        for (let i = 0; i < 16; ++i) farm.tick(.05);
+        for (let i = 0; i < 3; ++i) farm.tick(.05);
         farm.key('a', false);
-        for (let i = 0; i < 28; ++i) farm.tick(.05);
-        const f = play.game.farm, position = { ...f.player }, bag = f.pack;
+        for (let i = 0; i < 30; ++i) farm.tick(.05);
+        const position = { ...f.player }, bag = f.pack;
         ok(bag > 0);
+        const resumed = new Game(play.game.save());
+        ok(!resumed.loadFailed && !resumed.farm.fields[0].line.mill);
+        equal(resumed.farm.bags[0], bag);
         // Carried produce only earns cash on delivery.
         for (const tab of ['工 厂', '合 成', '农 庄']) {
             tap(tab);
@@ -713,14 +736,22 @@ test('the factory and its stock panels can render before the board and customers
     }
 });
 
-test('an empty dispenser can return to the board if the focused factory fails to load', () => {
+test('an empty dispenser stays on the board and a manual factory visit can recover from a loading error', () => {
     const play = new Play({ save() {}, music() {}, sound() {} }, unlocked().save());
     play.openFarm = () => {};
     const r = recorder();
     play.render(r.p);
     play.down(cx(center), cy(center));
     play.up(cx(center), cy(center));
-    ok(play.workshopVisible && play.floor.panel?.id === 2);
+    r.clear();
+    play.render(r.p);
+    equal(play.currentPage, 'board');
+    equal(play.floor.panel, undefined);
+    ok(r.labels.has('库存不足'));
+    const factory = r.labels.get('工 厂')!;
+    play.down(...factory);
+    play.up(...factory);
+    ok(play.workshopVisible);
     r.clear();
     play.render(r.p, { failed: true, retry() {} });
     ok(r.labels.has('重新加载'));
@@ -762,12 +793,10 @@ test('missing ingredients appear on the machine and its recipe panel without sta
     ok(r.labels.has('缺料') && !r.labels.has('前往农庄'));
     // Depth sorting puts the butter machine behind the raw corn popper.
     const source=stations(factory).find(st=>st.id===0)!;
-    const {gx,gy}=controlsAt(play.floor.camera.view(1211-play.dockRoom,factory.state.stage),source);
-    const gear = r.sprites.find(s => (s.sprite === 'works/settings' || s.sprite === 'works/settingsSmall') &&
-        s.x===gx && s.y===gy);
-    ok(gear);
-    play.down(gear.x, gear.y);
-    play.up(gear.x, gear.y);
+    const {x,y}=controlsAt(play.floor.camera.view(1211-play.dockRoom,factory.state.stage),source);
+    play.down(x, y);
+    play.up(x, y);
+    equal(play.floor.panel?.id, source.id);
     r.clear();
     play.render(r.p);
     ok(r.labels.has('前往农庄'));
@@ -823,22 +852,34 @@ test('the farm and factory keep producing across tabs without replaying warehous
         line.mill = true;
         line.output = 10;
         Object.assign(g.farm.player, farmMap.fields[0].pickup);
-        farm.tick(.05);
+        const hold = (frames: number) => { for (let i = 0; i < frames; ++i) farm.tick(.05); };
+        hold(9);
+        ok(g.farm.goods[0] > 0 && g.farm.goods[0] < 10);
+        equal(line.output + g.farm.goods[0], 10);
+        hold(3);
         equal(g.farm.goods[0], 10);
         equal(g.cash, 500000);
         Object.assign(g.farm.player, farmMap.dispatch);
+        hold(9);
+        ok(g.farm.waiting > 0 && g.farm.waiting < 10);
+        equal(g.farm.waiting + g.farm.goods[0], 10);
+        hold(3);
+        equal(g.farm.goods[0], 0);
+        equal(g.farm.waiting, 9);
+        equal(g.farm.shipped[0], 1);
+        equal(g.cash, 500004);
         farm.tick(30);
         draw();
         equal(g.farm.shipped[0], 10);
         equal(factory.totalStock, 2);
         equal(g.supplies[0], 0);
         equal(g.supplies[8], 10);
-        equal(g.cash, 500020);
-        ok(r.labels.has('+20'));
+        equal(g.cash, 500040);
+        ok(r.labels.has('+36'));
         tap('工 厂');
         draw();
         ok(!farm.active && play.inWorkshop && !play.floor.panel);
-        ok(!r.labels.has('+2') && !r.labels.has('+20'));
+        ok(!r.labels.has('+2') && !r.labels.has('+36'));
         const restored = new Game(saved);
         ok(!restored.loadFailed);
         equal(restored.factory.totalStock, 2);

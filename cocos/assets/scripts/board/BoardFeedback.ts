@@ -1,4 +1,4 @@
-import { cx, cy, mergeContact } from './BoardMotion';
+import { cx, cy, mergeContact, tileSize } from './BoardMotion';
 import { holdDelay } from '../Config';
 import type { Game, Item } from '../Game';
 import type { OrderPlan } from '../orders/OrderPlan';
@@ -19,11 +19,11 @@ export function customerMarks(board: Game['board'], plans: OrderPlan[]) {
 }
 
 export function customerPin(p: Paint, x: number, y: number, face: number) {
-    p.box(x - 18, y - 17, 36, 36, 18, '#783710');
-    p.box(x - 16, y - 16, 32, 32, 16, '#ffd35a');
-    p.box(x - 13, y - 13, 26, 26, 13, '#fff8cf');
-    if (face >= 0) portrait(p, face, x, y - 1, 35);
-    else p.art('icons', 2, x, y, 31);
+    p.box(x - 14, y - 14, 28, 28, 14, '#783710');
+    p.box(x - 12, y - 12, 24, 24, 12, '#ffd35a');
+    p.box(x - 10, y - 10, 20, 20, 10, '#fff8cf');
+    if (face >= 0) portrait(p, face, x, y - 1, 28);
+    else p.art('icons', 2, x, y, 24);
 }
 
 export function checkMark(p: Paint, x: number, y: number, r = 12) {
@@ -251,10 +251,10 @@ export class BoardFeedback {
             const u = (now - start) / .62;
             if (u <= 0 || u >= 1 || board[cell] !== item) continue;
             const pulse = Math.sin(Math.PI * u);
-            const size = 92 + 43 * pulse;
+            const size = tileSize + 43 * pulse;
             p.art('effects', fx.mint, cx(cell), cy(cell), size, size, pulse);
             for (const side of [-1, 1])
-                p.art('effects', fx.star, cx(cell) + side * 44, cy(cell) - 23 * pulse, 30 * pulse);
+                p.art('effects', fx.star, cx(cell) + side * (tileSize / 2 - 2), cy(cell) - 23 * pulse, 30 * pulse);
         }
     }
 

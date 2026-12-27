@@ -1,26 +1,26 @@
 import { construction, option, progression } from './FarmGrowth';
 import type { Option } from './FarmGrowth';
 
-export const recipe = { raw: 1, capacity: 20 } as const;
+export const recipe = { raw: 1, capacity: 60 } as const;
 export const rawCosts = [recipe.raw, 2, 3, 4, 5, 6];
 
-// Prices are whole bills. Each tenth upgrade doubles the preceding sale price.
-const priceCap = 50;
+// Round each field's base in two-bill increments before applying upgrades.
+const priceCap = 50, priceStep = 2;
 const prices = progression(2, 1.35, construction.unlock.length).map(base => {
-    const values = [base];
+    const values = [base * priceStep];
     for (let level = 1; level <= priceCap; level++) {
         const previous = values[level - 1];
-        values.push(level % 10 === 0 ? previous * 2 : previous + 1);
+        values.push(level % 10 === 0 ? previous * 2 : previous + priceStep);
     }
     return values;
 });
 
-// Corn and rice have two extra speed tiers.
+// Seconds per finished item. Corn and rice have two extra speed tiers.
 export const lineValues = {
-    millLevel: [1, .8, .625, .5, .375, .25, .16, .1],
+    millLevel: [2, 1.6, 1.25, 1, .75, .5, .32, .2],
     priceLevel: prices[0],
 };
-const standard = [1.25, 1, .8, .625, .5, .375];
+const standard = [2.5, 2, 1.6, 1.25, 1, .75];
 export const linePrices = {
     millLevel: progression(40, 2, lineValues.millLevel.length - 1),
     priceLevel: progression(40, 1.1, priceCap),

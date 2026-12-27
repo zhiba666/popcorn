@@ -2,9 +2,11 @@ import type { Drawing } from '../Decor';
 import { goodsFrame } from '../Paint';
 import { screen, storePlacement } from './FactoryMap';
 import type { Scenery, Station, View } from './FactoryMap';
+import { machinePixels, machinePoint, machineRigs } from './MachineRig';
+import type { Point } from './WorkshopLayout';
 import { clamp01, ease } from './WorkshopMotion';
-import { beltHeight, beltPath, beltSurface, benchFrame, benchKey, benchTurn, bounds, cargoHeight, cargoPath, deluxeEquipment,
-  depthScale, feedRamp, flavour, floorAspect, floorOutline, housingFlip, machineModel, projectFloor, riceCake,
+import { beltAcross, beltHeight, beltPath, beltSurface, benchFrame, benchKey, benchTurn, bounds, cargoHeight, cargoPath, deluxeEquipment,
+  depthScale, feedRamp, flavour, floorOutline, housingFlip, machineModel, projectFloor, riceCake,
   ringCenter, ringPoint, seriesOf, storeModel, sunRay } from './WorkshopLayout';
 
 const tau = 2 * Math.PI;
@@ -85,10 +87,9 @@ function treads(p:Layer,path:ReturnType<typeof beltPath>,distance:number) {
     if(d<15)continue;
     const [x,y]=screen(p.view,...at(d));
     if(x < -22*z || x>750+22*z || y<94-22*z || y>p.view.bottom+22*z)continue;
-    const [ax,ay]=at(d-4),[bx,by]=at(d+4);
     // Keep the moving highlights on the rubber inside the two enamel rails.
-    const r=21*z/Math.hypot(bx-ax,(by-ay)/floorAspect);
-    const dx=(ay-by)*r/floorAspect, dy=(bx-ax)*r*floorAspect;
+    const [u,v]=beltAcross(path,d);
+    const dx=u*21*z, dy=v*21*z;
     p.paint.path([[x-dx,y-dy],[x+dx,y+dy]],'#d2ecff52',2.4*z);
   }
 }
@@ -133,7 +134,7 @@ type Ramp = NonNullable<ReturnType<typeof feedRamp>>;
 function chute(p:Layer, ramp:Ramp, opacity:number) {
   const {x,y,width,length,angle,lift}=ramp;
   if(ramp.receiver) {
-    // Keep the roller on the 30° belt edge while the slide pivots at its mouth.
+    // The roller follows the 30° belt edge as the mouth telescopes.
     p.image('undercarriage',x,y+11,width*1.12,length+4,angle,false,opacity);
     p.image('slide',x,y,width,length+5,angle,false,opacity);
     p.image('receiver',...ramp.receiver,54,22,Math.PI/6,false,opacity);
@@ -253,7 +254,7 @@ function tracks(p:Layer, scene:Scenery, bodies:(Body|undefined)[]) {
 
 // Give the first blueprint the whole workbench before the line is installed.
 function opening(p:Layer,x:number,y:number,time:number) {
-  cast(p,'popper',x-49,y+170,180,p.height('popper',180));
+  cast(p,'popper',x-49,y+170,180,180,82);
   shadow(p,x-204,y+137,203);
   p.image('timber',x-294,y+12,150);
   p.image('plan',x-217,y+54,178);
@@ -261,82 +262,135 @@ function opening(p:Layer,x:number,y:number,time:number) {
   p.image('footprint'+benchTurn(0,0),x-18,y+183,350,270);
   p.image('selection',x-49,y+115,340,142,0,false,.9);
   p.image(benchKey(0,benchTurn(0,0)),x-49,y+113,282,255);
-  p.image('drive0',x+14,y+70,76);
   shadow(p,x-49,y+97,139);
+  mounts(p,'popper',x-49,y+88,180,false,0);
   p.image('popper',x-49,y-2,180);
   p.image('glint',x-125,y-63,32+7*Math.sin(time*3));
   p.image('glint',x+26,y+49,26-6*Math.sin(time*3));
 }
 
-// Crank centres and bowl openings, measured on each baked silhouette.
-// The open kettles, drums and tall dispensers have different working heights.
-const mixers = [
-  // bowl x, bowl y, flywheel x, flywheel y
-  [[.37,.34,.75,.58],[.32,.48,.86,.46],[.29,.53,.78,.5],[.48,.46,.78,.64],[.5,.56,.87,.54],[.48,.55,.88,.55]],
-  [[.42,.56,.81,.52],[.43,.57,.84,.53],[.38,.5,.79,.58],[.45,.58,.82,.67],[.51,.55,.83,.58],[.54,.61,.86,.36]],
-  [[.4,.53,.75,.48],[.39,.57,.8,.44],[.51,.51,.84,.63],[.48,.47,.76,.56],[.49,.54,.88,.72],[.5,.56,.84,.66]],
-  [[.35,.51,.78,.45],[.37,.47,.79,.53],[.48,.58,.8,.5],[.42,.53,.83,.45],[.51,.55,.86,.43],[.48,.51,.83,.47]],
-  [[.44,.55,.81,.56],[.4,.51,.82,.49],[.47,.51,.82,.4],[.48,.49,.79,.52],[.49,.48,.79,.42],[.5,.53,.53,.51]],
-  [[.4,.58,.79,.54],[.49,.58,.83,.47],[.47,.58,.86,.47],[.44,.46,.76,.53],[.5,.56,.85,.55],[.49,.59,.83,.42]]
-];
+// The base stays bolted down while a new motor lifts off or drops into place.
+function mounts(p:Layer,key:string,x:number,foot:number,size:number,flip:boolean,lift:number) {
+  for(const point of machineRigs[key].feet) {
+    const [px,py]=machinePoint(x,foot,size,flip,point);
+    p.image('shadow',px+2,py+1,size*.24,size*.075,0,false,.87-clamp01(lift/80));
+    p.image('footRing',px,py,size*.142,size*.076);
+  }
+}
 
-function mixer(p:Layer,id:number,speed:number,x:number,top:number,w:number,h:number,turn:number,flip:boolean) {
-  const [bx,by,fx,fy]=id===0 ? (speed>=4?[.44,.48,.8,.61]:[.42,.46,.72,.62]) :
-    mixers[flavour(id)][Math.floor(speed/2)];
-  const dir=flip?-1:1;
-  const cx=x+dir*w*(bx-.5), cy=top+h*by;
-  const ax=x+dir*w*(fx-.5), ay=top+h*fy, diameter=Math.min(w,h)*.33;
-  const angle=turn*tau;
-  p.image('flywheel',ax,ay,diameter,diameter,angle);
-  if (p.view.scale>.54) {
-    if(id>=2 && id<=4 && Math.floor(speed/2)===2) {
-      // Bolts follow the tilted elliptical lip of each open drum.
-      const x0=x-dir*w*(id===2 ? .19 : id===3 ? .17 : .05), y0=top+h*(id===4 ? .45 : .55);
-      for(let i=0;i<5;i++){
-        const a=i*tau/5+angle, u=w*.234*Math.cos(a), v=h*.30*Math.sin(a);
-        p.image('stud',x0+dir*(u*.93-v*.37),y0+u*.37+v*.93,i===0?12:8);
-      }
+function anchor(b:Body,point:Point):Point {
+  return machinePoint(b.motor,b.foot,b.w,b.flip,point);
+}
+
+function drive(p:Layer,b:Body,phase:number) {
+  const left=b.turn>0, dir=left?-1:1;
+  for(const [u,v,radius] of b.rig.drive) {
+    const [x,y]=anchor(b,[u,v]);
+    const r=radius*b.w/machinePixels, d=2*r*p.view.scale;
+    const [px,py]=screen(p.view,x,y);
+    if(!visible(p.view,px,py,d,d))continue;
+    // One tooth pitch of the six-tooth gear. Each frame is projected onto
+    // the side plate so the axle and the tilt stay fixed as the wheel turns.
+    const key='works/flywheel', [,,width,cell]=p.paint.entry(key).rect;
+    const frames=width/cell, frame=Math.floor(phase*6*frames)%frames;
+    p.paint.image(key,px,py,d,d,1,0,left,undefined,[frame*cell,0,cell,cell]);
+    if(d>6) {
+      const a=tau*phase, dx=.58*r*Math.cos(a);
+      p.image('stud',x+dir*.73*dx,y+.89*.58*r*Math.sin(a)-.30*dx,.56*r);
+      p.image('glint',x-.45*r,y-.49*r,.82*r,undefined,0,false,.53);
     }
-    // The link runs from the off-centre crank pin into the mixing bowl.
-    const px=ax+Math.cos(angle)*diameter*.25, py=ay+Math.sin(angle)*diameter*.25;
-    const tx=cx+Math.cos(angle)*w*.1, ty=cy+Math.sin(angle)*h*.06;
-    p.image('shaft',(px+tx)/2,(py+ty)/2,Math.hypot(px-tx,py-ty)+8,12,Math.atan2(py-ty,px-tx));
   }
-  const count=p.view.scale>.54?3:1;
+}
+
+function pop(p:Layer,x:number,y:number,size:number,phase:number,count:number) {
   for(let i=0;i<count;i++) {
-    const t=(turn+i*.345)%1, arc=4*t*(1-t);
-    const dy=Math.min(h*by*.84,27+9*i);
-    const size=(15+arc*8)*(id===0?1:.87);
-    p.image('kernel',cx+w*((t-.5)*.29+(i-1)*.054),cy-arc*dy,size,size,t*4+i,false,ease(arc*3));
+    const t=(phase+i/count)%1, arc=4*t*(1-t);
+    const d=size*(.68+arc*.32);
+    p.image('kernel',x+(t-.5)*size*1.8,y-arc*size*(1+.23*i),d,d,t*3+i,false,ease(arc*4));
   }
 }
 
-function press(p:Layer,id:number,speed:number,x:number,top:number,w:number,h:number,cycle:number,kick:number) {
-  const down=clamp01(ease((cycle-.08)/.32)-ease((cycle-.62)/.22)+kick*.52);
-  const deck=top+h*.82;
-  const twin=id>=8 && ((speed>=8 && speed<10) || (id===8 && speed>=6));
-  const width=w*(twin ? .295 : .53), height=width*.68;
-  const y=deck-height*.43-(1-down)*Math.min(30,h*.21);
-  p.image('warmth',x,deck,w*.9,h*.44,0,false,down*.84);
-  const mount=top+h*(twin ? .53 : .42);
-  for(let i=0;i<(twin?2:1);i++){
-    const dx=twin ? x+(i-.5)*w*.33 : x;
-    p.image('shaft',dx,(mount+y)/2,Math.abs(y-mount)+13,twin?11:15,Math.PI/2);
-    p.image(id===1?'piston':'die'+flavour(id),dx,y,width,height);
+// Each head has a working edge and a separate food position. For example,
+// the two highest nut cutters use two and three staggered blades.
+function processLane(p:Layer,b:Body,i:number,phase:number,cycle:number) {
+  const {id,rig}=b;
+  const [x,y]=anchor(b,rig.lanes[i]), [sx,sy]=anchor(b,rig.source[i]);
+  const z=b.w/154, dir=b.flip?-1:1;
+  const t=(phase+i*.41)%1, spin=t*tau;
+  const stroke=clamp01(ease((cycle-.09-i*.055)/.3)-ease((cycle-.58-i*.055)/.24)+b.kick*.38);
+  const diameter=(rig.lanes.length>1?14:18)*z;
+  if(id===0) {
+    pop(p,x,y,diameter,t,p.view.scale>.54?3:2);
+    if(p.view.scale>.54)steam(p,sx,sy-16*z,t,.6);
+    return;
   }
-  if(cycle>.66 && p.view.scale>.54)steam(p,x-w*.23,deck-8,(cycle-.66)/.34);
+  if(id===1) {
+    const h=diameter*(.64+.52*stroke);
+    p.image('piston',sx,sy+h*.5-7*z,diameter*.85,h);
+    p.image('warmth',x,y,diameter*3,diameter*1.6,0,false,stroke*.57);
+    steam(p,x,y-10*z,t);
+    return;
+  }
+
+  const rice=id>=8, kind=flavour(id), pulse=Math.sin(t*Math.PI);
+  if(kind===0 && !rice) {
+    p.image('butterPat',mix(sx,x,t),mix(sy,y,t),diameter*(1-t*.43),undefined,t*.6,false,ease(pulse*4));
+    pop(p,x+8*dir*z,y,diameter*.76,(t+.28)%1,1);
+  } else if(kind<=2 || (kind===5 && rice)) {
+    const drop=kind===0?'milkDrop':kind===1?'caramelDrop':kind===2?'jamDrop':'cocoaDrop';
+    const drip=t*t, sway=kind===2 ? dir*5*z*Math.sin(spin) : 0;
+    const width=diameter*(.57+.26*pulse);
+    if(kind===0)p.image('die0',sx,sy+(stroke*3-5)*z,diameter*.93);
+    p.image(drop,mix(sx,x,drip)+sway,mix(sy,y,drip),width,width*(1.07+.33*pulse),0,false,ease(pulse*5));
+    if(kind===1 || kind===5) {
+      const a=spin*(rice?-1:1);
+      p.image('glint',x+Math.cos(a)*diameter*.62,y+Math.sin(a)*diameter*.26,diameter*.81,undefined,0,false,pulse);
+    }
+  } else if(kind===3) {
+    if(rice) {
+      p.image('hazelnut',mix(sx,x,t)+dir*4*z*pulse,mix(sy,y,t*t),diameter*.8,undefined,t*4,false,ease(pulse*4));
+    } else {
+      const cut=ease((t-.16)/.28)-ease((t-.54)/.36);
+      p.image('knife',mix(sx,x,cut),mix(sy,y,cut)-6*z,diameter*1.7,undefined,dir*.2);
+    }
+  } else if(kind===4) {
+    if(rice) {
+      const angle=dir*-.32;
+      p.image('roller',mix(sx,x,.5),mix(sy,y,.5),diameter*1.9,diameter*(.82+.07*Math.sin(spin*3)),angle);
+      p.image('glint',mix(sx,x,t),mix(sy,y,t),diameter*.8,undefined,0,false,pulse);
+    } else {
+      pop(p,x,y,diameter*.88,t,1);
+      p.image('warmth',sx,sy,diameter*2,diameter,0,false,pulse*.68);
+    }
+  } else {
+    p.image('cocoaChip',mix(sx,x,t),mix(sy,y,t),diameter,undefined,-dir*.24,false,ease(pulse*4));
+    p.image('piston',mix(sx,x,stroke),mix(sy,y,stroke)-diameter*.61,diameter*.88);
+  }
 }
 
-function pack(p:Layer,id:number,x:number,top:number,w:number,h:number,cycle:number,age?:number) {
-  const y=top+h*.65, width=w*.65, height=width*.24;
+function pack(p:Layer,b:Body,phase:number,cycle:number,age?:number) {
+  const {rig,id,w}=b;
   const seal=age===undefined?0:1-ease((age-.04)/.14);
   const closing=Math.max(seal,ease((cycle-.62)/.32));
-  const gap=height*.435+(1-closing)*h*.15;
-  const cx=x+(id===15?-.046:0)*w;
-  p.image('jaw',cx,y-gap,width,height);
-  p.image('jaw',cx,y+gap,width,height,Math.PI);
-  if(age===undefined) return;
-  // The seal finishes at the jaws. The warehouse door and count confirm receipt.
+  const width=w*(rig.lanes.length>1 ? .18 : .23);
+  for(let i=0;i<rig.lanes.length;i++) {
+    const [x,y]=anchor(b,rig.lanes[i]), [sx,sy]=anchor(b,rig.source[i]);
+    if(id===14) {
+      if(i===0 && age===undefined && cycle<.73)pop(p,x,y,width*.49,phase,2);
+      if(i===rig.lanes.length-1) {
+        const h=width*(.42+.32*closing);
+        p.image('piston',mix(sx,x,closing),mix(sy,y,closing)-h/2,width*.73,h);
+      }
+    } else {
+      const gap=width*(.21+.27*(1-closing));
+      p.image('jaw',mix(sx,x,closing),y-gap,width,width*.49);
+      p.image('jaw',x,y+gap,width,width*.49,Math.PI);
+    }
+  }
+  if(age===undefined)return;
+  // A single parcel is confirmed at the sealer, even for a twin-head model.
+  const [ox,y]=anchor(b,rig.out[rig.out.length-1]);
+  const cx=b.x+Math.max(-18,Math.min(18,ox-b.x));
   const t=age/.45, formed=ease(t/.32), fade=1-ease((t-.58)/.42);
   const size=Math.min(53,w*.44)*(.4+formed*.6);
   const lift=12*formed+6*Math.sin(Math.PI*formed);
@@ -385,35 +439,33 @@ function landing(p:Layer,x:number,y:number,t:number) {
   }
 }
 
-function machineBody(p:Layer,scene:Scenery,{id,x,y,pending}:Station) {
+function machineBody(scene:Scenery,{id,x,y,pending}:Station) {
   const {motion,factory,view}=scene;
   const {speed}=factory.state.units[id];
   const pose=motion.pose(id,speed);
   const displayed=pose?.speed ?? speed;
   const deluxe=deluxeEquipment(id,displayed);
-  const key=machineModel(id,displayed);
+  const key=machineModel(id,displayed), rig=machineRigs[key];
   const kick=motion.impulse(id);
   const scale=depthScale(y);
-  const turn=benchTurn(factory.state.stage,id), frame=benchFrame(turn);
-  const flip=housingFlip(id,turn);
-  const width=((id<2||id>=14) && !deluxe ? 149 : 164)*scale;
-  const projected=width*Math.min(1,159*scale/p.height(key,width))*(pose?.scale??1);
-  const w=projected*(.63+.37*frame.cos), h=p.height(key,projected);
+  const turn=benchTurn(factory.state.stage,id), flip=housingFlip(id,turn);
+  // The painting already contains the isometric projection. Only mirror it
+  // around its centreline, even during a model swap or an expansion.
+  const w=rig.size*scale*(pose?.scale??1);
   const e=view.expansion;
   const lift=(pose?.lift??0)+(e && e.to===3 && id!==7 && id!==13 ? 28*Math.sin(Math.PI*e.progress) : 0);
-  // The housing stands on the inset deck. At an oblique view the drive
-  // moves towards its discharge port while the legs remain fixed.
-  const [mx,my]=frame.point(0,12,61);
-  const foot=y+my*scale-lift+kick*5;
-  const motor=x+mx*scale;
-  return {x,y,id,pending,pose,displayed,deluxe,key,kick,scale,w,h,foot,lift,motor,turn,flip};
+  const seat=y+rig.foot*scale;
+  const foot=seat-lift+kick*3;
+  const motor=x+Math.sign(turn)*rig.offset*scale;
+  return {x,y,id,pending,pose,displayed,deluxe,key,rig,kick,scale,w,h:w,seat,foot,lift,motor,turn,flip};
 }
 
 type Body = ReturnType<typeof machineBody>;
 
 function motorCast(p:Layer,b:Body,receiver:number) {
-  const {key,motor,y,scale,w,h,lift,flip}=b;
-  cast(p,key,motor,y+94*scale-receiver,w,h,lift+70*scale-receiver,flip,receiver ? .52 : .33);
+  const {key,motor,scale,w,h,seat,foot,flip}=b;
+  const ground=seat+70*scale-receiver;
+  cast(p,key,motor,ground,w,h,ground-foot,flip,receiver ? .52 : .33);
 }
 
 function machineShade(p:Layer,b:Body) {
@@ -443,36 +495,39 @@ function tableShade(p:Layer,receiver:Body,bodies:(Body|undefined)[]) {
 
 function equipment(p:Layer,scene:Scenery,b:Body,bodies:(Body|undefined)[],opacity:number,ramp?:Ramp) {
   const {motion,packing,factory,time,view}=scene;
-  const {key,motor:x,y,id,pending,scale,w,h,foot,pose,displayed:speed,deluxe,kick,lift,turn,flip}=b;
+  const {key,motor:x,y,id,pending,scale,w,h,foot,pose,deluxe,kick,lift,turn,flip,rig}=b;
   const {job}=factory.state.units[id];
   const side=seriesOf(id), active=job && job.progress<1;
   const top=foot-h;
+  const cycle=motion.cycle(id,job?.progress??0);
+  const trayX=ramp?.sx??x, trayY=(ramp?.sy??foot)-cargoHeight;
+  const rear=ramp && !ramp.forward;
   p.image(benchKey(side,turn,deluxe),b.x,y+52*scale,226*scale,204*scale);
   if(!view.expansion)tableShade(p,b,bodies);
-  if(ramp && !ramp.forward && opacity>0){
-    // Seat the rear roller in a collar that straddles the side of the deck.
-    // The housing hides the inboard half, leaving its bearing visible.
+  if(rear && opacity>0){
+    // A transverse lift can start directly behind the housing. Keep its
+    // parcel behind the same face before and after the scheduler releases it.
     const {sx,sy}=ramp;
     p.image('pipeFlange',sx,sy,48*scale,34*scale,0,false,opacity);
+    if(job && cycle>.82 && !view.expansion && (!pose || pose.scale>=.95))
+      parcel(p,id,job.rank,trayX,trayY,51*scale*ease((cycle-.82)/.18));
   }
-  if(turn && !pending){
-    const dir=-Math.sign(turn);
-    const [u,v]=benchFrame(turn).point(dir*54,-14,70);
-    const size=48+14*Math.abs(benchFrame(turn).sin);
-    p.image('drive'+side,b.x+u*scale,y+(v-size*.52)*scale,size*scale,undefined,0,dir<0);
-  }
-  p.image('shadow',x+2,y+33*scale,w*1.09,46*scale,0,false,1-lift/100);
-  for(const side of [-1,1])p.image('shadow',x+side*w*.29,foot+lift-4*scale,
-    w*.47,19*scale,0,false,1-lift/78);
+  p.image('shadow',x+2,y+29*scale,w*1.09,44*scale,0,false,1-lift/100);
+  // The chute meets the deck beneath the discharge lip. Paint the lip
+  // over its tilted upper edge, then let the parcel pass over both.
+  if(ramp?.forward)chute(p,ramp,opacity);
+  if(pending)p.image('selection',x,y+58,234,84,0,false,.86);
+  else mounts(p,key,x,b.seat,rig.size*scale,flip,lift);
+  const alpha=pending ? .82 : 1;
+  p.image(key,x,top+h/2,w,h,0,flip,alpha);
+  // The low-resolution lighting mask follows the reversed silhouette, with
+  // warm light on the left and shade on the right in both orientations.
+  if(flip)p.image('rim-'+key,x,top+h/2,w,h,0,false,.26*alpha);
   if(pending) {
-    p.image('selection',x,y+58,234,84,0,false,.86);
-    p.image(key,x,foot-h/2,w,h,0,flip,.82);
     p.image('plan',x-63,y+30,83);
     return;
   }
   const e=view.expansion;
-  p.image(key,x,top+h/2,w,h,0,flip);
-  if(ramp?.forward)chute(p,ramp,opacity);
 
   if(pose){
     landing(p,x,y,pose.landing);
@@ -487,31 +542,30 @@ function equipment(p:Layer,scene:Scenery,b:Body,bodies:(Body|undefined)[],opacit
     p.image('warmth',x,top+h*.52,w*1.5,h*1.44,0,false,kick*.57);
     p.image('spark',x-w*.27,top+h*(.34-.16*(1-kick)),54*kick);
   }
-  const cycle=motion.cycle(id,job?.progress??0);
-  const trayX=ramp?.sx??x, trayY=(ramp?.sy??foot)-cargoHeight;
+  const phase=(motion.turns[id]+id*.147)%1;
+  if(active)drive(p,b,phase);
   if(id>=14){
     const age=packing.packed(id,time);
-    if(active || age!==undefined)pack(p,id,x,top,w,h,cycle,age);
+    if(active || age!==undefined)pack(p,b,phase,cycle,age);
   } else if(active) {
-    if(side)press(p,id,speed,x,top,w,h,cycle,kick);
-    else {
-      mixer(p,id,speed,x,top,w,h,(motion.turns[id]+id*.147)%1,flip);
-      if(view.scale>.54)steam(p,x+(flip?-1:1)*w*.25,top+h*.18,time*.72+id*.19);
-    }
-    if(cycle>.82 && job && !e) {
+    for(let i=0;i<rig.lanes.length;i++)processLane(p,b,i,phase,cycle);
+    if(cycle>.82 && job && !e && !rear) {
       const t=ease((cycle-.82)/.18);
-      const size=51*t;
-      if(id<2)p.image(id?'plainRice':'plainPopcorn',x,foot-11*t,size,size);
-      else if(ramp?.receiver) {
-        const rise=19*(1-t);
-        parcel(p,job.id,job.rank,trayX+Math.tan(ramp.angle)*rise,trayY-rise,size*scale);
+      const size=51*t*scale;
+      // Multiple lanes share a collector. The scheduler emits just one item.
+      let ox=0, oy=0;
+      for(const outlet of rig.out) {
+        const [px,py]=anchor(b,outlet);
+        ox+=px/rig.out.length;
+        oy+=py/rig.out.length;
       }
-      else if(ramp?.forward)parcel(p,job.id,job.rank,mix(x,trayX,t),trayY-19*(1-t),size*scale,Math.sin(Math.PI*t)*(side?8:18));
-      else parcel(p,job.id,job.rank,trayX,trayY,size*scale);
+      if(id<2)p.image(id?'plainRice':'plainPopcorn',ox,oy-11*t,size,size);
+      else if(ramp?.forward)parcel(p,job.id,job.rank,mix(ox,trayX,t),mix(oy,trayY,t),size,Math.sin(Math.PI*t)*6);
+      else parcel(p,job.id,job.rank,trayX,trayY,size);
     }
   } else if(job && id>=2) {
     // Nothing leaves the tray until the scheduler grants the junction.
-    parcel(p,id,job.rank,trayX,trayY,51*scale);
+    if(!rear)parcel(p,id,job.rank,trayX,trayY,51*scale);
     const lampX=x-w*.32, lampY=top+h*.16;
     const light=Math.pow(.5+.5*Math.cos(time*4.3),3);
     p.image('beacon',lampX,lampY,39);
@@ -566,7 +620,7 @@ export function drawWorkshop(paint:Drawing,scene:Scenery) {
   const tower=stage===3 ? ease(((view.expansion?.progress??1)-.34)/.48) : 0;
   const bodies:(Body|undefined)[]=[];
   for(const st of stations)
-    if(st.id<18 && !(st.pending && st.id===0))bodies[st.id]=machineBody(p,scene,st);
+    if(st.id<18 && !(st.pending && st.id===0))bodies[st.id]=machineBody(scene,st);
   // Use the same edge as the baked floor. A long shadow at the front of
   // the round hall must stop at the lip, above the fascia and garden.
   paint.reveal(outlines[stage].map(point=>screen(view,...point)),0,inside=>{

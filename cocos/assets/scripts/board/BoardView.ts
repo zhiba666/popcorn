@@ -6,7 +6,7 @@ import { finish, icon, tag } from '../Ui';
 import type { OrderPlan } from '../orders/OrderPlan';
 import { customerMarks, holdMeter } from './BoardFeedback';
 import type { BoardFeedback } from './BoardFeedback';
-import { attracted, cx, cy, pose, tileTop } from './BoardMotion';
+import { attracted, boardHeight, boardWidth, cx, cy, pose, tileLeft, tileSize, tileTop } from './BoardMotion';
 import type { BoardMotion, HeldMotion, Pose } from './BoardMotion';
 import { drawBadge, drawPiece, isFacility } from './BoardPiece';
 
@@ -36,7 +36,7 @@ function panels(cells: number[]) {
     const result: { x: number; y: number; w: number; h: number }[] = [];
     const panel = (a: number, b: number) => result.push({
         x: (cx(a) + cx(b)) / 2, y: (cy(a) + cy(b)) / 2,
-        w: cx(b) - cx(a) + 92, h: cy(b) - cy(a) + 92,
+        w: cx(b) - cx(a) + tileSize, h: cy(b) - cy(a) + tileSize,
     });
     for (const i of cells) {
         const left = i % columns > 0 && cells.includes(i - 1);
@@ -77,13 +77,13 @@ function coveredRegions(p: Paint, g: BoardGame, invalid: number) {
         layer(3, 0, next ? '#c4ac68' : '#41796d');
         layer(5, 1, next ? '#246e61' : '#194e49');
         for (const i of area) {
-            if (i === invalid) p.box(cx(i) - 44, cy(i) - 44, 88, 88, 14, '#d35b43ad');
-            p.art('tiles', 2 + i % 2, cx(i), cy(i), 82, 82, .18);
+            if (i === invalid) square(p, cx(i), cy(i), 2, 14, '#d35b43ad');
+            p.art('tiles', 2 + i % 2, cx(i), cy(i), tileSize - 10, tileSize - 10, .18);
         }
         // Prefer a horizontal run for the wide plate. A gene-cleared
         // square can already contain a working dispenser or a loose product.
-        const { x, y, w } = parts.find(r => r.w > 92) ?? parts.find(r => r.h > 92) ?? parts[0];
-        const compact = w === 92, lock = !compact && next;
+        const { x, y, w } = parts.find(r => r.w > tileSize) ?? parts.find(r => r.h > tileSize) ?? parts[0];
+        const compact = w === tileSize, lock = !compact && next;
         const width = compact ? 82 : lock ? 130 : 100;
         p.art('stockPlate', 0, x, y, width, compact ? 34 : lock ? 43 : 39, next ? .87 : .36);
         if (lock) icon(p, 3, x - 36, y - 1, 26);
@@ -92,12 +92,17 @@ function coveredRegions(p: Paint, g: BoardGame, invalid: number) {
     }
 }
 
+function square(p: Paint, x: number, y: number, inset: number, radius: number, color: string) {
+    const size = tileSize - inset * 2;
+    p.box(x - size / 2, y - size / 2, size, size, radius, color);
+}
+
 // Leave the original material inside each highlight. A selected snack must
 // not acquire the riveted base reserved for installed equipment.
 function rim(p: Paint, i: number, tile: number, edge: string, light: string, size: number) {
     const x = cx(i), y = cy(i);
-    p.box(x - 46, y - 46, 92, 92, 17, edge);
-    p.box(x - 43, y - 43, 86, 86, 14, light);
+    square(p, x, y, 0, 17, edge);
+    square(p, x, y, 3, 14, light);
     p.art('tiles', tile, x, y, size);
 }
 
@@ -107,10 +112,10 @@ function drawTiles(p: Paint, g: BoardGame, frame: BoardFrame) {
     // Timber frame around the full 7 × 9 board.
     const counterTop = frame.statusTop - 17;
     finish(p, 'counter', 0, counterTop, 750, 1230 + frame.lower - counterTop, 0);
-    finish(p, 'frame', 27, tileTop - 24, 696, 875, 34);
+    finish(p, 'frame', tileLeft - 26, tileTop - 24, boardWidth + 52, boardHeight + 47, 34);
     if (!p.shop) {
-        p.box(41, tileTop - 11, 668, 850, 25, '#925023');
-        p.box(46, tileTop - 6, 658, 840, 22, '#265f59');
+        p.box(tileLeft - 12, tileTop - 11, boardWidth + 24, boardHeight + 22, 25, '#925023');
+        p.box(tileLeft - 7, tileTop - 6, boardWidth + 14, boardHeight + 12, 22, '#265f59');
     }
     const drag = t?.drag ? g.board[t.from] : null;
     const hover = t?.drag && t.hover !== t.from ? t.hover : -1;
@@ -126,17 +131,16 @@ function drawTiles(p: Paint, g: BoardGame, frame: BoardFrame) {
             : !visible[i] ? 2 + (i % 2)
             : item?.kind === 'seal' ? 4 + (i % 2) : i % 2;
         if (targets[i] === 'unseal') {
-            rim(p, i, tile, '#dc8418', hover === i ? '#fffacc' : '#ffd959', (hover === i ? 70 : 76) + 3 * pulse);
+            rim(p, i, tile, '#dc8418', hover === i ? '#fffacc' : '#ffd959', tileSize - (hover === i ? 22 : 16) + 3 * pulse);
             icon(p, 4, cx(i) + 28, cy(i) - 29, 20 + pulse * 9);
         } else if (targets[i] === 'merge') {
-            // Warm the matching pastry's tile without covering its level or portrait.
-            p.box(cx(i) - 45, cy(i) - 45, 90, 90, 14, '#ffad12');
-            p.art('tiles', tile, cx(i), cy(i), 91, 91, (hover === i ? .2 : .46) + .14 * pulse);
+            square(p, cx(i), cy(i), 1, 14, '#ffad12');
+            p.art('tiles', tile, cx(i), cy(i), tileSize - 1, tileSize - 1, (hover === i ? .2 : .46) + .14 * pulse);
             if (hover === i) icon(p, 4, cx(i) + 31, cy(i) - 28, 22 + pulse * 7);
         } else if (targets[i] === 'store') {
-            rim(p, i, tile, '#07875e', hover === i ? '#aeffcc' : '#53ca9b', (hover === i ? 75 : 81) + 3 * pulse);
+            rim(p, i, tile, '#07875e', hover === i ? '#aeffcc' : '#53ca9b', tileSize - (hover === i ? 17 : 11) + 3 * pulse);
         } else if (i === selected) {
-            rim(p, i, tile, '#ed9419', '#fff4a2', 78);
+            rim(p, i, tile, '#ed9419', '#fff4a2', tileSize - 14);
             const t = frame.selectionAge / .32;
             if (t > 0 && t < 1) {
                 const glow = Math.sin(Math.PI * t);
@@ -145,11 +149,11 @@ function drawTiles(p: Paint, g: BoardGame, frame: BoardFrame) {
                     p.art('effects', fx.star, cx(i) + 39 * side, cy(i) + side * (32 - 64 * t), 25 * glow);
             }
         } else if (invalid === i) {
-            rim(p, i, tile, '#bf4133', '#ffb297', 78);
+            rim(p, i, tile, '#bf4133', '#ffb297', tileSize - 14);
         } else if (light > 0) {
             const alpha = Math.round(255 * light).toString(16).padStart(2, '0');
-            rim(p, i, tile, '#ffb326' + alpha, '#fffbc1' + alpha, 91 - 14 * light);
-        } else p.art('tiles', tile, cx(i), cy(i), p.shop ? 91 : 93);
+            rim(p, i, tile, '#ffb326' + alpha, '#fffbc1' + alpha, tileSize - 1 - 14 * light);
+        } else p.art('tiles', tile, cx(i), cy(i), tileSize + (p.shop ? -1 : 1));
     }
     coveredRegions(p, g, invalid);
     if (!p.shop) for (const i of [0, 6, 56, 62]) icon(p, 6, i % 7 === 0 ? 38 : 711, cy(i) + (i < 7 ? -35 : 44), 78);

@@ -25,6 +25,7 @@ test('debug coins use the shared wallet and supplies persist', t => {
 
 test('clearing raw materials preserves prepaid jobs and restocking only starts base production', () => {
     const g = new Game();
+    g.farm.fields[0].open = true;
     ok(g.build(0) && g.build(2));
     applyDebugAction(g, { kind: 'supplies', crop: 0, amount: 8 });
     equal(g.supply.state.units[0].job?.progress, 0);
@@ -45,12 +46,19 @@ test('debug time advances farm deliveries and production together without replay
     t.mock.method(Date, 'now', () => 100000);
     const g = new Game(), field = g.farm.fields[0];
     const stock = g.factory.totalStock;
-    field.line.mill = g.farm.loader = true;
+    field.open = field.line.mill = g.farm.loader = true;
     field.workers.push(newWorker(field, 0));
     g.farm.goods[0] = 3;
     Object.assign(g.farm.player, layout.dispatch);
-    g.farm.control(.05);
     const initialCash = g.cash;
+    for (let i = 0; i < 12; ++i) {
+        g.farm.control(.05);
+        g.advance(.05, true);
+    }
+    equal(g.farm.goods[0], 0);
+    equal(g.farm.waiting, 1);
+    equal(g.farm.shipped[0], 2);
+    equal(g.cash, initialCash + 2 * field.line.unitPrice);
     ok(g.build(0) && g.build(2));
     g.supplies[8] = 3;
     ok(g.supply.fill(2, 3));

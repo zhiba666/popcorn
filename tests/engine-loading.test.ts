@@ -70,7 +70,7 @@ test('late farm textures are released once on trim, unless the player has return
             },
         });
         app.startGame();
-        app.play.game.farm.fields[1].open = true;
+        app.play.game.farm.fields[0].open = app.play.game.farm.fields[1].open = true;
         app.farm.tick(.01);
         await new Promise(resolve => setImmediate(resolve));
         ok(app.farm.loadingFields);

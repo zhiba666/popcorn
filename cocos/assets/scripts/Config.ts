@@ -29,7 +29,7 @@ export const machineNames = [
 
 // Each product's first order and its board region share the same business day.
 export const productRoute = [0, 1, 2, 6, 3, 7, 8, 4, 9, 10, 5, 11];
-export const launchDays = [1, 2, 5, 8, 10, 12, 15, 18, 21, 24, 27, 30];
+export const launchDays = [1, 3, 5, 8, 10, 12, 15, 18, 21, 24, 27, 30];
 export const lastLaunchDay = launchDays[launchDays.length - 1];
 
 export const columns = 7;

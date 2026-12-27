@@ -1,17 +1,21 @@
 import { test } from 'node:test';
 import { deepStrictEqual, equal, ok } from 'node:assert/strict';
 import { customerMarks } from '../cocos/assets/scripts/board/BoardFeedback';
-import { cx, cy } from '../cocos/assets/scripts/board/BoardMotion';
+import { cx, cy, tileSize, tileTop } from '../cocos/assets/scripts/board/BoardMotion';
+import { center, holdDelay } from '../cocos/assets/scripts/Config';
 import { Game } from '../cocos/assets/scripts/Game';
 import { BoardFeedback } from '../cocos/assets/scripts/board/BoardFeedback';
 import { planOrder } from '../cocos/assets/scripts/orders/OrderPlan';
-import { fx, type Host, type Paint, type Sheet } from '../cocos/assets/scripts/Paint';
+import { boardGoodsSize, fx, type Host, type Paint, type Sheet } from '../cocos/assets/scripts/Paint';
 import { Play } from '../cocos/assets/scripts/Play';
 import type { GameCue } from '../cocos/assets/scripts/SoundDesign';
+
+const halfTile = tileSize / 2;
 
 // All gestures and feedback go through the public input, rendering and persistence interfaces.
 function board(level = 1, ...cells: number[]) {
     const g = new Game();
+    g.farm.fields[0].open = true;
     ok(g.build(0) && g.build(2));
     g.supply.seed(8);
     for (const i of cells) {
@@ -102,15 +106,15 @@ test('all six dispenser plates reflect the current flavour and zero to five figu
         g.board[28 + product] = { kind: 'source', product, level: 1 };
     }
     s.draw();
-    equal(s.artAt.filter(a => a.sheet === 'stockPlate' && a.y > 300).length, 6);
+    equal(s.artAt.filter(a => a.sheet === 'stockPlate' && a.y > tileTop).length, 6);
     for (const [product, amount] of stock.entries()) {
         const x = cx(28 + product), y = cy(28 + product);
-        const cell = s.artAt.filter(a => Math.abs(a.x - x) < 46 && Math.abs(a.y - y) < 46);
+        const cell = s.artAt.filter(a => Math.abs(a.x - x) < halfTile && Math.abs(a.y - y) < halfTile);
         const plate = cell.find(a => a.sheet === 'stockPlate')!;
         const digits = cell.filter(a => a.sheet === 'stockDigits');
         ok(cell.some(a => a.sheet === 'dispensers' && a.index === product));
         ok(!cell.some(a => a.sheet === 'harvest')); // Each dispenser now has its own painted hopper.
-        ok(plate.x === x && plate.y > y && plate.y + plate.h / 2 <= y + 46);
+        ok(plate.x === x && plate.y > y && plate.y + plate.h / 2 <= y + halfTile);
         if (amount >= 10000) {
             ok(s.labels.some(l => l.text === '1.2万' && l.x === x && l.y === plate.y));
             continue;
@@ -152,6 +156,37 @@ test('a lifted empty dispenser keeps its plate and glints only on the first pack
     }
 });
 
+test('taps and holds on an empty dispenser stay on the board without changing production or awarding anything', () => {
+    const g = board();
+    g.supply.state.stock[2].fill(0);
+    // Enough ingredients for a new job, so an automatic refill would be observable.
+    g.supplies[8] = 5;
+    for (const hold of [false, true]) {
+        const s = new Screen(g), live = s.play.game;
+        const state = () => {
+            const { at, farm, ...progress } = JSON.parse(live.save());
+            return progress;
+        };
+        const before = state();
+        equal(live.supply.totalStock, 0);
+        ok(live.supply.maxFill(2) > 0);
+        s.play.down(cx(center), cy(center));
+        if (hold) s.draw(holdDelay);
+        s.play.up(cx(center), cy(center));
+        s.draw(.04);
+        equal(s.play.currentPage, 'board');
+        equal(s.play.floor.panel, undefined);
+        ok(s.play.headerVisible && s.count('库存不足') === 1);
+        ok(s.colors.some(color => color.startsWith('#ed4625')));
+        equal(s.pulses, 0);
+        deepStrictEqual(state(), before);
+        s.draw(2.2);
+        equal(s.count('库存不足'), 0);
+        equal(s.play.currentPage, 'board');
+        deepStrictEqual(state(), before);
+    }
+});
+
 test('a hold emits one dispense cue per successful shot and spends stock without awarding coins', () => {
     const s = new Screen(board());
     const stock = s.game.factory.totalStock;
@@ -172,7 +207,7 @@ test('a hold emits one dispense cue per successful shot and spends stock without
     }
     s.draw(.2);
     s.play.up(cx(31), cy(31));
-    ok(!s.artAt.some(a => a.sheet === 'icons' && a.index === 0 && a.y > 300 && a.y < 1211));
+    ok(!s.artAt.some(a => a.sheet === 'icons' && a.index === 0 && a.y > tileTop && a.y < cy(62) + halfTile));
     equal(s.pulses, stock); // The empty shot and release cannot pulse again.
     equal(s.sounds.length, stock);
     equal(s.game.coins, 0);
@@ -269,12 +304,12 @@ test('double taps select without merging, then manual merges can reach the grade
 test('a visible seal keeps its lock while a dragged product moves and returns on cancellation', () => {
     const s = new Screen(board(12, 16));
     const at = (cell: number) => s.artAt.filter(a => a.sheet === 'harvest' &&
-        Math.abs(a.x - cx(cell)) < 46 && Math.abs(a.y - cy(cell)) < 46).map(a => a.index);
+        Math.abs(a.x - cx(cell)) < halfTile && Math.abs(a.y - cy(cell)) < halfTile).map(a => a.index);
     deepStrictEqual(at(16), [11]);
     deepStrictEqual(at(15), [0]);
-    const seal = s.artAt.find(a => a.sheet === 'harvest' && a.index === 0 && a.x === cx(15) && a.y === cy(15) - 6);
-    ok(seal && seal.w === 72 && seal.opacity === .85);
-    ok(s.artAt.some(a => a.sheet === 'icons' && a.index === 3 && a.x === cx(15) - 27 && a.w === 28));
+    const seal = s.artAt.find(a => a.sheet === 'harvest' && a.index === 0 && a.x === cx(15) && a.y === cy(15));
+    ok(seal && seal.w === boardGoodsSize(1) && seal.opacity === .85);
+    ok(s.artAt.some(a => a.sheet === 'icons' && a.index === 3 && a.x === cx(15) - 33 && a.w === 28));
     deepStrictEqual(at(20), []);   // Hidden seal.
     deepStrictEqual(at(31), []);
     ok(s.artAt.some(a => a.sheet === 'dispensers' && a.index === 0 && a.x === cx(31)));
@@ -307,7 +342,7 @@ test('separated taps, a cancelled touch and a background cycle cannot trigger a 
 test('drag highlights matches and keeps the unlock label exclusive to seals', () => {
     const s = new Screen(board(1, 16, 17, 18));
     const before = s.saved;
-    const targets = () => s.artAt.filter(a => a.sheet === 'tiles' && (a.index === 4 || a.index === 5) && a.w < 80)
+    const targets = () => s.artAt.filter(a => a.sheet === 'tiles' && (a.index === 4 || a.index === 5) && a.w < tileSize - 12)
         .map(a => [a.x, a.y]);
     for (const i of [17, 23, 31]) {
         s.hover(16, i);
@@ -393,7 +428,8 @@ test('isolated unsealing breaks the lock and reveals neighbours even without a c
 
 test('ordinary merges scatter crumbs, consecutive merges add glints, a pause resets both cues', () => {
     const s = new Screen(board(1, 16, 17, 18, 23, 24, 25));
-    const glints = () => s.artAt.filter(a => a.sheet === 'effects' && a.index === fx.star && a.y > 300 && a.y < 1211).length;
+    const glints = () => s.artAt.filter(a => a.sheet === 'effects' && a.index === fx.star &&
+        a.y > tileTop && a.y < cy(62) + halfTile).length;
     s.drop(16, 17);
     equal(glints(), 0);
     ok(s.artAt.some(a => a.sheet === 'effects' && a.index === fx.crumb));

@@ -1,12 +1,12 @@
-import { flightSeconds, pickupSeconds, type Farm, type Field, type Spot } from './Farm';
+import { cargoFlightSeconds, flightSeconds, pickupSeconds, type Farm, type Field, type Spot } from './Farm';
 import { FarmDispatch, dockStack } from './FarmDispatch';
 import type { BuildTimes } from './FarmConstruction';
 import { layout } from './FarmMap';
-import { packet, type MachineMotion } from './FarmMachines';
-import { produce, type Brush } from './FarmSprites';
+import { packet, topPacket, type MachineMotion } from './FarmMachines';
+import { produce, spark, sprite, type Brush } from './FarmSprites';
 
 const transferTime = .3;
-type Flight = { area: number; at: number; amount: number; from: Spot; to?: Spot; bag: boolean };
+type Flight = { area: number; at: number; from: Spot; to: Spot };
 
 // Keep only the previous sample and the ages used by the drawings. They
 // belong to the current view, never to saved production or offline progress.
@@ -39,8 +39,10 @@ export class FarmMotion {
     lines: LineMotion[] = [];
     dispatch = new FarmDispatch();
     private flights: Flight[] = [];
+    private readonly takeoffs = new WeakMap<object, Spot & { bow: number }>();
     private sentAt = -Infinity;
     private caughtAt = -Infinity;
+    private droppedAt = -Infinity;
 
     follow(farm: Farm, dt: number, extraReady = true) {
         const { visualClock: clock, fields, bags, goods, player } = farm;
@@ -49,34 +51,33 @@ export class FarmMotion {
             this.lines = fields.map(() => new LineMotion());
             this.dispatch = new FarmDispatch();
             this.flights.length = 0;
-            this.sentAt = this.caughtAt = -Infinity;
+            this.sentAt = this.caughtAt = this.droppedAt = -Infinity;
             dt = 0;
         }
         // A slow frame may finish several flights. Report just one landing.
         let landed: 'mill' | 'dispatch' | undefined;
         while (this.flights.length && clock - this.flights[0].at >= transferTime) {
-            const done = this.flights.shift()!;
-            if (done.to) landed = done.bag ? 'dispatch' : 'mill';
-            else this.caughtAt = done.at + transferTime;
+            this.flights.shift();
+            landed = 'mill';
         }
         for (let area = 0; area < fields.length; area++) {
             const fx = this.lines[area];
-            fx.sample(fields[area], dt, extraReady);
+            fx.sample(fields[area], dt, area === 0 || extraReady);
             const raw = fx.raw - bags[area], processed = fx.goods - goods[area];
             fx.raw = bags[area];
             fx.goods = goods[area];
             if (!dt || (!raw && !processed)) continue;
-            const { mill, pickup } = layout.fields[area];
-            // A single animated ingredient stands for a short run of units.
-            // Sample transfers only after inventory actually changes.
-            if ((raw > 0 || processed > 0) && clock - this.sentAt >= .10) {
+            const { mill } = layout.fields[area];
+            if (raw > 0 && clock - this.sentAt >= .10) {
                 const from = { x: player.x + (farm.facing === 'left' ? 30 : -30), y: player.y - 42 };
-                const to = raw > 0 ? { x: mill.x, y: mill.y - 83 } : dockStack;
-                this.flights.push({ area, at: clock, from, to, bag: processed > 0, amount: 0 });
+                const to = { x: mill.x, y: mill.y - 83 };
+                this.flights.push({ area, at: clock, from, to });
                 this.sentAt = clock;
             }
-            if (processed < 0) {
-                this.flights.push({ area, at: clock, from: { x: pickup.x - 61, y: pickup.y - 6 }, bag: true, amount: -processed });
+            if (processed < 0) this.caughtAt = clock;
+            if (processed > 0) {
+                if (clock - this.droppedAt >= .16) landed = 'dispatch';
+                this.droppedAt = clock;
             }
         }
         this.dispatch.update(farm, dt);
@@ -87,26 +88,55 @@ export class FarmMotion {
         return farm.visualClock - Math.max(farm.lastCatch, this.caughtAt);
     }
 
-    // Accounting remains immediate. A flying ear of corn cannot also be on
-    // the top of the world-space stack before its arc has finished.
+    // Only raw harvest rewards enter inventory before their animation lands.
     carried(farm: Farm) {
         let amount = farm.pack;
         for (const r of farm.rewards) {
             if (r.age < (r.pickupOnly ? pickupSeconds : flightSeconds)) amount -= r.amount ?? 0;
         }
-        for (const parcel of this.flights) amount -= parcel.amount;
         return Math.max(0, amount);
     }
 
-    handoffs(p: Brush, clock: number, ox: number, oy: number, bag: Spot) {
+    handoffs(p: Brush, farm: Farm, ox: number, oy: number, bag: Spot) {
+        const { visualClock:clock, cargo } = farm;
         for (const flight of this.flights) {
             const u = (clock - flight.at) / transferTime;
-            const endX = flight.to ? flight.to.x + ox : bag.x;
-            const endY = flight.to ? flight.to.y + oy : bag.y;
             const arc = 4 * u * (1 - u);
-            const x = (flight.from.x + ox) * (1 - u) + endX * u;
-            const y = (flight.from.y + oy) * (1 - u) + endY * u - arc * 66;
-            (flight.bag ? packet : produce)(p, flight.area, x, y, 31 + 13 * arc);
+            const x = ox + flight.from.x * (1 - u) + flight.to.x * u;
+            const y = oy + flight.from.y * (1 - u) + flight.to.y * u - arc * 66;
+            produce(p, flight.area, x, y, 31 + 13 * arc);
+        }
+        const age = clock - this.droppedAt;
+        if (age < .2) sprite(p, spark, dockStack.x + ox + 23, dockStack.y + oy - 39 - age * 90,
+            33, 33, 1 - age * 5, age * 7);
+        if (!cargo) return;
+        // Draw the exact parcels still in transit. Their arrival clocks also
+        // control the shelf, pack and dock counters, including on slow frames.
+        const { target } = cargo, collect = target.kind === 'shelf';
+        for (let i = cargo.next; i < cargo.parcels.length; i++) {
+            const parcel = cargo.parcels[i], { area, arrival } = parcel;
+            const u = 1 - (arrival - cargo.elapsed) / cargoFlightSeconds;
+            if (u < 0) break;
+            let px = ox + dockStack.x, py = oy + dockStack.y - 22, bow = 0;
+            if (collect) {
+                // Keep the arc continuous as the stack shrinks or the player changes sides.
+                let origin = this.takeoffs.get(parcel);
+                if (!origin) {
+                    const offset = topPacket(farm.fields[area], this.lines[area].milled);
+                    const x = target.x + offset.x;
+                    origin = { x, y: target.y + offset.y, bow: ox + x < bag.x ? -49 : 49 };
+                    this.takeoffs.set(parcel, origin);
+                }
+                px = ox + origin.x;
+                py = oy + origin.y;
+                bow = origin.bow;
+            }
+            const arc = 4 * u * (1 - u), t = collect ? u : 1 - u;
+            const x = px + (bag.x - px) * t + bow * arc;
+            const y = py + (bag.y - py) * t - (collect ? 86 : 104) * arc;
+            const size = 45 + 17 * arc - t * 12;
+            sprite(p, spark, x + 16, y + 12, 22, 22, arc, u * 6);
+            packet(p, area, x, y, size);
         }
     }
 }

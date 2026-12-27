@@ -3,10 +3,10 @@ import { deepStrictEqual, equal, ok } from 'node:assert/strict';
 import sharp from 'sharp';
 import { center, maxGoodsLevel, productTitles } from '../cocos/assets/scripts/Config';
 import { Game } from '../cocos/assets/scripts/Game';
-import { atlas, baseMachineArt, machineIcon, factoryGoodsArt, fx, goodsArt, type Paint } from '../cocos/assets/scripts/Paint';
+import { atlas, baseMachineArt, boardGoodsSize, machineIcon, factoryGoodsArt, fx, goodsArt, type Paint } from '../cocos/assets/scripts/Paint';
 import { Play } from '../cocos/assets/scripts/Play';
 import { BoardFeedback } from '../cocos/assets/scripts/board/BoardFeedback';
-import { cx, cy, held, pose } from '../cocos/assets/scripts/board/BoardMotion';
+import { cx, cy, held, pose, tileSize } from '../cocos/assets/scripts/board/BoardMotion';
 import { drawBadge, drawPiece } from '../cocos/assets/scripts/board/BoardPiece';
 import { drawProductChain } from '../cocos/assets/scripts/ui/BoardDialogs';
 import { drawWarehouse } from '../cocos/assets/scripts/ui/WarehouseDialog';
@@ -15,6 +15,7 @@ import { bundleArt, recorder } from './cocosDrawing';
 function started() {
     const play = new Play({ save() {}, sound() {}, music() {} });
     const game = play.game;
+    game.farm.fields[0].open = true;
     ok(game.build(0) && game.build(2));
     game.supply.seed(8);
     return play;
@@ -26,7 +27,7 @@ test('ticket art preserves size and opacity for all 72 popcorn and 72 rice cake 
     for (let id = 0; id < 12; id++) for (let level = 1; level <= 12; level++) {
         draws.length = 0;
         goodsArt(art.p, id, level, 100, 60, 44, .5, 36);
-        equal(art.labels.size, 0); // The ticket supplies its own label.
+        equal(art.labels.size, 0);
         const frame = (id % 6) * 12 + level - 1;
         deepStrictEqual(draws, [[id < 6 ? 'harvest' : 'riceCakes', frame, 100, 60, 44, 36, .5]]);
     }
@@ -151,8 +152,8 @@ function pieceView(p: Paint) {
         products: Array.from({ length: 12 }, (_, i) => ({ stock: i + 2, open: false })) };
 }
 
-test('every upgrade gains visible area behind the actual level badge on a 375 px board', async () => {
-    const side = 39, art = recorder(), view = pieceView(art.p);
+test('every board product grows in visible area with or without its customer pin', async () => {
+    const art = recorder(), view = pieceView(art.p);
     const { page, rect: [left, top, width, height] } = bundleArt.production.harvest;
     const grids = {
         harvest: sharp('cocos/assets/production/' + page + '.png').extract({ left, top, width, height }),
@@ -160,31 +161,42 @@ test('every upgrade gains visible area behind the actual level badge on a 375 px
     };
     for (const sheet of ['harvest', 'riceCakes'] as const) {
         const [cols, rows] = atlas[sheet];
-        const alpha = await grids[sheet].resize(cols * side, rows * side)
-            .extractChannel('alpha').raw().toBuffer();
+        const { data: alpha, info } = await grids[sheet].extractChannel('alpha').raw().toBuffer({ resolveWithObject: true });
+        const side = info.width / cols;
+        equal(side * rows, info.height);
         for (let row = 0; row < 6; row++) {
             const product = row + (sheet === 'harvest' ? 0 : 6);
-            let previous = 0;
+            let previous = 0, previousMarked = 0, previousWidth = 78;
             for (let level = 1; level <= 12; level++) {
                 art.clear();
                 const boxes: number[][] = [];
                 art.p.box = (x, y, w, h, r) => { boxes.push([x, y, w, h, r]); };
-                drawPiece(view, { kind: 'goods', product, level }, pose(100, 100));
+                const item = { kind: 'goods' as const, product, level };
+                drawPiece(view, item, pose(100, 100));
+                drawBadge(view, item, 100, 100, 'R1');
                 const frame = row * 12 + level - 1;
                 const piece = art.sprites.find(s => s.sprite === sheet + frame);
-                ok(piece && piece.width === side * 2);
+                ok(piece && piece.width > previousWidth && piece.width < tileSize);
+                equal(piece.x, 100);
+                equal(piece.y, 100);
+                equal(art.labels.size, 0);
                 const [x, y, w, h, radius] = boxes[0];
                 const u = frame % cols * side, v = Math.floor(frame / cols) * side;
-                let visible = 0;
+                // Project the alpha of each source texel at the size actually drawn.
+                const scale = piece.width / side;
+                let visible = 0, marked = 0;
                 for (let j = 0; j < side; ++j) for (let i = 0; i < side; ++i) {
-                    const px = piece.x - side + 2 * i + 1, py = piece.y - side + 2 * j + 1;
+                    const coverage = alpha[(v + j) * info.width + u + i] * scale * scale;
+                    visible += coverage;
+                    const px = piece.x + (i + .5 - side / 2) * scale, py = piece.y + (j + .5 - side / 2) * scale;
                     const dx = Math.max(x + radius - px, px - x - w + radius, 0);
                     const dy = Math.max(y + radius - py, py - y - h + radius, 0);
-                    if (dx * dx + dy * dy > radius * radius)
-                        visible += alpha[(v + j) * cols * side + u + i];
+                    if (dx * dx + dy * dy > radius * radius) marked += coverage;
                 }
-                ok(visible > previous, sheet + ' flavour ' + row + ', grade ' + level);
+                ok(visible > previous && marked > previousMarked, sheet + ' flavour ' + row + ', grade ' + level);
                 previous = visible;
+                previousMarked = marked;
+                previousWidth = piece.width;
             }
         }
     }
@@ -267,7 +279,7 @@ test('two fast unlocks keep separate locks and reaching for one result only stop
     deepStrictEqual(cracks(), []);
 });
 
-test('a newly opened region lights only remaining seals and keeps the second row hidden', () => {
+test('the caramel region stays locked on day two and lights only remaining seals on day three', () => {
     const art = recorder(), play = started();
     const g = play.game;
     g.board[9] = { kind: 'goods', product: 0, level: 1 };
@@ -282,16 +294,40 @@ test('a newly opened region lights only remaining seals and keeps the second row
     tap('交付');
     play.tick(1.2);
     render();
+    ok(!art.labels.has('焦糖爆米花机蓝图') && !art.labels.has('棋盘新区'));
     tap('领取并进入第 2 天');
     play.tick(.28);
     render();
+    equal(g.day, 2);
+    ok(!g.visible(2) && art.labels.has('第3天'));
+    ok(!art.images.includes('effects' + fx.mint));
+    const tray = () => art.sprites.filter(s => s.sprite.startsWith('harvest') && s.y === 171);
+    const meals = tray();
+    deepStrictEqual(meals.map(s => s.sprite), ['harvest2', 'harvest3', 'harvest4']);
+    ok(meals.every(s => s.width === 56));
+    equal(meals[1].x, 375);
+    ok(Math.abs(meals[0].x + meals[2].x - 750) < 1e-6);
+    for (const order of g.current()) {
+        ok(g.prepareTicket(order));
+        render();
+        tap('交付');
+        play.tick(1.2);
+    }
+    render();
+    ok(art.labels.has('焦糖爆米花机蓝图') && art.labels.has('棋盘新区'));
+    tap('领取并进入第 3 天');
+    play.tick(.28);
+    render();
+    equal(g.day, 3);
+    equal(g.blueprint, 3);
+    deepStrictEqual(tray().map(s => s.sprite), ['harvest15', 'harvest4', 'harvest3']);
     const glints = art.sprites.filter(s => s.sprite === 'effects' + fx.mint);
     deepStrictEqual(glints.map(s => [s.x, s.y]), [2, 3, 10].map(i => [cx(i), cy(i)]));
     ok(g.visible(2) && !g.visible(3));
-    ok(!art.sprites.some(s => s.sprite.startsWith('harvest') && s.x === cx(3) && s.y === cy(3) - 6));
+    ok(!art.sprites.some(s => s.sprite.startsWith('harvest') && s.x === cx(3) && s.y === cy(3)));
     play.tick(.6);
     render();
-    ok(!art.images.includes('effects' + fx.mint) && !art.labels.has('第2天'));
+    ok(!art.images.includes('effects' + fx.mint) && !art.labels.has('第3天'));
 });
 
 test('leaving during the last sale restores a settled day without replaying the guest or payment', () => {
@@ -326,7 +362,7 @@ test('leaving during the last sale restores a settled day without replaying the 
     }
 });
 
-test('grade stays at the lower right of a sealed, flying or lifted piece', () => {
+test('sealed, flying and lifted pieces keep their level-specific size without corner grades', () => {
     const art = recorder(), view = pieceView(art.p);
     for (const product of [0, 11]) for (const level of [1, 9, 10, 12]) {
         for (const at of [pose(375, 650), pose(355, 580, .58, .58, 24), held(410, 510, .15)]) {
@@ -334,34 +370,29 @@ test('grade stays at the lower right of a sealed, flying or lifted piece', () =>
             const item = { product, level, kind: at.lift ? 'goods' as const : 'seal' as const };
             drawPiece(view, item, at);
             const food = art.sprites.find(s => s.sprite.startsWith(product === 0 ? 'harvest' : 'riceCakes'));
-            equal(food?.width, (at.lift ? 78 : 72) * at.sx);
+            equal(food?.width, boardGoodsSize(level) * at.sx);
+            equal(food?.y, at.y);
             if (!at.lift) {
                 drawBadge(view, item, at.x, at.y);
                 ok(art.images.includes('icons3'));
             }
-            const [x, y] = art.labels.get(String(level))!;
-            ok(x > at.x && x < at.x + 45 * at.sx && y > at.y && y < at.y + 45 * at.sy);
+            equal(art.labels.size, 0);
         }
     }
 });
 
-test('paired flavours keep distinct grade plates on the board and in storage', () => {
+test('paired flavours retain distinct art without level plates on the board or in storage', () => {
     const art = recorder(), view = pieceView(art.p);
-    const plates: string[] = [];
-    let rim = false;
-    art.p.box = (_x, _y, _w, h, r, color) => {
-        if (rim) plates.push(color + (r === h / 2 ? ' round' : ' square'));
-        rim = color === '#ffe6ad';
-    };
     for (const level of [1, 12]) {
+        art.clear();
         const pair = [2, 8].map(product => ({ kind: 'goods' as const, product, level }));
-        plates.length = 0;
         for (const item of pair) drawPiece(view, item, pose(60, 60));
         drawWarehouse({ p: art.p, hit() {}, close() {} }, pair, true, () => {});
-        equal(plates.length, 4);
-        deepStrictEqual(plates.slice(0, 2), plates.slice(2));
-        ok(plates[0].endsWith(' square') && plates[1].endsWith(' round'));
-        ok(plates[0].slice(0, 7) !== plates[1].slice(0, 7));
+        for (const sheet of ['harvest', 'riceCakes']) {
+            const frame = 2 * maxGoodsLevel + level - 1;
+            equal(art.images.filter(id => id === sheet + frame).length, 2);
+        }
+        ok(!art.labels.has(String(level)));
     }
 });
 

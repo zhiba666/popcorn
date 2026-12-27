@@ -1,9 +1,9 @@
 import { test } from 'node:test';
 import { deepStrictEqual, equal, ok } from 'node:assert/strict';
 import { Game, type Order } from '../cocos/assets/scripts/Game';
-import { farmToSupply, loaderStation, type FarmStation } from '../cocos/assets/scripts/farm/Farm';
+import { farmToSupply, loaderStation, officeStation, workerStations, unloadSeconds, type FarmStation } from '../cocos/assets/scripts/farm/Farm';
 import { layout, type Spot } from '../cocos/assets/scripts/farm/FarmMap';
-import { recipe as farmRecipe } from '../cocos/assets/scripts/farm/FarmLine';
+import { loadingValues } from '../cocos/assets/scripts/farm/FarmGrowth';
 import { recipe } from '../cocos/assets/scripts/workshop/Factory';
 import { geneCost } from '../cocos/assets/scripts/BoardSupply';
 
@@ -23,23 +23,36 @@ function stockedFarm() {
 function work(g: Game, at: Spot, seconds = .05) {
     const f = g.farm;
     Object.assign(f.player, { x: at.x, y: at.y });
-    for (let i = 0; i < seconds * 20; i++) {
-        f.control(.05);
-        g.advance(.05, true);
+    for (let left = seconds; left > 1e-8; left -= .05) {
+        let remaining = Math.min(left, .05);
+        f.control(remaining, 0, 0, afterLanding => {
+            g.advance(remaining - afterLanding, true);
+            remaining = afterLanding;
+        });
+        g.advance(remaining, true);
     }
+}
+
+function dropOff(g: Game) {
+    const f = g.farm, amount = f.goods.reduce((a, b) => a + b, 0);
+    if (!amount) return;
+    const before = f.waiting + f.shipped.reduce((a, b) => a + b, 0);
+    work(g, layout.dispatch, unloadSeconds(amount));
+    ok(!f.goods.some(Boolean));
+    equal(f.waiting + f.shipped.reduce((a, b) => a + b, 0), before + amount);
 }
 
 function collectAndDeliver(g: Game) {
     const f = g.farm;
     for (const [area, field] of f.fields.entries()) {
+        if (!field.line.output) continue;
+        if (f.pack + field.line.output > f.capacity) dropOff(g);
+        // The mill may have produced more while we were unloading at the dock.
         const amount = field.line.output;
-        if (!amount) continue;
-        if (f.pack + amount > f.capacity) work(g, layout.dispatch);
-        work(g, layout.fields[area].pickup);
+        work(g, layout.fields[area].pickup, unloadSeconds(amount));
         equal(f.goods[area], amount);
     }
-    if (f.goods.some(Boolean)) work(g, layout.dispatch);
-    ok(!f.goods.some(Boolean));
+    dropOff(g);
     Object.assign(f.player, layout.spawn);
 }
 
@@ -53,31 +66,59 @@ function waitFor(g: Game, ready: () => boolean, step = 60) {
     }
 }
 
-function purchase(g: Game, area: number, action: FarmStation['action']) {
-    const f = g.farm, site = action === 'loader' ? loaderStation : f.fields[area].stations.find(s => s.action === action)!;
+function purchase(g: Game, area: number, action: Exclude<FarmStation['action'], 'office'>) {
+    const f = g.farm;
+    const site = action === 'loader' ? loaderStation : action === 'worker' ? workerStations[area]
+        : f.fields[area].stations.find(s => s.action === action)!;
     const price = f.price(site);
-    ok(price);
+    ok(price !== undefined);
     waitFor(g, () => g.cash >= price);
-    Object.assign(f.player, { x: site.x, y: site.y });
+    const hold = (target: FarmStation) => {
+        work(g, target, 1.45);
+        equal(f.control(.05).completed, target);
+        g.advance(.05, true);
+    };
+    // Only the selected team can be charged after entering the shared office.
+    if (action === 'worker' || action === 'loader') {
+        hold(officeStation);
+        equal(f.price(site), price);
+        ok(f.startFunding(site));
+    }
+    hold(site);
+    equal(f.price(site), 0);
     ok(f.purchase(site), 'Failed to buy ' + area + ' ' + action);
-    Object.assign(f.player, layout.spawn);
+    work(g, layout.spawn);
+}
+
+function openField(g: Game, area: number) {
+    const field = g.farm.fields[area];
+    ok(!field.open && field.canBuild() && !field.canUnlock());
+    purchase(g, area, 'mill');
+    ok(!field.open && !field.canBuild() && field.canUnlock());
+    const next = g.farm.fields[area + 1];
+    if (next) ok(!next.canBuild());
+    purchase(g, area, 'unlock');
+    ok(field.open && !field.canUnlock());
+    if (next) ok(next.canBuild());
 }
 
 function harvestOpening() {
     const g = new Game(), f = g.farm, { intake, pickup } = layout.fields[0];
-    purchase(g, 0, 'mill');
-    for (const plant of f.fields[0].plants) {
-        if (f.pack >= 100) break;
-        if (plant.readyAt <= g.elapsed) work(g, plant, 1.2);
-    }
-    ok(f.pack >= 100);
-    work(g, intake, 2);
+    openField(g, 0);
+    const { plants, line } = f.fields[0], crop = plants.length;
     for (let trip = 1; trip <= 3; trip++) {
-        g.advanceTime(20);
-        work(g, pickup);
-        equal(f.goods[0], farmRecipe.capacity);
-        work(g, layout.dispatch, farmRecipe.capacity);
-        equal(f.shipped[0], trip * farmRecipe.capacity);
+        // Each harvest fits into one shelf. Revisit the field after regrowth.
+        for (const plant of plants) if (plant.readyAt <= g.elapsed) work(g, plant, 1.5);
+        equal(f.bags[0], crop);
+        work(g, intake, unloadSeconds(crop));
+        equal(f.bags[0], 0);
+        g.advanceTime(crop * line.millSeconds);
+        equal(line.output, crop);
+        work(g, pickup, unloadSeconds(crop));
+        equal(f.goods[0], crop);
+        dropOff(g);
+        work(g, layout.dispatch, crop * loadingValues[f.loadLevel]);
+        equal(f.shipped[0], trip * crop);
     }
     purchase(g, 0, 'loader');
     purchase(g, 0, 'worker');
@@ -103,19 +144,13 @@ function automateRequiredFields(g: Game, machine: number) {
     // The rice press needs its field a day before any order uses rice.
     // Base foods in stock slots 8 and 9 come from crops 0 and 1.
     const last = Math.max(...recipe(machine).map(i => farmToSupply.indexOf(i >= 8 ? i - 8 : i)));
-    if (!g.farm.fields[last].open) {
+    if (!g.farm.fields[last].open && !g.supply.state.open[machine]) {
         ok(!g.build(machine));
         equal(g.blueprint, machine);
     }
     for (let area = 0; area <= last; area++) {
         const field = g.farm.fields[area];
-        if (!field.open) {
-            ok(!field.canUnlock());
-            for (const site of g.farm.fields[area - 1].stations) finishStation(g, site);
-            ok(field.canUnlock());
-            purchase(g, area, 'unlock');
-        }
-        if (!field.line.mill) purchase(g, area, 'mill');
+        if (!field.open) openField(g, area);
         while (field.workers.length < 3) purchase(g, area, 'worker');
     }
 }
@@ -263,6 +298,13 @@ test('70 days from hand-harvested corn to all twelve products without any resour
             built.push([day, id]);
         }
         if (day === 2) {
+            // The starting line now needs more milk. Cane can wait for the caramel blueprint.
+            equal(id, undefined);
+            automateRequiredFields(g, 2);
+            const corn = g.farm.fields[0];
+            equal(corn.line.priceLevel, 0);
+            ok(g.farm.fields[1].open && !g.farm.fields[2].open);
+            finishStation(g, corn.stations.find(s => s.action === 'mill')!);
             const speed = g.supply.rate(2);
             ok(g.upgrade(2, 'speed'));
             ok(g.supply.rate(2) < speed);
@@ -281,7 +323,7 @@ test('70 days from hand-harvested corn to all twelve products without any resour
         g = settle(g);
     }
     deepStrictEqual(built, [
-        [2, 3], [5, 4], [7, 1], [8, 8], [10, 5], [12, 9],
+        [3, 3], [5, 4], [7, 1], [8, 8], [10, 5], [12, 9],
         [15, 10], [18, 6], [21, 11], [24, 12], [27, 7], [30, 13],
     ]);
     equal(g.day, 71);

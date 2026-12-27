@@ -18,6 +18,7 @@ import { WorkshopMotion } from './WorkshopMotion';
 
 type Controls = {
     hit: Hit;
+    machine?: (id:number,x:number,y:number,w:number,h:number,open:()=>void)=>void;
     closePressed?: boolean;
     slide?: Slide;
     cue?(event: GameCue, variant?: number): void;
@@ -63,14 +64,12 @@ function shortages(factory:Factory,slots:Station[],view:View,compact:boolean) {
 // The press at the inside bend sits immediately in front of the rice packer.
 // Put its indicator on the bench just as we do on the near half of the ring.
 function frontWarning(stage:number,st:Station) {
-    // The first presses below each raised platform share their overhead
-    // space with the gear of the machine behind, even at minimum zoom.
     return stage===3 ? st.id===6 || st.id===7 || (st.id>=9 && st.id<14) : st.id===11;
 }
 
 function drawStatus(p:Paint,factory:Factory,st:Station,control:ReturnType<typeof controlsAt>,z:number,bottom:number,
     alert:Shortage|undefined) {
-    const {id}=st, {x:body,y,gx,cog,panelX,panelY,slope}=control;
+    const {id}=st, {x:body,y,panelX,panelY,slope}=control;
     const {units}=factory.state;
     const {job,queued}=units[id];
     const packer=id>=14;
@@ -78,17 +77,17 @@ function drawStatus(p:Paint,factory:Factory,st:Station,control:ReturnType<typeof
     const blocked=job && job.progress>=1;
     const active=blocked ? undefined : job;
     const idle=!job && missing===undefined;
-    // Keep routine information on the front of the bench. The readout
-    // follows the yaw of the fascia, opposite the dial and clear of the chute.
     const sizeAtDepth=z*depthScale(st.y);
-    const side=Math.sign(gx-panelX);
     const ring=factory.state.stage===3;
     const slide=!ring && (id===2 || id===3);
+    // Follow the panel slope away from the discharge. The first three
+    // ramps leave through the middle, the next two through the sides.
+    const shift=id>=2 && id<=4 ? -38 : id===5 || id===8 ? 66 : 0;
     // In the diamond halls the outlet occupies the front face. Use the
     // opposite short face for the readout, following its reverse slope.
     const face=Math.sign(slope);
     const overhead=!ring && id===15;
-    const lampX=ring ? panelX-side*38*sizeAtDepth/Math.hypot(1,slope)
+    const lampX=ring ? panelX+face*shift*sizeAtDepth
         : overhead ? body : body+face*68*z;
     const lampY=ring ? panelY+(lampX-panelX)*slope
         : overhead ? y-133*z : y+90*z-(lampX-body-face*28*z)*slope;
@@ -137,15 +136,8 @@ function drawStatus(p:Paint,factory:Factory,st:Station,control:ReturnType<typeof
     const h=fault ? badgeHeight(z) : limit(31*sizeAtDepth,18,39);
     const minWidth=meter ? 28 : idle || !overview ? 52 : queued>=99 ? 36 : 30;
     const w=fault ? badgeWidth(z) : limit(66*sizeAtDepth,minWidth,94);
-    // At minimum zoom a three-digit queue can reach the adjacent dial.
-    // Keep the label in its own rectangular bay while respecting both ends.
-    const offset=Math.max(fault ? 0 : Math.abs(lampX-panelX),
-        (cog+w)/2+2-Math.abs(gx-panelX));
-    const bx=ring ? panelX-side*offset : overhead ? lampX
-        : body+face*Math.max(Math.abs(lampX-body),face*(gx-body)+(cog+w)/2+2);
-    const by=ring ? panelY+(bx-panelX)*slope : lampY-(bx-lampX)*slope;
-    const x=mounted ? bx : body+control.signShift;
-    const left=x-w/2, top=mounted ? by-h/2 : badgeTop(y,z,factory.state.stage), cy=top+h*.48;
+    const x=mounted ? lampX : body+control.signShift;
+    const left=x-w/2, top=mounted ? lampY-h/2 : badgeTop(y,z,factory.state.stage), cy=top+h*.48;
     const d=limit(18*sizeAtDepth,9,21);
     if(!mounted && lampX+d>0 && lampX-d<750 && lampY+d>94 && lampY-d<bottom) {
         p.box(lampX-d*.5,lampY-d*.5,d,d,d*.5,'#643011');
@@ -271,12 +263,6 @@ export class FactoryRoom {
             this.panel={id:pending};
             this.destination=undefined;
         };
-        const boost=(id:number)=>{
-            if(!packing.boost(factory,id,time))return controls.cue?.('denied');
-            this.motion.tap(id);
-            controls.cue?.('boost');
-            controls.feedback('');
-        };
         const openPanel=(id:number)=>{
             this.panel={id};
             controls.cue?.('open');
@@ -293,18 +279,19 @@ export class FactoryRoom {
         p.clip(0,94,750,bottom-94,paint=>{
             if (paint.workshop) paint.workshop(scene); else basicFloor(paint,scene);
             // The mask clips pixels, but touch handlers also need the same bounds.
-            const hit:Hit=(x,y,w,h,run)=>{
+            const hit=(x:number,y:number,w:number,h:number,run:()=>void,machine?:number)=>{
                 const l=Math.max(0,x),t=Math.max(94,y);
                 const r=Math.min(750,x+w),b=Math.min(bottom,y+h);
-                if(!this.panel && r>l && b>t)controls.hit(l,t,r-l,b-t,run);
+                if(this.panel || r<=l || b<=t)return;
+                if(machine!==undefined && controls.machine)controls.machine(machine,l,t,r-l,b-t,run);
+                else controls.hit(l,t,r-l,b-t,run);
             };
             const z=view.scale;
-            const gears:{st:Station; control:ReturnType<typeof controlsAt>}[]=[];
             let buildButton:(()=>void)|undefined;
             for (const st of slots) {
                 const {id}=st;
                 const control=controlsAt(view,st);
-                const {x,y,w,cog,gx,gy}=control;
+                const {x,y,w,bodyTop,bodyBottom}=control;
                 if(id>=18) {
                     const {cy,top,height,signW,signH}=storePlacement(view,stage,id);
                     const open=()=>openPanel(id);
@@ -335,19 +322,7 @@ export class FactoryRoom {
                     continue;
                 }
                 drawStatus(paint,factory,st,control,z,bottom,alerts[id]);
-                hit(x-w/2,y-w*.52,w,w*1.03,()=>boost(id));
-                if(gx+cog/2<=0 || gx-cog/2>=750 || gy+cog/2<=94 || gy-cog/2>=bottom)continue;
-                gears.push({st,control});
-            }
-            // Keep the enamel faces in one pass. At minimum zoom a packer's
-            // dial can sit slightly below its mount to leave room for tapping.
-            for(const {st:{id},control:{gx:x,gy:y,cog:size,touch}} of gears) {
-                hit(x-touch/2,y-touch/2,touch,touch,()=>openPanel(id));
-                if(paint.workshopArt)paint.workshopArt(z<.82?'settingsSmall':'settings',x,y,size,size);
-                else {
-                    paint.box(x-size/2,y-size/2,size,size,size/2,'#fff1d2');
-                    paint.text('⚙',x,y,size*.8,'#254b45');
-                }
+                hit(x-w/2,bodyTop,w,bodyBottom-bodyTop,()=>openPanel(id),id);
             }
             buildButton?.();
             packing.draw(paint,stage,view,time);

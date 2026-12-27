@@ -24,12 +24,12 @@ export function ticketPlans(g: Game) {
 }
 
 function ticketLift(boardInset: number, menuRow: boolean) {
-    return Math.min(138, Math.round(boardInset * (menuRow ? .92 : .64)));
+    return Math.min(99, Math.round(boardInset * (menuRow ? .92 : .64)));
 }
 
-// The village backdrop ends at the rail, seven units below the receipt edge.
+// The village backdrop ends at the rail, five units below the receipt edge.
 export function orderRailY(boardInset: number, menuRow: boolean) {
-    return paperY(ticketLift(boardInset, menuRow)) + 7;
+    return paperY(ticketLift(boardInset, menuRow)) + 5;
 }
 
 export function orderBottom(boardInset: number, menuRow: boolean) {
@@ -41,7 +41,7 @@ export function drawOrderTickets(p: Paint, hit: Hit, view: Tickets) {
     const lift = ticketLift(boardInset, menuRow);
     if (p.shop) {
         const y = orderRailY(boardInset, menuRow);
-        finish(p, 'rail', 0, y, 750, stripBottom(lift) - 15 - y, 0);
+        finish(p, 'rail', 0, y, 750, stripBottom(lift) - 10 - y, 0);
     }
     const hits = view.strip.draw(p, plans, time, feedback, view.food, lift, boardInset, view.balanceX);
     for (const h of hits)

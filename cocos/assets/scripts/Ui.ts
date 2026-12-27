@@ -1,4 +1,3 @@
-import { ingredients, type Item } from './Config';
 import type { Paint, Surface } from './Paint';
 
 export const cocoa = '#59301d', leaf = '#10634f', caramel = '#89471e', ivory = '#fff8df';
@@ -44,18 +43,6 @@ export function button(p: Paint, hit: Hit, label: string, x: number, y: number, 
 
 export function icon(p: Paint, i: number, x: number, y: number, w: number) {
     p.art('icons', i, x, y, w, w);
-}
-
-// Match each family on the tray, receipts and warehouse shelves, even at ticket size.
-export function foodGrade(p: Paint, item: Pick<Item, 'product' | 'level'>, right: number, y: number,
-                          size: number, opacity = 1) {
-    const rice = item.product >= ingredients.length;
-    const w = size * (item.level >= 10 ? 1.54 : 1.15), h = size + 2;
-    const r = rice ? h / 2 : size * .37;
-    const alpha = opacity >= 1 ? '' : Math.round(opacity * 255).toString(16).padStart(2, '0');
-    p.box(right - w - 1.5, y - h / 2 - 1.5, w + 3, h + 3, r + 1.5, '#ffe6ad' + alpha);
-    p.box(right - w, y - h / 2, w, h, r, (rice ? '#204b73' : cocoa) + alpha);
-    p.text(String(item.level), right - w / 2, y, Math.round(size), ivory + alpha);
 }
 
 export function tag(p: Paint, label: string, x: number, y: number, w: number, fill = ink, size = 21) {

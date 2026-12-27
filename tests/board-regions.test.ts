@@ -2,7 +2,7 @@ import { test } from 'node:test';
 import { equal, ok } from 'node:assert/strict';
 import { initialBoard, regions } from '../cocos/assets/scripts/Config';
 import { Play } from '../cocos/assets/scripts/Play';
-import { cx, cy } from '../cocos/assets/scripts/board/BoardMotion';
+import { cx, cy, tileSize } from '../cocos/assets/scripts/board/BoardMotion';
 import { recorder } from './cocosDrawing';
 
 test('future date plates stay inside the remaining seals after early clearance', () => {
@@ -29,7 +29,7 @@ test('future date plates stay inside the remaining seals after early clearance',
             ok(plate);
             for (let i = 0; i < g.board.length; i++) {
                 if (cells.includes(i) && g.board[i]?.kind === 'seal') continue;
-                ok(Math.abs(cx(i) - plate.x) >= 46 + plate.width / 2 || Math.abs(cy(i) - plate.y) >= 92,
+                ok(Math.abs(cx(i) - plate.x) >= (tileSize + plate.width) / 2 || Math.abs(cy(i) - plate.y) >= tileSize,
                     'day ' + day + ' plate overlaps cell ' + i);
             }
         }

@@ -63,11 +63,6 @@ export function stations(factory: Factory, pending?:number, expansion?:Expansion
     return result.sort((a,b)=>a.y-b.y);
 }
 
-// The enamel dial is set into the end of the plinth. Its hit area remains
-// finger-sized even when the entire factory is visible.
-const cogWidth=(z:number)=>limit(36*z,18,44);
-const touchWidth=(cog:number)=>Math.max(46,cog+8);
-
 // Fit the action into the clear part of a rectangular bay at overview zoom.
 // Its visible edges and its hit rectangle must move together.
 export function buildAt(st:Pick<Station,'id'>, x:number, y:number, z:number) {
@@ -83,25 +78,21 @@ export function controlsAt(v:View, station:Pick<Station,'x'|'y'|'id'>) {
     const z=v.scale;
     const size=z*depthScale(station.y);
     const w=limit(164*size,48,266);
-    const cog=cogWidth(size), touch=touchWidth(cog);
+    // The housing extends above the deck. At the inside bend, leave a
+    // finger's movement allowance below the centre of the rice packer.
+    let bodyTop=y-w*.68;
+    const bodyBottom=y+w*.42;
+    if(v.stage===2 && station.id===11) {
+        const packer=stationPosition(v.stage,15,v.expansion);
+        bodyTop=Math.max(bodyTop,screen(v,...packer)[1]+11);
+    }
     const frame=benchFrame(benchTurn(v.stage,station.id));
     const [u,v0]=frame.point(0,49,52);
     const panelX=x+u*size,panelY=y+v0*size,slope=frame.slope;
-    // The table faces diagonally. Seat the dial on its near corner so
-    // the chute stays visible and the entire centre still takes a tap.
-    // The rice packer shares its near corner with the next press.
-    const clearance=touch/2+3;
-    const ricePack=station.id===15;
-    // The rotunda's left packer shares its lower corner with the shipping
-    // counter. Bring its dial inboard so both remain tappable at overview.
-    const dial=station.id===14 && v.stage===3 ? -30 : -Math.sign(frame.sin)*68;
-    const [a,b]=ricePack ? frame.point(54,-46,70) : frame.point(dial,49,52);
-    const gx=x+(ricePack ? Math.max(clearance,a*size) : a*size);
-    const gy=y+(ricePack ? b*size : Math.max(clearance,b*size));
     // Leave a two-pixel gutter next to the raw store's fixed-width sign.
     const signShift=v.stage===3 ? (station.id===8 ? Math.max(0,70-164*z) : 0) :
         station.id===1 ? -Math.max(0,70-164*z) : 0;
-    return {x,y,w,cog,touch,gx,gy,signShift,panelX,panelY,slope};
+    return {x,y,w,bodyTop,bodyBottom,signShift,panelX,panelY,slope};
 }
 
 // Keep the two source warnings readable in overview, within the gap between

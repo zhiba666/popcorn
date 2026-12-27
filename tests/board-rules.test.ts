@@ -20,7 +20,7 @@ test('the 15 starting tiles are surrounded by 12 connected, disjoint product reg
     const seals = board.flatMap((item, i) => item?.kind === 'seal' ? [i] : []);
     equal(seals.length, 48);
     deepStrictEqual(regions.flatMap(r => r.cells).sort((a, b) => a - b), seals);
-    deepStrictEqual(regions.map(r => r.day), [1, 2, 5, 8, 10, 12, 15, 18, 21, 24, 27, 30]);
+    deepStrictEqual(regions.map(r => r.day), [1, 3, 5, 8, 10, 12, 15, 18, 21, 24, 27, 30]);
     regions.forEach(({ cells, day }, index) => {
         equal(cells.length, 4);
         const connected = new Set([cells[0]]);
@@ -46,10 +46,12 @@ test('date and orthogonal exploration are both required, with no wrap between ro
     deepStrictEqual(board.flatMap((item, i) => item?.kind === 'seal' && visible(board, i) ? [i] : []), [15, 22]);
     board[16] = goods(1, 1);
     equal(previewDrag(board, 16, 9), '');
-    equal(previewDrag(board, 16, 9, 0, 2), 'unseal');
-    equal(visible(board, 2, 2), false);
+    equal(previewDrag(board, 16, 9, 0, 2), '');
+    equal(previewDrag(board, 16, 9, 0, 3), 'unseal');
+    equal(visible(board, 2, 3), false);
     board[9] = goods(1, 2);
-    equal(visible(board, 2, 2), true);
+    equal(visible(board, 2, 2), false);
+    equal(visible(board, 2, 3), true);
     board[13] = null;
     equal(visible(board, 14, 68), false);
     equal(visible(board, 13, 1), true);

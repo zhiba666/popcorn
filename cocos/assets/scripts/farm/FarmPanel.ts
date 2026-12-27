@@ -14,7 +14,6 @@ export const panelArt: SkinAtlas = {
     skillSpeed:      { page, rect: [4, 486, 160, 160] },
     skillBag:        { page, rect: [174, 486, 160, 160] },
     skillSwing:      { page, rect: [344, 486, 160, 160] },
-    skillReach:      { page, rect: [514, 486, 160, 160] },
     skillTimer:      { page, rect: [684, 486, 160, 160] },
 };
 

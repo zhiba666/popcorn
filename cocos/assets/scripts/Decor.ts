@@ -90,7 +90,6 @@ function part(p: Drawing, k: ShopPart, x: number, y: number, w: number, h: numbe
     switch (k) {
         case 'ticket': return panel(p, 'shop7', x, y, w, h, 35, Math.min(23, h * .2));
         case 'ribbon': return button(p, 'book3', x, y, w, h, 149);
-        case 'clip': return art(p, 'shop8', x, y, w, h);
     }
 }
 

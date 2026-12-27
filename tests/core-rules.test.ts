@@ -33,6 +33,9 @@ test('purchasing a production machine cannot reroll the day or create extra orde
     const g = new Game(), opening = dayOrders(1);
     equal(opening.length, 1);
     ok(!g.build(2) && !g.build(3));
+    equal(g.missingField, '玉米田');
+    ok(!g.buildReady && !g.build(0));
+    g.farm.fields[0].open = true;
     ok(g.build(0) && g.build(2));
     deepStrictEqual(g.current(), opening);
     ok(!g.confirmDay() && !g.build(3));
@@ -40,7 +43,16 @@ test('purchasing a production machine cannot reroll the day or create extra orde
     equal(g.blueprint, undefined);
     ok(g.confirmDay());
     deepStrictEqual(g.current(), dayOrders(2));
+    equal(g.blueprint, undefined);
+    g.farm.fields[1].open = g.farm.fields[2].open = true;
+    ok(!g.build(3) && !g.buildReady);
+    for (const order of g.current()) ok(g.prepareTicket(order) && g.deliver(order));
+    equal(g.reward().blueprint, 1);
+    ok(!g.build(3));
+    ok(g.confirmDay());
     equal(g.blueprint, 3);
+    ok(g.build(3));
+    deepStrictEqual(g.current(), dayOrders(3));
 });
 
 test('the save key matches the current format and invalid states are rejected', () => {
@@ -58,6 +70,7 @@ test('invalid customer progress and inconsistent source ranks still reject the s
         ok(invalid({ done }), JSON.stringify(done));
     equal(invalid({ done: ['R2'] }), true);
     const g = new Game();
+    g.farm.fields[0].open = true;
     ok(g.build(0) && g.build(2));
     Object.assign(data, JSON.parse(g.save()));
     equal(invalid({}), false);
@@ -67,9 +80,12 @@ test('invalid customer progress and inconsistent source ranks still reject the s
 
 test('a full board blocks a new dispenser without charging either currency or consuming the blueprint', () => {
     const g = new Game();
+    g.farm.fields[0].open = true;
     ok(g.build(0) && g.build(2));
-    const first = g.current()[0];
-    ok(g.prepareTicket(first) && g.deliver(first) && g.confirmDay());
+    for (let day = 1; day <= 2; day++) {
+        for (const order of g.current()) ok(g.prepareTicket(order) && g.deliver(order));
+        ok(g.confirmDay());
+    }
     g.farm.fields[1].open = g.farm.fields[2].open = true;
     const slot = g.board.indexOf(null);
     g.board = g.board.map(c => c ?? { kind: 'goods', product: 0, level: 1 });

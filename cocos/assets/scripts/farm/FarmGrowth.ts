@@ -7,7 +7,8 @@ export const construction = {
     mill:20, loader:80, worker:progression(60, 2.5, 3),
 };
 export const startingCash = 40;
-export const loadingValues = [1, .8, .625, .5, .375, .25];
+// Seconds per parcel for one loader, whether the player or the employee.
+export const loadingValues = [.2, .16, .125, .1, .075, .05];
 export const loadingPrices = progression(40, 2, loadingValues.length - 1);
 
 // Keep the first corn mill affordable until the player has a way to earn cash.
@@ -19,9 +20,10 @@ export function spendableCash(cash: number, firstLine: { mill: boolean },
 }
 export const harvest = {
     durability:100, recoveryDelay:3, recoveryPerSecond:18,
-    // A short cycle for sparse pasture and orchard plots offsets their smaller
-    // harvests. Dense secondary crops recover more slowly than the two staples.
-    regrow:{corn:32, milk:19, cane:84, berry:45, rice:32, nut:15, wheat:80, cocoa:13},
+    // At one unit per root, each staple regrows 60 per minute and each
+    // flavour 20 per minute. Machine recipes and player travel come later.
+    regrow:{corn:48, milk:36, cane:72, berry:72, rice:48, nut:36, wheat:72, cocoa:36},
+    reach:80, workerReach:24,
     pickup:160, workerPickup:105, playerBeat:.36, workerBeat:.42,
 };
 const percentages = [100,110,120,130,140,150];
@@ -29,32 +31,30 @@ export const playerValues = {
     speed: percentages,
     bag: [128,192,256,320,384,512,576,640,768,896,1024],
     swing: percentages,
-    reach: [140,152,164,176,188,200],
 };
 export type PlayerKey = keyof typeof playerValues;
 export type Skills = Record<PlayerKey, number>;
-export function newSkills():Skills {return {speed:0,bag:0,swing:0,reach:0}}
+export function newSkills():Skills {return {speed:0,bag:0,swing:0}}
 export const workerValues = {
     speed:percentages,
     bag:[32,48,64,80,96,128],
     swing:percentages,
-    reach:[24,56,82,110,140,168],
 };
 const playerPrices = progression(40, 2, 5), staffPrices = progression(40, 2, 5);
 export const trainingPrices={
-    speed:playerPrices,bag:progression(40, 2, playerValues.bag.length - 1),swing:playerPrices,reach:playerPrices,
+    speed:playerPrices,bag:progression(40, 2, playerValues.bag.length - 1),swing:playerPrices,
 };
-export const workerPrices={speed:staffPrices,bag:staffPrices,swing:staffPrices,reach:staffPrices};
-// Each step improves hit speed and strength. Early upgrades cross the 3-to-2 hit threshold.
-export const hitPower = (level:number) => 44*percentages[level]/100;
+export const workerPrices={speed:staffPrices,bag:staffPrices,swing:staffPrices};
+export const hitPower = (level:number) => 28*playerValues.swing[level]/100;
+export const workerHitPower = (level:number) => 44*workerValues.swing[level]/100;
 export const workerSpeed = (levels:Skills) => 168*workerValues.speed[levels.speed]/100;
 export type Option = { key:string; label:string; level:number; max:number; cost:number; current:string; next:string };
 export function option(key:string,label:string,level:number,values:number[],prices:number[],unit:string):Option {
     const max=values.length-1;
     return {key,label,level,max,cost:level < max ? prices[level] : 0,current:values[level]+unit,next:values[Math.min(max,level+1)]+unit};
 }
-const names={speed:'移动速度',bag:'背包容量',swing:'收割效率',reach:'收割范围'};
-const units={speed:'%',bag:'份',swing:'%',reach:''};
+const names={speed:'移动速度',bag:'背包容量',swing:'收割效率'};
+const units={speed:'%',bag:'份',swing:'%'};
 export function trainingOptions(levels:Skills,worker=false) {
     const prices=worker?workerPrices:trainingPrices, values=worker?workerValues:playerValues;
     return (Object.keys(values) as PlayerKey[]).map(k=>option(k,names[k],levels[k],values[k],prices[k],units[k]));

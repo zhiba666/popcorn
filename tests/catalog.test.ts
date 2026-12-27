@@ -69,5 +69,6 @@ test('all eighteen customers and twelve recipe chains recur across business days
     deepStrictEqual(products, new Set(productRoute));
     deepStrictEqual(machineRoute, [0, 2, 3, 4, 1, 8, 5, 9, 10, 6, 11, 12, 7, 13]);
     equal(firstDay(1), firstDay(8) - 1);
+    equal(firstDay(3), 3);
     deepStrictEqual(productRoute.map(id => firstDay(id + 2)), launchDays);
 });

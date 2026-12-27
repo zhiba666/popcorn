@@ -1,3 +1,5 @@
+import { machineRigs, mountPoint } from './MachineRig';
+
 // Shared by the scene and the pointer hit tests.
 export const maxLevel = 6;
 export type Point = [number, number];
@@ -66,8 +68,9 @@ export const benchFrame=(turn:number)=>frames[turn+4];
 export function benchKey(side:number,turn:number,deluxe=false) {
   return (deluxe?'deluxe':'base')+side+(turn ? '_'+turn : '');
 }
+// The six flavoured rice presses and the bucket packer face right in the art.
 export const housingFlip = (id:number,turn:number) =>
-  id>=2 && id<14 && (seriesOf(id) ? turn<0 : turn>0);
+  id>=8 && id<=14 ? turn<0 : turn>0;
 
 // Shared machines change housing at the same speed as their upgraded plinth.
 export const deluxeEquipment = (id: number, speed: number) =>
@@ -192,80 +195,90 @@ const projectedLines = lines.map((pair,stage) => pair.map(line => ({
 })));
 export function beltPath(stage: number, series: number) { return projectedLines[stage][series]; }
 
-// Trace both edges of the elevated belt for the receiving shadow mask. Use
-// the same cross-sections as the offline rails, including the ring's bends.
-export function beltSurface(path:ReturnType<typeof beltPath>) {
+// A cross-section is a unit vector in floor coordinates. Undo the camera
+// foreshortening before turning the local tangent through 90 degrees, then
+// project back. Use the same samples for the tread, rail mask and chute.
+type Belt = ReturnType<typeof beltPath>;
+export function beltAcross(path:Belt,d:number):Point {
+  const [ax,ay]=path.at(d-4), [bx,by]=path.at(d+4);
+  const dx=bx-ax, dy=(by-ay)/floorAspect, length=Math.hypot(dx,dy);
+  return [-dy/length,dx*floorAspect/length];
+}
+
+export function beltSurface(path:Belt) {
   const left:Point[]=[], right:Point[]=[];
   for(const {x,y,d} of path.points){
-    const a=path.at(d-4),b=path.at(d+4);
-    const angle=Math.atan2((b[1]-a[1])/floorAspect,b[0]-a[0]);
-    const dx=-37*Math.sin(angle),dy=37*floorAspect*Math.cos(angle);
-    left.push([x-dx,y-dy]);right.push([x+dx,y+dy]);
+    const [u,v]=beltAcross(path,d);
+    left.push([x-37*u,y-37*v]);right.push([x+37*u,y+37*v]);
   }
   return left.concat(right.reverse());
 }
 
-// Local tray coordinates of each housing on the left-facing front bench.
-// The socket at the belt stays fixed while an upgrade moves the mouth.
-const mouths = [
-  [[-36,32],[-45,32],[-54,33],[-25,35],[-24,35],[-15,35]],
-  [[-36,32],[-19,34],[-39,35],[-15,35],[-16,36],[-15,36]],
-];
 export const cargoHeight = 9;
-function slide(slot:number, tier:number, path:ReturnType<typeof beltPath>) {
-  const [x,y]=stationPoint(0,slot+2);
-  const a=Math.floor(tier), t=tier-a, from=mouths[slot][a], to=mouths[slot][a+1]??from;
-  const value=(i:number)=>from[i]+(to[i]-from[i])*t;
-  const sx=x+value(0), mouthY=y+value(1);
-  const [bx,by]=path.at(path.length-path.ports[slot]);
-  const dx=bx-sx, dy=by-cargoHeight-mouthY;
-  const fraction=1-18/Math.hypot(dx,dy);
-  const rx=sx+dx*fraction, ry=mouthY+dy*fraction;
-  return {
-    sx, sy:mouthY+cargoHeight, bx, by, forward:true, lift:false, receiver:[rx,ry] as Point,
-    x:(sx+rx)/2, y:(mouthY+ry)/2, angle:Math.atan2(-dx,dy),
-    width:54, length:Math.hypot(rx-sx,ry-mouthY),
-  };
+
+// Distance from a belt port to the first edge of the 172 x 92 tabletop.
+// Express the port and the transverse axis in the local bench frame.
+function deckDistance(turn:number,x:number,y:number,nx:number,ny:number) {
+  const {cos,sin}=benchFrame(turn);
+  const depth=(y-24)/floorAspect, slope=ny/floorAspect;
+  const u=x*cos-depth*sin, v=x*sin+depth*cos;
+  const du=nx*cos-slope*sin, dv=nx*sin+slope*cos;
+  return Math.max(Math.abs(u)>86 ? (Math.abs(u)-86)/Math.abs(du) : 0,
+    Math.abs(v)>46 ? (Math.abs(v)-46)/Math.abs(dv) : 0);
+}
+
+function rampAt(stage:number,id:number,tier:number,path:Belt,starter:boolean) {
+  const d=path.length-path.ports[flavour(id)];
+  const [bx,by]=path.at(d), [x,y]=stationPoint(stage,id);
+  const dx=bx-x, dy=by-y, turn=benchTurn(stage,id);
+  let [nx,ny]=beltAcross(path,d);
+  if(dx*nx+dy*ny/(floorAspect*floorAspect)<0) { nx=-nx; ny=-ny; }
+  const edge=deckDistance(turn,dx,dy,nx,ny);
+  // A nearly horizontal outlet exits through a side collar behind the motor.
+  const forward=ny>.1;
+  // Project the collector onto the transverse axis. A change of housing
+  // can telescope the mouth at the lip, but cannot turn it or move the port.
+  function reach(level:number) {
+    const key=machineModel(id,level*2), flip=housingFlip(id,turn);
+    const {out}=machineRigs[key];
+    let sum=0, bottom=-Infinity;
+    for(const point of out) {
+      const [ox,oy]=mountPoint(key,turn,flip,point);
+      sum+=ox;
+      bottom=Math.max(bottom,oy+cargoHeight);
+    }
+    const along=(dx-sum/out.length)*nx+(dy-bottom)*ny/(floorAspect*floorAspect);
+    // Keep the mounting bracket over the rim, even for a sideways outlet.
+    return Math.max(edge-18,Math.min(edge+6,along,(dy-bottom)/ny));
+  }
+  let run=edge;
+  if(forward) {
+    const level=Math.floor(tier), t=tier-level, from=reach(level);
+    run=t ? from+(reach(level+1)-from)*t : from;
+  }
+  const sx=bx-run*nx, sy=by-run*ny;
+  const angle=Math.atan2(-nx,ny), scale=Math.hypot(nx,ny);
+  // Both starter trays carry a separate end roller above the belt edge.
+  const inset=starter ? 18/scale : 25;
+  const rx=bx-nx*inset, ry=by-ny*inset;
+  const rise=starter ? cargoHeight : 0;
+  const receiver:Point|undefined=starter ? [rx,ry-rise] : undefined;
+  return {sx,sy,bx,by,forward,lift:dy<0,receiver,angle,
+    x:(sx+rx)/2,y:(sy+ry)/2-rise,
+    length:(run-inset)*scale*(starter?1:1.10),width:starter?54:74*depthScale(y)};
 }
 
 export function cargoPath(stage:number,series:number,butterTier:number,caramelTier:number) {
   const path=beltPath(stage,series);
-  const slides=stage!==3 && series===0 ? [slide(0,butterTier,path),slide(1,caramelTier,path)] : undefined;
+  const slides=stage!==3 && series===0 ?
+    [rampAt(stage,2,butterTier,path,true),rampAt(stage,3,caramelTier,path,true)] : undefined;
   return {...path,slides};
 }
-
-// Discharge points measured across each housing from the centre of its tray.
-// Side and rear junctions use a separate take-off beside the motor: a parcel
-// must not cross the front face of a press to reach a belt behind it.
-const trayOffset = [
-  [-28,-25,-12,-17,-8,-4], [-23,-20,-6,-6,-7,-2], [-14,-21,-7,-6,-7,-4],
-  [-24,-18,-8,-6,-8,-5], [-15,-9,-7,-6,-9,-3], [-18,-14,-8,-4,-7,-2],
-];
 
 export function feedRamp(stage: number, id: number, speed: number,
     path = cargoPath(stage,seriesOf(id),id===2?outletTier(speed):0,id===3?outletTier(speed):0)) {
   const slot = flavour(id);
   const port = path.ports[slot];
   if (port === undefined || port < 0) return;
-  if(path.slides && slot<2)return path.slides[slot];
-  const [bx, by] = path.at(path.length - port);
-  const [x, y] = stationPoint(stage, id);
-  const scale = depthScale(y);
-  // Shallow approaches leave sideways so the slide clears the front controls.
-  const forward = stage===3 ? by-y>Math.abs(bx-x)*.55 : by>y;
-  const side = Math.sign(bx-x);
-  const turn=benchTurn(stage,id), frame=benchFrame(turn);
-  const offset = seriesOf(id) ? 0 : trayOffset[slot][outletTier(speed)];
-  const tray=offset*(housingFlip(id,turn)?-1:1);
-  const [tx,ty] = forward ? frame.point(tray,27,70) : frame.point(side*84,-9,70);
-  const sx = x + (forward ? tx : side*Math.max(76,Math.abs(tx))) * scale;
-  const sy = y + ty * scale;
-  const dx = bx - sx, dy = by - sy;
-  const length = Math.hypot(dx, dy);
-  // Bridge the outer rail without painting over the main carrying surface.
-  const rim = 25 * length / Math.hypot(dx, dy / floorAspect);
-  const portion = 1 - rim / length;
-  return { sx, sy, bx, by, forward, lift: by < y, receiver:undefined, angle: Math.atan2(-dx, dy),
-    x: sx + dx * portion / 2, y: sy + dy * portion / 2,
-    length: (length - rim) * 1.10, width: 74 * scale };
+  return path.slides?.[slot] ?? rampAt(stage,id,outletTier(speed),path,false);
 }

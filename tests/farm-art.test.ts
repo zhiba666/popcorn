@@ -3,13 +3,12 @@ import { deepEqual, equal, ok } from 'node:assert/strict';
 import { createHash } from 'node:crypto';
 import sharp from 'sharp';
 import { fields, layout, plantPosition } from '../cocos/assets/scripts/farm/FarmMap';
-import { construction, loadingPrices, loadingValues, startingCash } from '../cocos/assets/scripts/farm/FarmGrowth';
-import { Farm, harvestKinds, loaderStation, playerCapacity, plots } from '../cocos/assets/scripts/farm/Farm';
+import { construction, loadingPrices, loadingValues, startingCash, workerPrices } from '../cocos/assets/scripts/farm/FarmGrowth';
+import { Farm, cargoFlightSeconds, harvestKinds, loaderStation, officeStation, playerCapacity, plots, workerStations } from '../cocos/assets/scripts/farm/Farm';
 import type { FarmStation } from '../cocos/assets/scripts/farm/Farm';
 import { cropSizes, farmArt, pageOffsets, pivots, sceneSlots, terrain } from '../cocos/assets/scripts/farm/FarmData';
 import { crops, drawTool, harvestEffects } from '../cocos/assets/scripts/farm/FarmHarvest';
 import { fallow } from '../cocos/assets/scripts/farm/FarmFallow';
-import { pond } from '../cocos/assets/scripts/farm/FarmPond';
 import { plotGround } from '../cocos/assets/scripts/farm/FarmValley';
 import { machines, machineIcon } from '../cocos/assets/scripts/farm/FarmMachines';
 import { FarmMotion } from '../cocos/assets/scripts/farm/FarmMotion';
@@ -22,7 +21,7 @@ import { farmArt as atlas } from '../cocos/assets/scripts/farm/FarmView';
 import type { Drawing } from '../cocos/assets/scripts/Decor';
 import { Game } from '../cocos/assets/scripts/Game';
 import { goldRight, tabTop } from '../cocos/assets/scripts/ui/Navigation';
-import { W, H, Viewport, type SafeBounds } from '../cocos/assets/scripts/Viewport';
+import { W, H, Viewport, headerY, type SafeBounds } from '../cocos/assets/scripts/Viewport';
 import { resourcesArt } from './cocosDrawing';
 
 test('crop geometry and pivots need no old texture frames', () => {
@@ -55,14 +54,20 @@ test('crop geometry and pivots need no old texture frames', () => {
 test('the farm atlas keeps one copy of each station, tool and effect', async () => {
   for (const id of ['farm33', 'farm36', 'farm38', 'farm48', 'farm50', 'farm55', 'rgSign'])
     ok(!(id in farmArt), id);
+  for (const id of ['rgBarn', 'rgWindmill', 'rgRotor', 'raccoonPortrait', 'farmWood', 'areaMedal', 'upgradeClose'])
+    ok(!(id in atlas), id);
+  for (const id of ['duckPond', 'duckling0', 'duckling1', 'duckling2', 'pondGlint'])
+    ok(!(id in atlas) && !(id + 'Preview' in atlas), id);
   for (const id of ['farm36', 'stationActive', 'rgBasket', 'farm34', 'farm35', 'upgradeArrow'])
     equal(atlas[id].page, 'farm-controls');
   const sheet = await sharp('cocos/assets/farm/farm-controls.png').metadata();
   deepEqual([sheet.width, sheet.height], [600, 1410]);
   for (let i = 0; i < 12; i++) equal(atlas['farmWorker' + i].page, 'bear-crew');
-  for (const start of [16, 20, 24, 58, 62]) for (let i = start; i < start + 4; ++i) {
-    equal(atlas['farm' + i].page, 'raccoon');
-    ok(!('farm' + i in farmArt));
+  for (const [row, start] of [16, 20, 24, 58, 62].entries()) for (let step = 0; step < 4; ++step) {
+    const id = 'farm' + (start + step);
+    equal(atlas[id].page, 'raccoon');
+    deepEqual(atlas[id].rect, [4 + step * 200, 4 + row * 200, 192, 192], id);
+    ok(!(id in farmArt));
   }
   for (const id of ['farm48', 'farm50', 'farm55']) equal(atlas[id].page, 'ingredients');
 });
@@ -80,7 +85,7 @@ test('joined sheets preserve local crop rectangles and keep the HUD clear of the
     equal(atlas[id].page, page, id);
     deepEqual(atlas[id].rect, [x + left, y + top, w, h], id);
   }
-  for (const id of ['farmWood', 'farmToast', 'farm32', 'farm37', 'farm44', 'farm49']) {
+  for (const id of ['farmToast', 'farm32', 'farm37', 'farm44', 'farm49']) {
     const [x, y, w, h] = atlas[id].rect;
     for (const [name, frame] of Object.entries(atlas)) {
       if (name === id || frame.page !== 'farm-controls') continue;
@@ -110,18 +115,16 @@ function checkPackedPixels(data: Buffer, width: number, ids: string[], left = 0,
   return createHash('sha256').update(data).digest('hex');
 }
 
-test('the compact farm HUD preserves both nine-slice panels and their gutters', async () => {
+test('the farm HUD preserves the nine-slice toast and clears the old wood panel', async () => {
   const [page, left, top] = pageOffsets['farm-hud'];
   deepEqual([page, left, top], ['farm-controls', 480, 1194]);
-  equal(atlas.farmWood.page, page);
   equal(atlas.farmToast.page, page);
-  deepEqual(atlas.farmWood.rect, [left + 4, top + 4, 112, 120]);
   deepEqual(atlas.farmToast.rect, [left + 4, top + 128, 76, 84]);
-  deepEqual([atlas.farmWood.corner, atlas.farmToast.corner], [54, 36]);
+  equal(atlas.farmToast.corner, 36);
   const data = await sharp('cocos/assets/farm/' + page + '.png')
     .extract({left, top, width: 120, height: 216}).ensureAlpha().raw().toBuffer();
-  equal(checkPackedPixels(data, 120, ['farmWood', 'farmToast'], left, top),
-    'b5a7f3cf2476bca5a6e87dbc95ef58dd77064a41de7760c4873e7cc7878f0501');
+  equal(checkPackedPixels(data, 120, ['farmToast'], left, top),
+    'c03c638784e1e4905a6ebe1583afb55cd83c1c7c8045e69e09f7df7b0faeb595');
 });
 
 test('the garden atlas preserves all six sprites, their visible pixels and clear gutters', async () => {
@@ -143,9 +146,22 @@ test('the garden atlas preserves all six sprites, their visible pixels and clear
     '02ca96592def728cda56b8a0fbb41a82b279cc4c0657e19b155429f6373ed84f');
 });
 
-test('the compact map packs only the four required building and fence frames', () => {
+test('the compact map keeps the broken rail and both resolutions of the rice ripple', async () => {
   const frames = (page: string) => Object.keys(atlas).filter(id => atlas[id].page === page);
-  deepEqual(frames('ring-houses').sort(), ['rgBarn','rgBrokenRail','rgRotor','rgWindmill']);
+  deepEqual(frames('ring-houses'), ['rgBrokenRail']);
+  deepEqual(frames('duck-pond'), ['pondRipple']);
+  for (const [id, sheet, rect, hash] of [
+    ['rgBrokenRail', 'farm/ring-houses', [4, 4, 308, 92], '4ba271f9e7fba6b59f2c21b1e64a09c9c02852cbb787f635a6140801159b8add'],
+    ['pondRipple', 'farm-scene/duck-pond', [4, 4, 378, 134], 'd5c34d5cc114bd4cdb2d1f48ad43a7706016c0f7a5ed1f2d342659e5c09b403b'],
+    ['pondRipplePreview', 'farm/scene-preview', [1121, 1, 95, 34], 'af1162378d3c6b28d46d2cfdf0f0591a00783be01afc24ba31bd70e86ab0d121'],
+  ] as const) {
+    const [left, top, width, height] = rect;
+    equal(atlas[id].page, sheet.split('/')[1]);
+    deepEqual(atlas[id].rect, rect, id);
+    const data = await sharp('cocos/assets/' + sheet + '.png')
+      .extract({left, top, width, height}).ensureAlpha().raw().toBuffer();
+    equal(checkPackedPixels(data, width, [id], left, top), hash, id);
+  }
   deepEqual(frames('ring-land'), ['rgLand']);
   deepEqual(frames('ring-ground'), ['rgApron']);
   deepEqual(atlas.rgLand.rect, [0, 0, 530, 530]);
@@ -154,6 +170,12 @@ test('the compact map packs only the four required building and fence frames', (
     ok(!(id in atlas), id);
 });
 
+// Scene fixtures opt into working plots. New-game tests use the real two-step
+// purchase/land-opening flow and never get a pre-built mill from start().
+function openPlots(farm: Farm, count = 1) {
+  for (const field of farm.fields.slice(0, count)) field.open = field.line.mill = true;
+}
+
 async function start(height = H, menu?: SafeBounds | null) {
   const host = { game: new Game(), cue() {}, persist() {}, selectPage() {} };
   const v = new Viewport();
@@ -161,8 +183,8 @@ async function start(height = H, menu?: SafeBounds | null) {
   else v.fitDouyin(W, height,undefined,menu);
   const screen = new FarmScreen(v, host, async () => {});
   await screen.enter();
-  const stand = (action: FarmStation['action']) => {
-    const { x, y } = action === 'loader' ? loaderStation : host.game.farm.fields[0].stations.find(t => t.action === action)!;
+  const stand = (action: Exclude<FarmStation['action'], 'loader' | 'worker'>, area = 0) => {
+    const { x, y } = action === 'office' ? officeStation : host.game.farm.fields[area].stations.find(t => t.action === action)!;
     Object.assign(host.game.farm.player, { x, y });
   };
   const tap = (x: number, y: number) => {
@@ -173,17 +195,22 @@ async function start(height = H, menu?: SafeBounds | null) {
     const images = new Map<string, { x: number; y: number; w: number; h: number; angle: number }>();
     const hud = new Set<string>();
     const labels: string[] = [];
-    let progressRing = false;
+    const arcs: [number,number][][] = [];
+    const cashIcons: { x: number; y: number; w: number }[] = [];
+    const positions = new Map<string, [number, number]>();
+    let locks = 0;
     let covered = false;
     const colors = new Map<string,string>();
     const p: Brush = {
-      text(label,x,y,size,color) { labels.push(label); colors.set(label,color); },
+      text(label,x,y,size,color) { labels.push(label); colors.set(label,color); positions.set(label,[x,y]); },
       box(x, y, w, h) {
         if (x <= 0 && x + w >= W && y <= 0 && y + h >= H / 2) covered = true;
       },
-      path(_points, color) { if (color === '#144737') progressRing = true; },
-      art(sheet, i) {
-        ok(sheet === 'icons' && [0, 1, 5].includes(i) || sheet === 'navigation',
+      path(points, color) { if (color === '#144737') arcs.push(points); },
+      art(sheet, i, x, y, w) {
+        if (sheet === 'icons' && i === 1) cashIcons.push({ x, y, w });
+        if (sheet === 'icons' && i === 3) ++locks;
+        ok(sheet === 'icons' && [0, 1, 3, 5].includes(i) || sheet === 'navigation',
           'Missing farm art ' + sheet + i);
       },
       image(id, x, y, w, h, alpha, angle, flip, slice, crop) {
@@ -198,14 +225,20 @@ async function start(height = H, menu?: SafeBounds | null) {
       },
     };
     screen.render(p as Drawing);
-    return { images, hud, labels, colors, progressRing, actor:images.get('farm16'), covered };
+    return { images, hud, labels, colors, positions, locks, arcs, cashIcons, progressRing:!!arcs.length, actor:images.get('farm16'), covered };
   };
-  return { host, screen, draw, stand, tap, row: v.menuRow };
+  const tapLabel = (label: string) => {
+    const target = draw().positions.get(label);
+    ok(target, label);
+    tap(...target);
+  };
+  return { host, screen, draw, stand, tap, tapLabel, row: v.menuRow };
 }
 
 test('cargo stacks track the current capacity, with processed sacks distinct from raw produce', async () => {
   const {host, screen} = await start();
   const farm = host.game.farm;
+  openPlots(farm);
   const render = () => {
     const counts = new Map<string, number>();
     let world = true;
@@ -273,6 +306,15 @@ test('crop gutters stay clear and fallow artwork is available before the scene f
     (await sharp('cocos/assets/' + sheet + '.png').extract({left, top, width, height})
       .extractChannel('alpha').raw().toBuffer()).some(Boolean);
   const [corn, x, y] = pageOffsets['corn-stalks'];
+  ok(!await alpha('farm/farm-controls', 404, 204, 192, 192));
+  ok(!await alpha('farm/upgrade-panel', 854, 486, 160, 160));
+  ok(await alpha('farm/upgrade-panel', ...atlas.skillTimer.rect));
+  // The mill and sack share the old packing sheet. The press and belt slots are now clear.
+  ok(!await alpha('farm/production-line', 603, 6, 265, 492));
+  ok(!await alpha('farm/production-line', 21, 576, 597, 165));
+  for (const id of ['cropMill', 'hopperRim', 'linenBag'])
+    ok(await alpha('farm/production-line', ...atlas[id].rect), id);
+  ok(!await alpha('farm/scene-preview', 1120, 35, 100, 457));
   ok(!await alpha('farm/' + corn, x + 316, y + 606, 40, 75));
   ok(!await alpha('farm-extra/field-harvest', 514, 1054, 244, 105));
   const [rice, rx, ry] = pageOffsets['rice-stalks'];
@@ -314,10 +356,10 @@ test('corn and rice strips place all four stalks on their actual planting roots'
   }
 });
 
-test('all eight mills face the centre with stock meters on opposite sides of the same machine', () => {
+test('each mill has a stocked display on its right and an independent raw input meter', () => {
   for (const i of layout.fields.keys()) {
     const f = new Game().farm.fields[i], {line} = f;
-    const {mill, intake, pickup} = layout.fields[i];
+    const {mill, intake, shelf} = layout.fields[i];
     const images = new Map<string, {x: number, y: number, alpha: number}[]>();
     const labels: string[] = [];
     const p = farmBrush({
@@ -338,23 +380,44 @@ test('all eight mills face the centre with stock meters on opposite sides of the
     };
     draw();
     ok(images.get('cropMill')![0].alpha < 1);
+    ok(!images.has('truckRail'));
     ok(labels.includes('加工机') && !images.has('boxPress') && !images.has('conveyor'));
     line.mill = true;
     draw();
-    ok(labels.includes('原料 0/1') && labels.includes('成品 0/20'));
+    equal(images.get('cropMill')![0].alpha, 1);
+    ok(shelf.x - shelf.w / 2 > mill.x + mill.w / 2 && shelf.y === mill.y);
+    ok(images.get('truckRail')!.every(frame => frame.x === shelf.x && Math.abs(frame.y - shelf.y) < shelf.h / 2));
+    ok(!images.has('signTimber') && !images.has('linenBag'));
+    ok(!labels.some(label => /原料|成品/.test(label)));
+    f.open = true;
+    draw();
+    ok(labels.includes('原料 0/1') && labels.includes('成品 0/60'));
+    equal(images.get('signFaded')![0].x, shelf.x);
     ok(!images.has('linenBag'));
     line.input = 10;
     line.advance(line.millSeconds * 1.2);
     draw();
     ok(labels.includes('原料 9') && images.has('hopperRim') && images.has('linenBag'));
     equal(images.get('signTimber')![0].y, intake.y);
-    equal(images.get('signTeal')![0].y, pickup.y);
-    ok(Math.abs(images.get('linenBag')![0].y - pickup.y) < 30);
-    ok(Math.abs(pickup.y - layout.dispatch.y) < Math.abs(mill.y - layout.dispatch.y));
-    line.input = 25;
-    line.advance(line.millSeconds * 40);
+    equal(images.get('signTeal')![0].x, shelf.x);
+    ok(!images.has('compassArrow'));
+    equal(images.get('linenBag')!.length, 1);
+    equal(images.get('linenBag')![0].x, shelf.x);
+    ok(Math.abs(images.get('linenBag')![0].y - shelf.y) < shelf.h / 2);
+    line.input = 64;
+    line.advance(line.millSeconds * 19);
     draw();
-    ok(labels.includes('满 20/20'));
+    ok(labels.includes('20/60') && !labels.some(label => label.startsWith('满 ')));
+    equal(images.get('linenBag')!.length, 4);
+    line.advance(line.millSeconds * 50);
+    draw();
+    ok(labels.includes('满 60/60'));
+    const pile = images.get('linenBag')!;
+    equal(pile.length, 6);
+    ok(pile.every(bag => Math.abs(bag.x - shelf.x) < shelf.w / 2 && bag.y < shelf.y));
+    ok(pile.at(-1)!.y < pile[0].y);
+    equal(line.output, 60);
+    equal(line.input, 5);
     ok(!images.has('conveyor') && !images.has('boxPress') && !images.has('carton'));
     images.clear();
     machineIcon(p, i, 'mill', 50, 50, 100);
@@ -363,7 +426,7 @@ test('all eight mills face the centre with stock meters on opposite sides of the
 });
 
 test('each upgrade drawer zooms in on the player and a scene tap restores the original framing', async () => {
-  const stations = ['worker', 'mill', 'loader'] as const;
+  const stations = ['office', 'mill'] as const;
   for (const height of [H, H + 466]) for (const station of stations) {
     const { host, screen, draw, stand, tap, row } = await start(height);
     const farm = host.game.farm;
@@ -402,7 +465,7 @@ test('each upgrade drawer zooms in on the player and a scene tap restores the or
     ok(before.actor && opening.actor && open.actor);
     equal(before.actor.w, 84 * defaultFarmScale);
     ok(open.actor.y < opening.actor.y && opening.actor.y < before.actor.y);
-    if (station === 'worker') {
+    if (station === 'office') {
       const worker = farm.fields[0].workers[0], oldX = worker.x;
       screen.tick(.5);
       ok(worker.x !== oldX);
@@ -434,7 +497,7 @@ test('each upgrade drawer zooms in on the player and a scene tap restores the or
 test('the player stays above the open drawer while the mill keeps running', async () => {
   const { host, screen, draw, stand } = await start();
   const line = host.game.farm.fields[0].line;
-  line.mill = true;
+  openPlots(host.game.farm);
   line.input = 10;
   stand('mill');
   await screen.enter();
@@ -447,24 +510,77 @@ test('the player stays above the open drawer while the mill keeps running', asyn
   const progress = line.millProgress;
   screen.tick(.1);
   ok(line.millProgress > progress);
-  screen.tick(2);
+  screen.tick(3 * line.millSeconds - 1.9);
   equal(line.output, 3);
   equal(host.game.cash, startingCash);
   ok(screen.upgradeOpen);
 });
 
-test('the dock drawer upgrades speed without a hire and exposes a single hire and close target', async () => {
+test('office tabs hire and train each crew independently, with no harvest range control', async () => {
   for (const height of [H, H + 466]) {
-    const { host, screen, draw, tap, stand } = await start(height);
+    const { host, screen, draw, tap, tapLabel, stand } = await start(height);
+    const { game } = host, { farm } = game;
+    const cost = construction.worker[0] + workerPrices.speed[0];
+    game.cash = cost * farm.fields.length;
+    for (const [area, field] of farm.fields.entries()) {
+      field.open = field.line.mill = true;
+      Object.assign(farm.player, layout.dispatch);
+      screen.tick(.05);
+      stand('office');
+      await screen.enter();
+      screen.tick(1.5);
+      screen.tick(.3);
+      ok(screen.upgradeOpen);
+      const panel = draw();
+      equal(panel.locks, farm.fields.length - area - 1);
+      for (const f of farm.fields) ok(panel.labels.includes(f.plot.name));
+      tapLabel(field.plot.name);
+      const vacant = draw();
+      ok(vacant.labels.includes('0 / 3 人') && vacant.labels.includes('待雇佣'));
+      if (area + 1 < farm.fields.length) {
+        tapLabel(farm.fields[area + 1].plot.name);
+        deepEqual(draw().labels, vacant.labels);
+      }
+      tapLabel('雇佣');
+      equal(farm.funding?.station, workerStations[area]);
+      screen.tick(.25);
+      screen.tick(1.5);
+      equal(field.workers.length, 1);
+      ok(screen.upgradeOpen);
+      screen.tick(.3);
+      const active = draw();
+      ok(active.labels.includes('1 / 3 人'));
+      for (const name of ['移动速度', '背包容量', '收割效率']) ok(active.labels.includes(name));
+      ok(!active.labels.includes('收割范围') && !active.images.has('skillReach'));
+      tap(active.images.get('upgradeAction')!.x, active.images.get('skillSpeed')!.y);
+      equal(game.cash, cost * (farm.fields.length - area - 1));
+      for (const [index, f] of farm.fields.entries())
+        deepEqual(f.training, { speed: Number(index <= area), bag: 0, swing: 0 });
+      const close = active.images.get('uiClose')!;
+      tap(close.x, close.y);
+      screen.tick(.25);
+    }
+    ok(!farm.loader && farm.loadLevel === 0);
+  }
+});
+
+test('the office dispatch tab upgrades speed without a hire and exposes a single hire and close target', async () => {
+  for (const height of [H, H + 466]) {
+    const { host, screen, draw, tap, tapLabel, stand } = await start(height);
     const game = host.game, farm = game.farm;
-    farm.fields[0].line.mill = true;
-    game.cash = loadingPrices[0] - 1;
-    stand('loader');
+    openPlots(farm);
+    game.cash = 0;
+    stand('office');
     await screen.enter();
     screen.tick(1.6);
     ok(screen.upgradeOpen);
     screen.tick(.3);
+    const initial = draw();
+    ok(initial.labels.includes('员工管理间') && initial.labels.includes('本田工人'));
+    equal(initial.locks, 7);
+    tapLabel('发货区');
     const first = draw().images;
+    deepEqual(first.get('upgradeTitle'), initial.images.get('upgradeTitle'));
     for (const id of ['upgradePanel', 'upgradeTitle', 'upgradeWallet',
       'skillTimer', 'upgradeDisabled']) {
       ok(first.has(id), id);
@@ -483,8 +599,17 @@ test('the dock drawer upgrades speed without a hire and exposes a single hire an
     farm.loadLevel = loadingValues.length - 1;
     const hire = draw().images.get('upgradeAction')!;
     tap(hire.x, hire.y);
+    ok(!screen.upgradeOpen && !farm.loader);
+    screen.tick(.25);
+    screen.tick(.9);
+    ok(!farm.loader && draw().progressRing);
+    equal(farm.price(loaderStation), construction.loader / 2);
+    screen.tick(.6);
     ok(farm.loader);
     equal(game.cash, 1000 - loadingPrices[0] - construction.loader);
+    ok(screen.upgradeOpen);
+    screen.tick(.3);
+    ok(draw().labels.includes('已雇佣'));
     ok(!draw().images.has('upgradeAction'));
     ok(draw().images.has('upgradeComplete'));
     const close = enabled.get('uiClose')!;
@@ -511,32 +636,94 @@ test('the dock drawer upgrades speed without a hire and exposes a single hire an
   }
 });
 
-test('nearby workers stay behind the player and a full basket clears the active price sign', async () => {
+test('partial loader payments are shown only during funding and on the dispatch tab', async () => {
+  const { host, screen, draw, tap, tapLabel, stand } = await start();
+  const farm = host.game.farm;
+  openPlots(farm);
+  const deposit = loadingPrices[0] - 1, remaining = construction.loader - deposit;
+  host.game.cash = deposit;
+  stand('office');
+  await screen.enter();
+  screen.tick(1.5);
+  screen.tick(.3);
+  tapLabel('发货区');
+  const hire = draw().images.get('upgradeAction')!;
+  tap(hire.x, hire.y);
+  screen.tick(.25);
+  screen.tick(.6);
+  const paying = draw();
+  equal(paying.arcs.length, 1);
+  ok(paying.labels.includes('装货员') && paying.labels.includes(String(farm.price(loaderStation))));
+  screen.tick(.3);
+  ok(!farm.loader && !screen.upgradeOpen && !farm.funding);
+  equal(farm.cash, 0);
+  const waiting = draw();
+  equal(farm.price(loaderStation), remaining);
+  ok(!waiting.labels.includes(String(remaining)));
+  equal(waiting.arcs.length, 0);
+  farm.player.y += 130;
+  screen.tick(.05);
+  host.game.cash = construction.loader;
+  stand('office');
+  await screen.enter();
+  screen.tick(.5);
+  const resumed = draw();
+  equal(resumed.arcs.length, 1);
+  const centre = resumed.images.get('stationActive')!;
+  ok(Math.abs(resumed.arcs[0][0][0] - centre.x) < .01);
+  screen.tick(1);
+  screen.tick(.3);
+  ok(!draw().labels.includes(String(remaining)));
+  tapLabel('发货区');
+  const panel = draw();
+  ok(screen.upgradeOpen && panel.labels.includes(String(remaining)));
+  const close = panel.images.get('uiClose')!;
+  tap(close.x, close.y);
+  screen.tick(.25);
+  screen.tick(2);
+  equal(farm.cash, construction.loader);
+  equal(farm.price(loaderStation), remaining);
+  ok(!farm.loader && !screen.upgradeOpen);
+});
+
+test('nearby workers stay behind the player and a full basket has no upgrade sign beside it', async () => {
   const { host, screen, stand } = await start();
   const { game } = host;
   game.farm.applyPreset(3);
   const farm = game.farm;
-  stand('worker');
+  stand('mill');
   farm.player.y -= 39;
   farm.bags[0] = farm.capacity;
   Object.assign(farm.fields[0].workers[0], { x: farm.player.x, y: farm.player.y + 8 });
   await screen.enter();
   const frames: string[] = [];
-  let labelBottom = 0, stackTop = Infinity;
+  const workers: { index:number; x:number; y:number }[] = [];
+  let playerY = 0;
+  let ringY = 0, labelLeft = Infinity, stackRight = 0, layers = 0;
   const p: Brush = {
     text() {}, box() {}, art() {},
-    image(id, x, y, _w, h) {
+    image(id, x, y, w) {
       if (frames.includes('packLeather')) return;
+      if (id === 'farmWorker0') workers.push({ index: frames.length, x, y });
+      if (id === 'farm16') playerY = y;
       frames.push(id);
-      // Other stations share this column. Only the first label above the active ring is relevant.
-      if (!labelBottom && id === 'signTeal' && Math.abs(x - W / 2) < 1) labelBottom = y + h / 2;
-      if (id === 'farmCrop0' && Math.abs(x - W / 2) < 55) stackTop = Math.min(stackTop, y - h / 2);
+      if (id === 'stationActive') ringY = y;
+      if (id === 'signTeal' && Math.abs(y - ringY) < 1 && x > W / 2) labelLeft = Math.min(labelLeft, x - w / 2);
+      if (id === 'farmCrop0' && Math.abs(y - ringY) < 100 && Math.abs(x - W / 2) < 55) {
+        ++layers;
+        stackRight = Math.max(stackRight, x + w / 2);
+      }
     },
   };
   screen.render(p as Drawing);
   ok(frames.includes('stationActive'));
-  ok(frames.includes('farmWorker0') && frames.lastIndexOf('farmWorker0') < frames.indexOf('farm16'));
-  ok(labelBottom > 0 && stackTop < Infinity && labelBottom <= stackTop);
+  // The compact map can show other crews on the far side of the central aisle.
+  const nearby = workers.filter(w => Math.abs(w.x - W / 2) < 1 && Math.abs(w.y - playerY) < 28);
+  equal(nearby.length, 1);
+  ok(nearby[0].index < frames.indexOf('farm16'));
+  equal(layers, 6);
+  ok(stackRight > 0);
+  equal(labelLeft, Infinity);
 });
 
 test('the backpack shows its fill, all carried crops and a distinct full state', async () => {
@@ -570,32 +757,38 @@ test('the balance flashes when the first unit is loaded and never waits for the 
   const { host, screen, draw } = await start();
   const game = host.game, f = game.farm;
   game.cash = 1234567;
-  f.fields[0].line.mill = true;
+  openPlots(f);
   f.goods[0] = 1;
   Object.assign(f.player, layout.dispatch);
   await screen.enter();
+  screen.tick(.45);
+  equal(f.waiting,1);
+  equal(f.loadProgress,0);
   screen.tick(loadingValues[0] - .05);
   ok(draw().labels.includes('待发货 1'));
-  ok(!draw().labels.includes('+2'));
+  ok(!draw().labels.includes('+4'));
   screen.tick(.05);
   const { labels } = draw();
-  ok(labels.includes('1,234,569') && labels.includes('+2'));
-  equal(game.cash, 1234569);
+  ok(labels.includes('1,234,571') && labels.includes('+4'));
+  equal(game.cash, 1234571);
   screen.tick(1.3);
-  ok(!draw().labels.includes('+2'));
+  ok(!draw().labels.includes('+4'));
 });
 
 test('both the dock and the wallet count mixed shipments settled within one fast frame', async () => {
   const { host, screen, draw } = await start();
   const game = host.game, f = game.farm;
-  f.fields[0].line.mill = f.fields[1].line.mill = f.fields[1].open = true;
+  openPlots(f, 2);
   f.goods[0] = 2;
   f.goods[1] = 1;
   game.speed = 16;
   Object.assign(f.player, layout.dispatch);
   await screen.enter();
   const before = game.cash;
-  screen.tick(.2);
+  screen.tick(.39);
+  equal(f.pack,3);
+  equal(game.cash,before);
+  screen.tick(.3);
   const total = 2 * f.fields[0].line.unitPrice + f.fields[1].line.unitPrice;
   equal(game.cash - before, total);
   equal(draw().labels.filter(s => s === '+' + total).length, 2);
@@ -603,32 +796,140 @@ test('both the dock and the wallet count mixed shipments settled within one fast
   ok(!draw().labels.includes('+' + total));
 });
 
-test('the first mill exposes harvest workers and shared loading without a packing line', async () => {
+test('a fresh farm needs separate mill construction and free corn reclamation before upgrades', async () => {
   const { host, screen, draw, stand } = await start();
-  const farm = host.game.farm;
+  const farm = host.game.farm, [corn, dairy] = farm.fields;
+  const machine = corn.stations.find(s => s.action === 'mill')!;
+  equal(farm.cash, 40);
+  ok(farm.fields.every(f => !f.open && !f.line.mill && !f.canUnlock()));
+  ok(corn.canBuild() && !dairy.canBuild());
+  const first = draw();
+  ok(first.images.has('cropMill') && first.images.has('fallowLock') && first.images.has('fallowStraw'));
+  ok(!first.images.has('cornBed') && !first.images.has('cornRack'));
+  ok(first.labels.includes('加工机') && first.labels.includes('20'));
+  ok(!first.labels.some(label => /开放|免费|工人|个人提升/.test(label)));
+  stand('unlock');
+  await screen.enter();
+  screen.tick(1.6);
+  ok(!farm.station && !corn.open);
   stand('mill');
   await screen.enter();
-  const first = draw();
-  ok(first.labels.includes('加工机') && first.labels.includes(String(construction.mill)));
-  ok(first.images.has('stationActive'));
-  ok(farm.purchase(farm.station!));
-  for (const action of ['worker','loader'] as const) {
-    stand(action);
-    await screen.enter();
-    const next = draw();
-    ok(next.images.has('stationActive') && farm.station?.action === action);
-    ok(!next.images.has('stationBasket'));
-    ok(!next.labels.some(label => /传送带|装箱机|个人提升/.test(label)));
-  }
+  screen.tick(1.49);
+  ok(draw().progressRing && !corn.line.mill);
+  screen.tick(.01);
+  equal(farm.cash, 20);
+  ok(corn.line.mill && !corn.open && corn.canUnlock());
+  ok(!dairy.canBuild());
+  screen.tick(1.6);
+  ok(!screen.upgradeOpen && !corn.open);
+  deepEqual(farm.options(machine), []);
+  const built = draw();
+  ok(built.labels.includes('开放') && built.labels.includes('免费'));
+  ok(!built.images.has('cornBed') && !built.labels.some(label => label.startsWith('工人')));
+  stand('unlock');
+  await screen.enter();
+  screen.tick(1.49);
+  ok(draw().progressRing && !corn.open);
+  screen.tick(.01);
+  ok(corn.open && dairy.canBuild());
+  equal(farm.cash, 20);
+  ok(farm.options(machine).length > 0);
+  screen.tick(.15);
+  const opening = draw();
+  ok(opening.images.has('cornBed') && opening.images.has('farm44'));
+  screen.tick(1);
+  const reclaimed = draw();
+  ok(reclaimed.images.has('cornBed') && !reclaimed.images.has('fallowStraw'));
+  ok([...reclaimed.images.keys()].some(id => id.startsWith('row0ripe')));
+  ok(!reclaimed.labels.includes('免费'));
+  stand('office');
+  await screen.enter();
+  const next = draw();
+  ok(next.images.has('stationActive') && farm.station === officeStation);
+  ok(next.labels.includes('员工管理间') && officeStation.y > layout.dispatch.y);
+  ok(!next.images.has('stationBasket'));
+  ok(!next.labels.some(label => /传送带|装箱机|个人提升/.test(label)));
   for (const field of farm.fields)
-    deepEqual(field.stations.map(s => s.action).sort(), ['mill','unlock','worker']);
+    deepEqual(field.stations.map(s => s.action).sort(), ['mill','unlock']);
+});
+
+test('bills arc from the balance to a mill, pause on leaving and land on the final payment', async () => {
+  for (const h of [H, H + 466]) {
+    const { host, screen, draw, stand, row } = await start(h, h === H ? null : undefined);
+    const farm = host.game.farm;
+    stand('mill');
+    await screen.enter();
+    const station = farm.station!;
+    const bills = () => draw().cashIcons.filter(c => c.y > headerY && c.w > 30 * defaultFarmScale);
+    const ring = draw().images.get('stationActive')!;
+    const radius = station.radius * defaultFarmScale;
+    screen.tick(.25);
+    const flight = bills();
+    ok(flight.length > 1 && !draw().progressRing);
+    equal(farm.cash, startingCash);
+    ok(flight.some(c => c.y < 120 && c.x < goldRight(host.game, row)));
+    ok(flight.some(c => c.y < ring.y && c.x > ring.x + radius * 2));
+    screen.tick(.65);
+    equal(farm.paid(station), construction.mill / 2);
+    farm.player.y += 130;
+    screen.tick(.1);
+    equal(bills().length, 0);
+    const paused = draw();
+    ok(paused.labels.includes(String(construction.mill / 2)));
+    equal(paused.arcs.length, 1);
+    const arc = paused.arcs[0], end = arc[arc.length - 1];
+    ok(Math.abs(arc[0][0] - end[0] - 2 * radius) < .01);
+    ok(Math.abs(end[1] - arc[0][1]) < .01);
+    stand('mill');
+    await screen.enter();
+    screen.tick(.89);
+    const last = bills();
+    equal(last.length, 1);
+    ok(Math.hypot(last[0].x - ring.x, last[0].y - ring.y) < radius * 1.6);
+    screen.tick(.01);
+    ok(farm.fields[0].line.mill && !draw().progressRing);
+    equal(bills().length, 0);
+  }
+});
+
+test('worker deposits remain in their office tab while paid land keeps its own balance and arc', async () => {
+  const { host, screen, draw, stand, tapLabel } = await start();
+  const farm = host.game.farm;
+  openPlots(farm);
+  farm.fields[1].line.mill = true;
+  stand('office');
+  await screen.enter();
+  host.game.cash = construction.worker[0] / 2;
+  screen.tick(1.5);
+  screen.tick(.3);
+  tapLabel('雇佣');
+  screen.tick(.25);
+  screen.tick(.9);
+  equal(farm.fields[0].workers.length, 0);
+  equal(farm.price(workerStations[0]), construction.worker[0] / 2);
+  stand('unlock', 1);
+  host.game.cash = construction.unlock[1] / 2;
+  screen.tick(.9);
+  equal(farm.cash, 0);
+  farm.player.x -= 220;
+  screen.tick(.5);
+  const both = draw();
+  equal(both.arcs.length, 1);
+  ok(!both.labels.includes(String(construction.worker[0] / 2)));
+  ok(both.labels.includes(String(construction.unlock[1] / 2)));
+  ok(!farm.funding && !farm.fields[1].open);
+  stand('office');
+  await screen.enter();
+  screen.tick(1.5);
+  screen.tick(.3);
+  ok(draw().labels.includes(String(construction.worker[0] / 2)));
 });
 
 test('raw input and finished pickup have no dwell rings and do not replace the dock', async () => {
   const { host, screen, draw } = await start();
   const farm = host.game.farm, line = farm.fields[0].line;
   const { pickup, intake } = layout.fields[0];
-  line.mill = true;
+  openPlots(farm);
   farm.bags[0] = 4;
   const contact = async (point: { x: number; y: number }) => {
     Object.assign(farm.player, point);
@@ -650,37 +951,99 @@ test('raw input and finished pickup have no dwell rings and do not replace the d
   await contact(intake);
   equal(line.input, 4);
   equal(farm.pack, 0);
-  screen.tick(4);
+  screen.tick(4 * line.millSeconds);
   equal(line.output, 4);
-  ok(draw().labels.includes('4/20'));
+  ok(draw().labels.includes('4/60'));
   await contact(pickup);
   equal(farm.goods[0], 4);
   equal(line.output, 0);
-  ok(!draw().labels.includes('4/20'));
+  ok(!draw().labels.includes('4/60'));
   equal(farm.waiting, 0);
   Object.assign(farm.player, layout.dispatch);
   await screen.enter();
   screen.tick(.25);
-  equal(farm.waiting, 4);
+  equal(farm.waiting,0);
+  equal(farm.pack,4);
+  screen.tick(.35);
+  equal(farm.waiting, 3);
+  equal(farm.shipped[0], 1);
   equal(farm.pack, 0);
   ok(draw().images.has('stationActive'));
-  equal(host.game.cash, startingCash);
+  equal(host.game.cash, startingCash + line.unitPrice);
 });
 
-test('all eight fields expose their complete planting grid and machine stations at unlock', async () => {
-  const { host, screen, draw } = await start();
-  equal(host.game.farm.fields.length, 8);
-  for(const [i,f] of host.game.farm.fields.entries()){
-    f.open=true;
-    const {rows,cols} = fields[i].plot;
+test('all eight mill pads face the central aisle during construction and upgrades', async () => {
+  const { host, screen, draw, stand } = await start();
+  const farm = host.game.farm;
+  deepEqual(farm.fields.map(({ plot:p }) => [p.cols, p.rows, p.width, p.height, p.gap, p.grow]), [
+    [8, 6, 440, 300, 120, 48], [3, 4, 450, 308, 0, 36],
+    [4, 6, 256, 186, 0, 72], [6, 4, 384, 268, 0, 72],
+    [8, 6, 440, 300, 120, 48], [4, 3, 490, 362, 0, 36],
+    [4, 6, 246, 216, 0, 72], [4, 3, 540, 378, 0, 36],
+  ]);
+  host.game.cash = construction.unlock.reduce((a,b) => a+b, 0) + 8*construction.mill;
+  for (const [i, f] of farm.fields.entries()) {
+    const {rows, cols} = fields[i].plot;
     equal(f.plants.length, rows*cols);
-    const {x, y} = f.stations.find(s => s.action === 'mill')!;
-    Object.assign(host.game.farm.player, {x, y});
+    ok(f.canBuild() && !f.canUnlock() && !f.open);
+    stand('mill', i);
     await screen.enter();
-    const {images, labels} = draw();
-    ok(labels.includes('加工机'));
-    ok(images.has('stationActive'));
+    const before = draw();
+    ok(before.labels.includes('加工机') && before.images.has('stationActive'));
+    equal(farm.station?.area, i);
+    equal(farm.station?.action, 'mill');
+    ok(farm.purchase(farm.station!));
+    ok(f.canUnlock() && !f.open);
+    stand('unlock', i);
+    await screen.enter();
+    const gate = draw();
+    ok(gate.labels.includes('开放') && gate.images.has('stationActive'));
+    equal(farm.price(farm.station!), construction.unlock[i]);
+    ok(farm.purchase(farm.station!));
+    ok(f.open);
+    stand('mill', i);
+    await screen.enter();
+    const upgrade = draw(), mill = layout.fields[i].mill;
+    deepEqual(upgrade.images.get('stationActive'), before.images.get('stationActive'));
+    equal(farm.station?.action, 'mill');
+    equal(farm.station?.area, i);
+    equal(farm.station?.x, mill.x);
+    ok((i < 4 ? 1 : -1) * (farm.station!.y - mill.y) > mill.h / 2);
+    ok(Math.abs(farm.station!.y - layout.dispatch.y) < Math.abs(mill.y - layout.dispatch.y));
+    const nextBuild = upgrade.positions.get('加工机');
+    if (nextBuild) ok(Math.abs(nextBuild[0] - before.positions.get('加工机')![0]) > 10 ||
+      Math.abs(nextBuild[1] - before.positions.get('加工机')![1]) > 10);
   }
+  equal(farm.cash, 0);
+});
+
+test('built mill rings only prompt for affordable upgrades, including unlocked gene changes', async () => {
+  const { host, screen, draw } = await start();
+  const { game } = host, farm = game.farm;
+  openPlots(farm, 8);
+  for (const { line } of farm.fields) {
+    line.millLevel = line.option('millLevel').max;
+    line.priceLevel = line.option('priceLevel').max;
+  }
+  const dairy = farm.fields[1].line;
+  const max = dairy.priceLevel;
+  dairy.priceLevel = 0;
+  Object.assign(farm.player, { x: layout.fields[1].mill.x, y: layout.dispatch.y });
+  await screen.enter();
+  const arrow = () => draw().images.get('upgradeArrow');
+  game.cash = 39;
+  ok(!draw().labels.includes('加工机'));
+  ok(!arrow());
+  game.cash++;
+  equal(arrow()?.x, W / 2);
+  dairy.priceLevel = max;
+  game.genes = 10;
+  ok(!arrow());
+  game.day = 2;
+  game.supply.state.genes.fill(6, 1);
+  equal(arrow()?.x, W / 2);
+  game.supply.state.genes[0] = 6;
+  ok(!arrow());
 });
 
 test('every ingredient shares its icon with the matching field pickups', () => {
@@ -740,7 +1103,7 @@ test('the paddy keeps a north–south crossing and animates the water beneath it
   await screen.enter();
   const before = draw().images;
   ok(before.has('fallowMarsh') && !before.has('riceBoardwalk'));
-  for (const area of farm.fields) area.open = true;
+  openPlots(farm, farm.fields.length);
   await screen.enter();
   const after = draw().images, planks = after.get('riceBoardwalk')!;
   ok(!after.has('fallowMarsh') && after.has('riceBed'));
@@ -757,11 +1120,18 @@ test('the paddy keeps a north–south crossing and animates the water beneath it
 test('rice sprouts, ripens and is reaped into its own basket icon', () => {
   const farm = new Game().farm, rice = farm.fields[4], root = rice.plants[0];
   rice.open = rice.line.mill = true;
-  const sprites = new Set<string>();
+  const sprites = new Set<string>(), health: number[] = [];
   const p = farmBrush({
     art() { throw Error('unmapped rice icon'); }, text() {},
-    image(id) { ok(atlas[id], id); sprites.add(id); },
-    box() {}, path(points) { ok(points.flat().every(Number.isFinite)); },
+    image(id, _x, _y, w) {
+      ok(atlas[id], id);
+      if (id === 'farm48') equal(w, 80);
+      sprites.add(id);
+    },
+    box(_x, _y, w, _h, _r, color) {
+      if (color === '#ff9951' || color === '#ffea69') health.push(w);
+    },
+    path(points) { ok(points.flat().every(Number.isFinite)); },
   });
   const ox = 80 - root.x, oy = 112 - root.y;
   for (const [left, phase] of [[20, 'riceCut'], [4, 'riceSprout'], [0, 'riceRipe']] as const) {
@@ -772,10 +1142,21 @@ test('rice sprouts, ripens and is reaped into its own basket icon', () => {
     ok(![...sprites].some(id => /^rice(Cut|Sprout|Ripe)/.test(id) && !id.startsWith(phase)));
   }
   Object.assign(farm.player, {x: root.x, y: root.y});
-  for (let i = 0; i < 10; i++) {
+  let strikes = 0;
+  for (let i = 0; i < 20 && strikes < 4; i++) {
     farm.elapse(.1);
-    if (farm.control(.1).harvested) break;
+    const result = farm.control(.1);
+    if (!result.hit) continue;
+    strikes++;
+    equal(result.harvested, strikes === 4);
+    health.length = 0;
+    crops(p, farm, rice, 4, ox, oy, 0, 180, 180);
+    if (strikes < 4) {
+      equal(root.damage, 28 * strikes);
+      ok(Math.abs(health[0] - (rice.plot.dx - 6) * (1 - .28 * strikes)) < .001);
+    } else equal(health.length, 0);
   }
+  equal(strikes, 4);
   equal(farm.toolKind, 'rice');
   ok(farm.bags[4] > 0);
   drawTool(p, farm, 80, 112);
@@ -976,7 +1357,7 @@ test('the former field bar accepts movement without showing routes or changing t
       check();
     }
     ok(f.fields.slice(1).every(field => !field.open));
-    f.fields[0].line.mill = true;
+    openPlots(f);
     f.bags[0] = 7;
     screen.down(375, y * H / h);
     equal(Math.round(draw().images.get('farm34')!.y), y);
@@ -998,7 +1379,7 @@ test('the former field bar accepts movement without showing routes or changing t
 test('the bag HUD counts raw and processed goods, but feeding a mill never credits supplies', async () => {
   const { host, screen, draw } = await start();
   const f = host.game.farm;
-  f.fields[0].line.mill = true;
+  openPlots(f);
   f.bags[0] = 7;
   f.goods[0] = 3;
   Object.assign(f.player, layout.fields[0].intake);
@@ -1018,7 +1399,7 @@ test('working landmarks and planting surfaces replace only their own fallow plot
   const props = ['cornRack', 'dairyTrough', 'caneSpout', 'berryStand', 'riceRack', 'nutBasket', 'wheatCart', 'cocoaTable'];
   const surfaces = ['cornBed', 'rgTurf', 'caneSoil', 'berrySoil', 'riceBed', 'nutTurf', 'wheatSoil', 'cocoaTurf'];
   for (const [i, field] of farm.fields.entries()) {
-    field.open = true;
+    field.open = field.line.mill = true;
     for (const [j, {plot}] of farm.fields.entries()) {
       Object.assign(farm.player, { x: plot.x, y: plot.y });
       screen.view.relocate(farm);
@@ -1029,60 +1410,46 @@ test('working landmarks and planting surfaces replace only their own fallow plot
   }
 });
 
-test('the front rails leave room for hiring signs, including a three-digit price', () => {
+test('each gate leaves the rail open on the path to its mill, with no local hiring pad', () => {
   const game = new Game();
-  for (const field of game.farm.fields) field.open = true;
-  for (const area of [0, 3, 5]) {
-    const field = game.farm.fields[area];
-    const worker = field.stations.find(s => s.action === 'worker')!;
+  openPlots(game.farm, game.farm.fields.length);
+  for (const [area, field] of game.farm.fields.entries()) {
+    const { intake, edge } = layout.fields[area];
+    ok(!field.stations.some(s => s.action === 'worker'));
     let rails = 0;
-    const p: Brush = {art() {}, image() {}, text() {}, box() {}};
-    plotGround(p, field, area, 0, 0, (id, x, y, width) => {
-      if (id !== 'rgRail' || y <= field.plot.y) return;
+    const check = (id: string, x: number, y: number, width: number) => {
+      if ((id !== 'rgRail' && id !== 'rgWhiteRail') || Math.abs(y - edge.y) > 70) return;
       rails++;
-      ok(Math.abs(y - (worker.y - 108)) > 110 || Math.abs(x - worker.x) - width / 2 >= 121, field.plot.name);
-    }, 0);
+      ok(Math.abs(x - intake.x) - width / 2 >= 50, field.plot.name);
+    };
+    const p: Brush = {art() {}, image: check, text() {}, box() {}};
+    plotGround(p, field, area, 0, 0, check, 0);
     ok(rails > 0);
   }
 });
 
-test('ducks stay in the pond with glints and ripples on both banks', () => {
-  for (const flip of [false, true]) {
-    const poses = new Set<string>();
-    for (const t of [0, 1, 2, 4, 6, 10, 20]) {
-      const seen: string[] = [];
-      const p: Brush = {
-        art() {}, text() {}, box() {},
-        image(id, x, y, w, h, alpha = 1) {
-          ok(atlas[id] && alpha >= 0 && alpha <= 1);
-          if (id.startsWith('duckling')) {
-            ok((x / 372) ** 2 + ((y + h * .42) / 245) ** 2 < 1);
-            poses.add(id);
-          }
-          seen.push(id);
-        },
-      };
-      pond(p, 0, 0, t, flip);
-      equal(seen.filter(id => id.startsWith('duckling')).length, 3);
-      ok(seen.includes('pondGlint') && seen.includes('pondRipple'));
-    }
-    equal(poses.size, 3);
-  }
+test('rice harvest ripples keep their position when the detailed scene loads', async () => {
+  const { host, screen, draw } = await start();
+  const farm = host.game.farm, area = harvestKinds.indexOf('rice');
+  openPlots(farm, area + 1);
+  const { x, y } = farm.fields[area].plants[0];
+  Object.assign(farm.player, { x, y });
+  screen.view.relocate(farm);
+  farm.rewards.push({ area, x, y, age: .1, angle: 0 });
+  screen.sceneReady = false;
+  const before = draw().images;
+  ok(before.has('pondRipplePreview') && !before.has('pondRipple'));
+  screen.sceneReady = true;
+  const after = draw().images;
+  ok(after.has('pondRipple') && !after.has('pondRipplePreview'));
+  deepEqual(after.get('pondRipple'), before.get('pondRipplePreview'));
 });
 
-function completeCorn(farm: Farm) {
-  const preset = new Farm();
-  preset.applyPreset(3);
-  const { line, training, workers } = preset.fields[0];
-  Object.assign(farm.fields[0], { line, training, workers });
-}
-
-test('locked plots have individual landmarks, a single active gate and a clear rice crossing', () => {
+test('locked plots have individual landmarks, a single active gate and clear corn and rice crossings', () => {
   const farm = new Game().farm;
-  completeCorn(farm);
-  const types = ['Trough', 'Flume', 'Basket', 'Pond', 'Stump', 'Rake', 'Crate'];
+  const types = ['Rake', 'Trough', 'Flume', 'Basket', 'Pond', 'Stump', 'Rake', 'Crate'];
   for (const [i, type] of types.entries()) {
-    const field = farm.fields[i + 1], seen: string[] = [];
+    const field = farm.fields[i], seen: string[] = [];
     const p: Brush = {
       art() {}, text() {}, box() {},
       image(id, x, _y, w, h, _alpha, angle) {
@@ -1092,17 +1459,24 @@ test('locked plots have individual landmarks, a single active gate and a clear r
         if (gap) ok(Math.abs(x - middle) >= (gap + (angle === Math.PI / 2 ? h : w)) / 2, id);
       },
     };
-    fallow(p, field, 0, 0);
-    ok(seen.includes('fallow' + type));
-    equal(seen.filter(id => id === 'fallowLock').length, 1);
-    equal(seen.includes('farm37'), i === 0);
+    for (const built of [false, true]) {
+      field.line.mill = built;
+      seen.length = 0;
+      fallow(p, field, 0, 0);
+      ok(seen.includes('fallow' + type));
+      equal(seen.filter(id => id === 'fallowLock').length, 1);
+      equal(seen.includes('farm37'), built);
+      equal(farm.fields.filter(f => f.canUnlock()).length, Number(built));
+    }
+    field.open = true;
   }
 });
 
 test('reclamation fades after purchase and does not replay on load', async () => {
   const {host, screen, draw} = await start();
   const f = host.game.farm, field = f.fields[1];
-  completeCorn(f);
+  openPlots(f);
+  field.line.mill = true;
   const point = field.stations.find(s => s.action === 'unlock')!;
   Object.assign(f.player, field.gate);
   screen.view.relocate(f);
@@ -1124,37 +1498,45 @@ test('reclamation fades after purchase and does not replay on load', async () =>
   ok(loaded.has('rgCow') && !loaded.has('fallowTrough') && !loaded.has('farm44'));
 });
 
-test('the next field guides upgrades before showing a price and reveals crops only after purchase', async () => {
-  const { host, screen, draw } = await start();
-  const f = host.game.farm, field=f.fields[1];
-  const point = field.stations.find(s=>s.action==='unlock')!;
-  Object.assign(f.player,{x:point.x,y:point.y});
+test('dairy is buildable immediately after opening corn, but remains fallow until its own gate is paid', async () => {
+  const { host, screen, draw, stand } = await start();
+  const f = host.game.farm, [corn, dairy, cane] = f.fields;
+  stand('mill', 1);
   await screen.enter();
+  ok(!f.station && !dairy.canBuild());
+  openPlots(f);
+  ok(dairy.canBuild() && !cane.canBuild());
+  equal(corn.workers.length, 0);
+  equal(corn.line.priceLevel, 0);
+  equal(corn.line.millLevel, 0);
   const waiting = draw();
-  ok(waiting.labels.includes('玉米田工人和设备满级后开放') && waiting.labels.includes('加工机'));
-  ok(!waiting.labels.includes('开放') && !waiting.labels.includes('下一区') && !waiting.images.has('stationActive'));
-  completeCorn(f);
-  f.fields[0].training.speed--;
-  // The compact layout makes the worker station itself visible here.
-  ok(draw().labels.includes('工人 3/3') && !field.canUnlock());
-  f.fields[0].training.speed++;
+  ok(waiting.labels.includes('加工机') && waiting.images.has('stationActive'));
+  ok(!waiting.labels.some(label => /满级后开放|开放/.test(label)));
+  ok(!waiting.images.has('rgCow'));
+  screen.tick(1.5);
+  ok(dairy.line.mill && dairy.canUnlock() && !dairy.open && !cane.canBuild());
+  equal(f.cash, startingCash - construction.mill);
+  const point = dairy.stations.find(s => s.action === 'unlock')!;
+  stand('unlock', 1);
+  await screen.enter();
   host.game.cash = construction.unlock[1] - 1;
   const locked = draw();
-  ok(!locked.labels.includes(field.plot.name));
   ok(locked.labels.includes('开放') && locked.labels.includes(String(f.price(point))));
   ok(!locked.images.has('rgCow'));
   ok(!f.purchase(point));
+  ok(!dairy.open && !cane.canBuild());
   host.game.cash++;
   ok(f.purchase(point));
+  equal(f.cash, 0);
+  ok(cane.canBuild());
   const opened = draw();
   ok(opened.images.has('rgCow'));
-  ok(opened.labels.includes('加工机'));
 });
 
-test('upgrade and hiring rings still activate and show progress without legacy controls', async () => {
+test('mill and shared office rings activate and show progress without legacy controls', async () => {
   const { host, screen, draw, stand } = await start(H + 466);
   host.game.farm.applyPreset(3);
-  for (const action of ['mill','worker','loader'] as const) {
+  for (const action of ['mill','office'] as const) {
     stand(action);
     await screen.enter();
     screen.tick(.2);
@@ -1179,7 +1561,7 @@ test('right-edge drags and keyboard movement work across fields and after an upg
       equal(draw().images.get('farm16')!.w, 84 * defaultFarmScale);
     }
     for (const field of f.fields) {
-      field.open = true;
+      field.open = field.line.mill = true;
       Object.assign(f.player, field.gate);
       await screen.enter();
       const { images, labels } = draw();
@@ -1189,10 +1571,11 @@ test('right-edge drags and keyboard movement work across fields and after an upg
       ok(!labels.includes(field.plot.name));
     }
     host.game.cash += construction.worker[0];
-    f.fields[0].line.mill=true;
-    stand('worker');
-    ok(f.purchase(f.station!));
-    stand('loader');
+    stand('office');
+    ok(f.purchase(workerStations[0]));
+    Object.assign(f.player, layout.dispatch);
+    screen.tick(.05);
+    stand('office');
     await screen.enter();
     screen.tick(1.6);
     screen.tick(.3);
@@ -1206,7 +1589,7 @@ test('right-edge drags and keyboard movement work across fields and after an upg
     screen.key('d', true);
     screen.tick(.1);
     screen.key('d', false);
-    ok(f.player.x > loaderStation.x);
+    ok(f.player.x > officeStation.x);
     equal(f.fields[0].workers.length, 1);
     equal(f.fields[0].workers[0].bag, 0);
   }
@@ -1263,21 +1646,31 @@ test('the player remains visible when pushing against the boundary', async () =>
   ok(actor.x > W / 2 && actor.x + actor.w / 2 < W);
 });
 
-test('the camera follows visits to every gate while the joystick and backpack remain fixed', async () => {
+test('every gate frames the compact plot and its output shelf while the joystick and backpack remain fixed', async () => {
   for (const height of [H, H + 466]) {
     const { host, screen, draw } = await start(height);
     const farm = host.game.farm;
     farm.applyPreset(3);
     const initial = draw().images;
-    for (const field of farm.fields) {
+    for (const [area, field] of farm.fields.entries()) {
+      field.line.output = area + 1;
       Object.assign(farm.player, field.gate);
       screen.view.relocate(farm);
-      const { images, actor } = draw();
+      const { images, actor, labels } = draw();
       ok(actor);
       equal(actor.w, 84 * defaultFarmScale);
-      ok(Math.abs(actor.x - W / 2) < .001);
+      // At the east gates the camera reaches the farm's right margin first.
+      const rightEdge = layout.width + 158;
+      const expectedX = Math.max(W / 2, W - (rightEdge - field.gate.x) * defaultFarmScale);
+      ok(Math.abs(actor.x - expectedX) < .001);
       ok(actor.y - actor.h / 2 > 100 && actor.y + actor.h / 2 < images.get('farm34')!.y);
       for (const id of ['farm34', 'packLeather']) deepEqual(images.get(id), initial.get(id));
+      const { plot, gate } = field, joystick = images.get('farm34')!;
+      const x = actor.x + (plot.left - gate.x) * defaultFarmScale;
+      const y = actor.y + (38.5 + plot.top - gate.y) * defaultFarmScale;
+      ok(x >= 0 && x + plot.width * defaultFarmScale <= W, plot.name);
+      ok(y > 120 && y + plot.height * defaultFarmScale < joystick.y - joystick.h / 2, plot.name);
+      ok(labels.includes(field.line.output + '/60'), plot.name);
       if (field.plot.kind === 'rice') {
         const bridge = images.get('riceBoardwalk')!;
         ok(bridge && images.has('riceBed'));
@@ -1391,13 +1784,14 @@ test('world culling preserves rotated sprites and the safe-area bleed', () => {
   deepEqual(drawn, ['top', 'rotated']);
 });
 
-test('a partial pickup leaves real stock behind and loads the basket only at impact', () => {
+test('a partial pickup on open land works independently of the mill and loads the basket only at impact', () => {
   const farm = new Game().farm, field = farm.fields[0];
   const plant = field.plants[0], motion = new FarmMotion();
   Object.assign(farm.player, { x: plant.x, y: plant.y });
   plant.ground = 5;
   plant.readyAt = field.plot.grow;
-  field.line.mill = true;
+  field.open = true;
+  ok(!field.line.mill);
   farm.bags[0] = farm.capacity;
   motion.follow(farm, 0);
   farm.control(.01);
@@ -1422,22 +1816,76 @@ test('a partial pickup leaves real stock behind and loads the basket only at imp
   deepEqual(farm.snapshot(), before);
 });
 
+test('finished parcels arc from the shelf to the bag and onward to the dock before stock changes', () => {
+  for (const area of [0,4]) {
+    const farm = new Game().farm, motion = new FarmMotion();
+    openPlots(farm, area + 1);
+    const {line} = farm.fields[area];
+    line.output = 6;
+    Object.assign(farm.player, layout.fields[area].pickup);
+    motion.follow(farm, 0);
+    const stack: [number, number][] = [];
+    machines({art() {}, box() {}, text() {}, image(id,x,y) {
+      if (id === 'linenBag') stack.push([x, y]);
+    }}, farm.fields[area], area, 0, 0, 0);
+    const [sx, sy] = stack.at(-1)!;
+    function frame(dt: number) {
+      farm.control(dt);
+      farm.elapse(dt);
+      motion.follow(farm, dt);
+      const packets: number[][] = [];
+      const p: Brush = {art() {}, box() {}, text() {}, image(id,x,y,w) {
+        if (id === 'linenBag') packets.push([x, y, w]);
+      }};
+      const bag = {x:farm.player.x - 30, y:farm.player.y - 45};
+      motion.handoffs(p, farm, 0, 0, bag);
+      ok(packets.every(([x,y,w]) => Number.isFinite(x+y+w) && w>0));
+      return packets;
+    }
+    const launchAt = .4 - cargoFlightSeconds + 1e-8;
+    equal(frame(.04).length, 0);
+    const takeoff = frame(launchAt - .04);
+    equal(takeoff.length, 1);
+    ok(Math.hypot(takeoff[0][0] - sx, takeoff[0][1] - sy) < .001);
+    const pickup = frame(.24 - launchAt);
+    ok(pickup.length >= 2 && pickup[0][1] < farm.player.y - 65);
+    equal(line.output,6);
+    equal(motion.carried(farm),0);
+    frame(.16);
+    equal(line.output,4);
+    equal(motion.carried(farm),2);
+    equal(frame(.2).length,0);
+    equal(motion.carried(farm),6);
+    Object.assign(farm.player, layout.dispatch);
+    const discharge = frame(.25);
+    ok(discharge.length >= 2 && discharge[0][0] < discharge[1][0]);
+    equal(farm.waiting,0);
+    equal(farm.pack,6);
+    frame(.15);
+    equal(farm.pending[area],2);
+    equal(farm.pack,4);
+    equal(frame(.2).length,0);
+    equal(farm.pending[area],6);
+    equal(farm.pack,0);
+  }
+});
+
 test('the mill retains finished goods on its shelf without an automatic transfer or replay on load', () => {
   const farm = new Game().farm, field = farm.fields[0], {line} = field;
   const fx = new FarmMotion();
-  line.mill = true;
+  openPlots(farm);
   line.feed(line.raw);
   line.output = 1;
   fx.follow(farm, 0);
-  farm.elapse(1);
-  fx.follow(farm, 1);
+  farm.elapse(line.millSeconds);
+  fx.follow(farm, line.millSeconds);
   equal(line.output, 2);
   equal(farm.waiting, 0);
   equal(fx.lines[0].milled, 0);
   const images: string[] = [];
   const brush: Brush = { art() {}, box() {}, text() {}, image(id) { images.push(id); } };
   machines(brush, field, 0, 0, 0, farm.clock, fx.lines[0], fx.lines[0].build);
-  equal(images.filter(id => id === 'linenBag').length, 1);
+  equal(images.filter(id => id === 'linenBag').length, 2);
   ok(!images.includes('beltSlats'));
   const saved = farm.snapshot();
   const restored = Farm.load(saved);
@@ -1474,11 +1922,11 @@ test('building lands in fixed pieces, then the active machine takes over', () =>
 test('loading visualizes real stock, unit payments and a single departure without replay', () => {
   const game = new Game(), farm = game.farm, field = farm.fields[0], {line} = field;
   const motion = new FarmMotion(), before = game.cash;
-  line.mill = true;
+  openPlots(farm);
   farm.goods[0] = 2;
   Object.assign(farm.player, layout.dispatch);
   motion.follow(farm, 0);
-  farm.control(.01);
+  farm.control(.6);
   const draw = (dt: number) => {
     game.advance(dt, true);
     motion.follow(farm, dt);
@@ -1489,10 +1937,12 @@ test('loading visualizes real stock, unit payments and a single departure withou
     deepEqual(farm.snapshot(), old);
     return (id: string) => images.find(sprite => sprite.id === id);
   };
-  const waiting = draw(.5);
+  const halfLoad = loadingValues[farm.loadLevel] / 2;
+  const waiting = draw(halfLoad);
+  equal(farm.loadProgress, .5);
   ok(waiting('linenBag') && waiting('linenBag')!.x < layout.dispatch.x);
   equal(game.cash, before);
-  const first = draw(.5);
+  const first = draw(halfLoad);
   equal(game.cash, before + line.unitPrice);
   equal(first('truckBody')!.x, layout.truck.x);
   equal(farm.waiting, 1);
@@ -1502,9 +1952,10 @@ test('loading visualizes real stock, unit payments and a single departure withou
   equal(stopped('truckBody')!.x, layout.truck.x);
   equal(farm.waiting, 1);
   farm.loader = true;
-  const active = draw(.5);
+  const active = draw(halfLoad);
+  equal(farm.loadProgress, .5);
   ok(active('farmWorker6') && active('linenBag'));
-  const departure = draw(.5);
+  const departure = draw(halfLoad);
   equal(game.cash, before + 2 * line.unitPrice);
   equal(farm.waiting, 0);
   equal(departure('truckBody')!.x, layout.truck.x);

@@ -4,7 +4,8 @@ import { join } from 'node:path';
 import { columns, maxGoodsLevel, productTitles } from '../../cocos/assets/scripts/Config';
 import { decorated } from '../../cocos/assets/scripts/Decor';
 import { Game } from '../../cocos/assets/scripts/Game';
-import { goodsArt } from '../../cocos/assets/scripts/Paint';
+import { boardGoodsSize, goodsArt } from '../../cocos/assets/scripts/Paint';
+import { tileSize } from '../../cocos/assets/scripts/board/BoardMotion';
 import { Play } from '../../cocos/assets/scripts/Play';
 import { H, Viewport, W } from '../../cocos/assets/scripts/Viewport';
 import { layout } from '../../cocos/assets/scripts/farm/FarmMap';
@@ -17,15 +18,14 @@ import { auditFiles } from './audit-files';
 import { hall, renderScenes } from './scenes';
 
 const [corn, dairy, , berry, rice, grove] = layout.fields;
-const worker = corn.stations.find(s => s.action === 'worker')!;
 const views = [
     ['overview', layout.width / 2, layout.height / 2, W / layout.width],
     ['dispatch', layout.dispatch.x, layout.dispatch.y, .768],
     ['fence39', corn.edge.x, corn.edge.y, .39], ['fence40', corn.edge.x, corn.edge.y, .4],
     ['corn', corn.plot.x, corn.plot.y, .832], ['line', dairy.pickup.x, dairy.pickup.y, .704],
     ['grove', grove.plot.x, grove.plot.y, .768], ['rice', rice.plot.x, rice.plot.y, .64],
-    ['cow', dairy.plot.x, dairy.plot.y, .64], ['plaza', layout.loader.x, layout.loader.y, 1.12],
-    ['worker', worker.x, worker.y, .896], ['berry', berry.plot.x, berry.plot.y, .64],
+    ['cow', dairy.plot.x, dairy.plot.y, .64], ['plaza', layout.office.x, layout.office.y, 1.12],
+    ['worker', corn.intake.x, corn.intake.y, .896], ['berry', berry.plot.x, berry.plot.y, .64],
 ] as const;
 
 export async function run(root: string) {
@@ -73,8 +73,14 @@ export async function run(root: string) {
             screen.sceneReady = false;
             ranch('farm-preview');
             screen.sceneReady = true;
-            farm.fields[0].line.mill = true;
-            Object.assign(farm.player, layout.loader);
+            const field = farm.fields[0];
+            for (const action of ['mill', 'unlock']) {
+                const { x, y } = field.stations.find(site => site.action === action)!;
+                Object.assign(farm.player, { x, y });
+                for (let i = 0; i < 30; ++i) screen.tick(.05);
+            }
+            if (!field.open || !field.line.mill) throw Error('Cannot open the starting corn field');
+            Object.assign(farm.player, layout.office);
             await screen.enter();
             for (let i = 0; i < 40; ++i) screen.tick(.05);
             if (!screen.upgradeOpen) throw Error('Upgrade panel did not open');
@@ -174,15 +180,13 @@ export async function run(root: string) {
 }
 
 function drawProducts(out: string, textures: Textures) {
-    const size = 92, sheet = createCanvas(maxGoodsLevel * size, productTitles.length * size);
+    const size = tileSize, sheet = createCanvas(maxGoodsLevel * size, productTitles.length * size);
     const preview = decorated(createStage(sheet, textures));
     for (let row = 0; row < productTitles.length; row++) {
         for (let i = 0; i < maxGoodsLevel; i++) {
             const x = (i + .5) * size, y = (row + .5) * size;
-            preview.art('tiles', (row + i) % 2, x, y, size);
-            goodsArt(preview, row, i + 1, x, y - 4, 78);
-            preview.box(x + 10, y + 14, 32, 26, 6, row < productTitles.length / 2 ? '#59301d' : '#204b73');
-            preview.text(String(i + 1), x + 26, y + 27, 18, '#fff8df');
+            preview.art('tiles', (row + i) % 2, x, y, size - 1);
+            goodsArt(preview, row, i + 1, x, y, boardGoodsSize(i + 1));
         }
     }
     writeFileSync(join(out, 'products.png'), sheet.toBuffer('image/png'));

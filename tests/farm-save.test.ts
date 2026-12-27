@@ -1,7 +1,8 @@
 import { test } from 'node:test';
 import { deepStrictEqual, equal, ok } from 'node:assert/strict';
 import { Game } from '../cocos/assets/scripts/Game';
-import { startingCash, startingCoins } from '../cocos/assets/scripts/farm/FarmGrowth';
+import { officeStation, workerStations, loaderStation, unloadSeconds } from '../cocos/assets/scripts/farm/Farm';
+import { construction, loadingValues, startingCash, startingCoins } from '../cocos/assets/scripts/farm/FarmGrowth';
 import { layout } from '../cocos/assets/scripts/farm/FarmMap';
 
 test('invalid farm data cannot release stock or credit either balance', () => {
@@ -31,7 +32,7 @@ test('loaded goods restore once in factory order with no second cash payout', t 
     }
     // Save between payment at the dock and receipt by the factory.
     Object.assign(g.farm.player, layout.dispatch);
-    g.farm.control(.01);
+    g.farm.control(unloadSeconds(g.farm.pack));
     g.farm.elapse(40, true);
     const incoming = [1, 5, 2, 3, 4, 6, 7, 8];
     deepStrictEqual(g.farm.incoming, incoming);
@@ -51,10 +52,11 @@ test('loaded goods restore once in factory order with no second cash payout', t 
 test('milk deliveries are distinct from the second factory slot for rice', () => {
     const g = new Game();
     const dairy = g.farm.fields[1];
+    g.farm.fields[0].open = true;
     dairy.open = dairy.line.mill = true;
     g.farm.goods[1] = 10;
     Object.assign(g.farm.player, layout.dispatch);
-    g.farm.control(.01);
+    g.farm.control(unloadSeconds(g.farm.pack));
     g.farm.elapse(10, true);
     const state = JSON.parse(g.save());
     equal(state.farm.incoming[2], 10);
@@ -69,15 +71,16 @@ test('the dock restores in order, manual work pauses offline and an employee nev
     let now = 100000;
     t.mock.method(Date, 'now', () => now);
     const g = new Game(), f = g.farm;
-    f.fields[0].line.mill = true;
+    f.fields[0].open = f.fields[0].line.mill = true;
     f.fields[1].open = f.fields[1].line.mill = true;
     f.fields[1].line.output = 9;
     f.goods[1] = 3;
     Object.assign(f.player, layout.dispatch);
-    f.control(.01);
+    f.control(unloadSeconds(3));
     f.goods[0] = 2;
-    f.control(.01);
-    g.advance(.75, true);
+    f.control(unloadSeconds(2));
+    const unitMs = Math.round(loadingValues[f.loadLevel] * 1000);
+    g.advance(.75 * unitMs / 1000, true);
     const save = g.save();
     now += 60000;
     const manual = new Game(save);
@@ -88,24 +91,57 @@ test('the dock restores in order, manual work pauses offline and an employee nev
     equal(manual.cash, g.cash);
     manual.farm.loader = true;
     const hired = manual.save();
-    now += 2250;
+    now += 2.25 * unitMs;
     const working = new Game(hired);
     ok(!working.loadFailed);
     equal(working.farm.waiting, 2);
     equal(working.farm.loadingArea, 0);
+    ok(working.farm.loadProgress < 1e-8);
     equal(working.farm.fields[1].line.output, 9);
     equal(working.supplies[2], g.supplies[2] + 3);
     equal(working.cash, g.cash + 3 * f.fields[1].line.unitPrice);
     const reloaded = new Game(working.save());
-    reloaded.advance(1, true);
+    // The player and the employee now load the last two items together.
+    reloaded.advance(unitMs / 1000, true);
     equal(reloaded.farm.waiting, 0);
     equal(reloaded.supplies[0], 2);
     equal(reloaded.farm.fields[1].line.output, 9);
 });
 
+test('a full mixed load at maximum speed pays once across frame steps, an offline shift and reload', t => {
+    let now = 100000;
+    t.mock.method(Date, 'now', () => now);
+    const g = new Game(), f = g.farm;
+    f.applyPreset(3);
+    const each = f.capacity / f.fields.length;
+    f.goods.fill(each);
+    Object.assign(f.player, layout.dispatch);
+    f.control(unloadSeconds(f.pack));
+    equal(f.waiting, 1024);
+    const due = g.cash + f.fields.reduce((total, field) => total + each * field.line.unitPrice, 0);
+    for (let frame = 0; frame < 60; ++frame) g.advance(1 / 60, true);
+    equal(f.shipped[0], 40);
+    equal(f.waiting, 984);
+    // The employee continues alone at 50 ms per unit, even with the player saved on the dock.
+    const saved = g.save();
+    now += f.waiting * 50 - 1;
+    const restored = new Game(saved);
+    ok(!restored.loadFailed);
+    equal(restored.farm.waiting, 1);
+    equal(restored.cash, due - f.fields[7].line.unitPrice);
+    restored.advance(.001);
+    const paid = new Game(restored.save());
+    ok(!paid.loadFailed);
+    equal(paid.cash, due);
+    equal(paid.coins, startingCoins);
+    equal(paid.farm.waiting, 0);
+    equal(paid.farm.loadProgress, 0);
+    deepStrictEqual(paid.farm.shipped, f.fields.map(() => each));
+});
+
 test('corrupt dock state and retired versions cannot pay out', () => {
     const g = new Game();
-    g.farm.fields[0].line.mill = true;
+    g.farm.fields[0].open = g.farm.fields[0].line.mill = true;
     const raw = g.save(), data = JSON.parse(raw);
     data.v--;
     ok(new Game(JSON.stringify(data)).loadFailed);
@@ -117,6 +153,121 @@ test('corrupt dock state and retired versions cannot pay out', () => {
         const restored = new Game(JSON.stringify(state));
         ok(restored.loadFailed);
         equal(restored.cash, startingCash);
+    }
+});
+
+test('separate partial payments survive travel and reload, then charge only the balance', t => {
+    t.mock.method(Date, 'now', () => 100000);
+    const game = new Game(), f = game.farm;
+    game.cash = 300;
+    f.fields[0].open = f.fields[0].line.mill = true;
+    const worker = workerStations[0];
+    const mill = f.fields[1].stations.find(s => s.action === 'mill')!;
+    const cost = construction.worker[0] + construction.mill + construction.loader;
+    for (const s of [worker, mill, loaderStation]) {
+        Object.assign(f.player, { x: s.x, y: s.y });
+        if (s !== mill) {
+            equal(f.control(1.5).completed, officeStation);
+            ok(f.startFunding(s));
+        }
+        f.control(.2);
+        equal(f.paid(s), 0);
+        equal(f.control(.7).completed, undefined);
+        equal(f.paid(s), f.cost(s)! / 2);
+    }
+    equal(game.cash, 300 - cost / 2);
+    const restored = new Game(game.save()), farm = restored.farm;
+    ok(!restored.loadFailed);
+    equal(farm.funding, undefined);
+    equal(farm.snapshot().deposits?.length, 3);
+    equal(restored.cash, game.cash);
+    for (const source of [loaderStation, worker, mill]) {
+        const s = source !== mill ? source :
+            farm.fields[source.area].stations.find(a => a.action === source.action)!;
+        Object.assign(farm.player, { x: s.x, y: s.y });
+        const due = farm.cost(s)! / 2, balance = restored.cash;
+        equal(farm.paid(s), due);
+        equal(farm.price(s), due);
+        if (source !== mill) ok(farm.startFunding(s));
+        equal(farm.control(1.5).completed, s);
+        equal(farm.price(s), 0);
+        ok(farm.purchase(s));
+        equal(farm.paid(s), 0);
+        equal(restored.cash, balance - due);
+    }
+    const final = new Game(restored.save());
+    ok(!final.loadFailed);
+    equal(final.cash, 300 - cost);
+    equal(final.farm.snapshot().deposits, undefined);
+    equal(final.farm.fields[0].workers.length, 1);
+    ok(final.farm.fields[1].line.mill && final.farm.loader);
+});
+
+test('invalid, duplicate, unavailable and fully paid deposits invalidate the entire save', () => {
+    const g = new Game();
+    g.farm.fields[0].open = g.farm.fields[0].line.mill = true;
+    g.cash = 765;
+    const state = JSON.parse(g.save());
+    const valid = {area: 1, action: 'mill', paid: 1};
+    for (const deposits of [null, valid, [null], [valid, valid],
+        ...[0, -1, .5, '1', construction.mill, construction.mill + 1].map(paid => [{...valid, paid}]),
+        ...[-1, 0, 2, 8, '1'].map(area => [{...valid, area}]),
+        ...['unknown', 'unlock', 'loader', 'worker'].map(action => [{...valid, action}])]) {
+        state.farm.deposits = deposits;
+        const restored = new Game(JSON.stringify(state));
+        ok(restored.loadFailed, JSON.stringify(deposits));
+        equal(restored.cash, startingCash);
+        equal(restored.farm.snapshot().deposits, undefined);
+    }
+});
+
+test('leaving or saving mid-flight transfers only landed parcels, with no duplicate payout', t => {
+    t.mock.method(Date, 'now', () => 100000);
+    for (const reload of [false, true]) for (const elapsed of [.2, .45]) {
+        let g = new Game();
+        const pickup = layout.fields[0].pickup, before = g.supplies.slice();
+        for (const field of g.farm.fields.slice(0, 2)) field.open = field.line.mill = true;
+        g.farm.fields[0].line.output = 6;
+        g.farm.goods[1] = 2;
+        g.farm.bags[0] = 4;
+        function interrupt() {
+            g.farm.control(elapsed);
+            ok(g.farm.cargo);
+            if (reload) {
+                g = new Game(g.save());
+                ok(!g.loadFailed);
+                equal(g.farm.cargo, undefined);
+            }
+            Object.assign(g.farm.player, layout.spawn);
+            g.farm.control(1);
+            equal(g.farm.cargo, undefined);
+        }
+        Object.assign(g.farm.player, pickup);
+        interrupt();
+        const taken = elapsed < .4 ? 0 : 2;
+        equal(g.farm.fields[0].line.output, 6 - taken);
+        equal(g.farm.goods[0], taken);
+        Object.assign(g.farm.player, pickup);
+        g.farm.control(1);
+        equal(g.farm.fields[0].line.output, 0);
+        equal(g.farm.goods[0], 6);
+        Object.assign(g.farm.player, layout.dispatch);
+        interrupt();
+        const f = g.farm, landed = elapsed < .4 ? 0 : 3;
+        equal(f.waiting, landed);
+        equal(f.goods[0], 6 - landed);
+        equal(f.goods[1], 2);
+        equal(g.cash, startingCash);
+        Object.assign(f.player, layout.dispatch);
+        f.control(1);
+        equal(f.waiting, 8);
+        equal(f.pack, 4);
+        equal(f.bags[0], 4);
+        g.advance(10, true);
+        equal(f.waiting, 0);
+        equal(g.cash, startingCash + 6 * f.fields[0].line.unitPrice + 2 * f.fields[1].line.unitPrice);
+        deepStrictEqual(f.shipped.slice(0, 2), [6, 2]);
+        deepStrictEqual(g.supplies.slice(0, 3), [before[0] + 6, before[1], before[2] + 2]);
     }
 });
 

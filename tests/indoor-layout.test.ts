@@ -35,7 +35,7 @@ test('both series occupy permanent rectangular sites until the circular expansio
     }
 });
 
-test('all stations and gear targets fit above the main game dock, even with a build banner', () => {
+test('all stations and machine touch targets fit above the main game dock, even with a build banner', () => {
     const f = new Factory(), camera = new FactoryCamera();
     for (const [stage, count] of [3, 8, 12, 14].entries()) {
         f.expand(stage);
@@ -47,11 +47,11 @@ test('all stations and gear targets fit above the main game dock, even with a bu
             equal(slots.length, count + (stage ? 4 : 3));
             if (stage === 2) deepStrictEqual(stations(f, 7), slots);
             for (const station of slots) {
-                const { x, y, gx, gy, cog } = controlsAt(view, station);
+                const { x, y, w, bodyTop, bodyBottom } = controlsAt(view, station);
                 ok(x > 0 && x < 750 && y > view.top && y < bottom - 134);
                 if (station.id >= 18) continue;
-                const radius = Math.max(46, cog + 8) / 2;
-                ok(gx >= radius && gx <= 750 - radius && gy > view.top + radius && gy < bottom - 134 - radius);
+                ok(w >= 46 && bodyBottom - bodyTop >= 46);
+                ok(x >= w / 2 && x <= 750 - w / 2 && bodyTop > view.top && bodyBottom < bottom - 134);
             }
         }
     }
@@ -136,13 +136,27 @@ test('all outlet rollers follow the projected shipping lane without retiming sav
                 const d=belt.length-raw.ports[slot];
                 const [bx,by]=path.at(d);
                 ok(Math.hypot(ramp.bx-bx,ramp.by-by)<1e-6);
+                // Undo the vertical foreshortening before checking the right
+                // angle. Use the actual rail samples, including gallery rise.
+                const [ax,ay]=belt.at(d-4), [cx,cy]=belt.at(d+4);
+                const tx=cx-ax, ty=(cy-ay)/floorAspect;
+                const dx=bx-ramp.sx, dy=(by-ramp.sy)/floorAspect;
+                const label='stage '+stage+' machine '+id+' speed '+speed;
+                ok(Math.abs(tx*dx+ty*dy)<1e-6,label+' transverse feed');
+                ok(Math.abs(dx*Math.cos(ramp.angle)+dy*floorAspect*Math.sin(ramp.angle))<1e-6,label+' sprite axis');
+                // The feed starts close to the lip of the rotated workbench.
+                const {cos,sin}=benchFrame(benchTurn(stage,id));
+                const sx=ramp.sx-x, sy=(ramp.sy-y-24)/floorAspect;
+                const u=Math.abs(sx*cos-sy*sin), v=Math.abs(sx*sin+sy*cos);
+                const rim=Math.max(u-86,v-46);
+                ok(rim>=-6.001 && rim<=18.001,label+' bench rim');
                 if(stage===3 || series===1 || slot===4) {
                     equal(ramp.receiver,undefined);
                     deepStrictEqual(path.at(d),belt.at(d));
                 }
                 if(ramp.by<y) {
                     ok(ramp.lift && !ramp.forward);
-                    ok(Math.abs(x-ramp.sx)>65, 'the rear lift takes off beside the housing');
+                    ok(ramp.sy<y && Math.abs(rim)<.001,label+' rear lift mounted on the back edge');
                 }
             }
         }
@@ -161,11 +175,7 @@ test('butter and caramel slides follow their outlets and meet the rear lifts acr
             const [rx,ry]=ramp.receiver, mouth=ramp.sy-cargoHeight;
             const slope=-Math.tan(ramp.angle);
             ok(slope<0 && rx<ramp.sx, 'the slide slopes down to the left');
-            if(tier===0) {
-                const [mx,my]=stationPoint(stage,2+slot);
-                equal(ramp.sx,mx-36);
-                equal(mouth,my+32);
-            }
+            ok(Math.abs(slope+1/floorAspect)<1e-6,'the straight slide follows the belt crossbars');
             ok(mouth<ry && ry<ramp.by-cargoHeight);
             ok(rx+ramp.width/2<=belt.points[1].x, 'receiver fits before the bend');
             for(const [x,y] of [[ramp.x,ramp.y],[rx,ry],[ramp.bx,ramp.by-cargoHeight]])
@@ -176,6 +186,7 @@ test('butter and caramel slides follow their outlets and meet the rear lifts acr
                 const rear=feedRamp(stage,5-slot,0,path);
                 ok(rear?.lift);
                 deepStrictEqual([rear.bx,rear.by],[bx,by]);
+                ok(Math.abs(Math.cos(rear.angle-ramp.angle)+1)<1e-6,'opposite feeds are collinear');
             }
         }
         // Undo the isometric rotation to check forward progress on both plan axes.

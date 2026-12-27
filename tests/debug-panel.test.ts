@@ -139,6 +139,7 @@ test('each page operates on a single world and presets replace all modules toget
     equal(g.speed, 16);
     tap('1 分钟');
     equal(g.farm.clock, 60);
+    g.farm.fields[0].open = true;
     ok(g.build(0) && g.build(2));
     tap('备齐订单');
     ok(g.ready(g.current()[0]));

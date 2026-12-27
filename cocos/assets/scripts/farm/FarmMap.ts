@@ -2,65 +2,65 @@ import { terrain } from './FarmData';
 import type { Point } from '../Paint';
 
 export type Spot = {x:number; y:number};
-export type Machine = Spot & {w:number; h:number; area:number; kind:'mill'};
+type Footprint = Spot & {w:number; h:number};
+export type Machine = Footprint & {area:number; kind:'mill'};
+export type Shelf = Footprint & {area:number; kind:'shelf'};
 export const depth = .89;
 export const clamp = (v:number, min:number, max:number) => Math.max(min,Math.min(max,v));
 export const distance = (a:Spot,b:Spot) => Math.hypot(a.x-b.x,(a.y-b.y)/depth);
 
-// The two terraces face the same central aisle. Keep the number of plants
-// in each field stable so existing harvest, damage and regrowth slots survive.
+// Each field faces its own mill. The outer edge of the nut grove is offset
+// slightly to keep a gap between its trees and the rice fence.
+const aisleY=1120;
+const millColumns=[740,1250,1760,2270];
+const northEdge=aisleY-640,southEdge=aisleY+640;
 type Site = {
-    source:number; x:number; width:number; height:number; cols:number; rows:number;
+    source:number; offset?:number; width:number; height:number; cols:number; rows:number;
 };
 const sites:Site[]=[
-    {source:0,x:621,   width:1100,height:1200,cols:24,rows:22},
-    {source:1,x:1516,  width:450, height:1232,cols:3, rows:16},
-    {source:2,x:2107,  width:448, height:1240,cols:7, rows:40},
-    {source:3,x:2790.5,width:640, height:1005,cols:10,rows:15},
-    {source:0,x:621,   width:1100,height:1200,cols:24,rows:22},
-    {source:4,x:1516,  width:490, height:1208,cols:4, rows:10},
-    {source:5,x:2107,  width:492, height:1188,cols:8, rows:33},
-    {source:6,x:2790.5,width:675, height:882, cols:5, rows:7},
+    {source:0,width:440,height:300,cols:8,rows:6},
+    {source:1,width:450,height:308,cols:3,rows:4},
+    {source:2,width:256,height:186,cols:4,rows:6},
+    {source:3,width:384,height:268,cols:6,rows:4},
+    {source:0,width:440,height:300,cols:8,rows:6},
+    {source:4,width:490,height:362,cols:4,rows:3,offset:40},
+    {source:5,width:246,height:216,cols:4,rows:6},
+    {source:6,width:540,height:378,cols:4,rows:3},
 ];
-const aisleY=1920;
-const dispatch={x:410,y:aisleY},truck={x:430,y:1536};
+const dispatch={x:320,y:aisleY},truck={x:288,y:736};
 export const fields=sites.map((site,area)=>{
-    const asset=terrain.fields[site.source],{x,width,height,cols,rows}=site;
-    const top=area<4?1300-height:2540, y=top+height/2;
-    const gap=site.source===0?140:0, dx=(width-gap)/cols,dy=height/rows;
+    const asset=terrain.fields[site.source],{width,height,cols,rows}=site;
+    const x=millColumns[area%4]+(site.offset??0);
+    const top=area<4?northEdge-height:southEdge, y=top+height/2;
+    const gap=site.source===0?120:0, dx=(width-gap)/cols,dy=height/rows;
     const plot={x,y,cols,rows,gap,width,height,left:x-width/2,top,dx,dy,oddRowShiftX:dx*.22};
     return {...asset,area,plot,units:1,name:area===4?'水稻田':asset.name};
 });
 
-// Intake and pickup never share a face. The middle of the road is clear for
-// passing other products without inadvertently filling the player's bag.
-function atHatch(p:Spot,mill:Machine,inward:boolean) {
-    const side=mill.y<aisleY?1:-1;
-    const dy=(p.y-mill.y)*side*(inward?1:-1)-mill.h/2;
-    return dy>0 && dy<=(inward?100:82) && Math.abs(p.x-mill.x)<=mill.w/2;
-}
-export function atMillOutlet(p:Spot,mill:Machine) {
-    return atHatch(p,mill,true);
-}
-export function atMillIntake(p:Spot,mill:Machine) {
-    return atHatch(p,mill,false);
+// Measure from the whole footprint, including its rounded interaction corners.
+// The clear strip between neighbouring lines remains wide enough to pass by.
+export function withinReach(p:Spot,box:Footprint) {
+    const dx=Math.max(0,Math.abs(p.x-box.x)-box.w/2);
+    const dy=Math.max(0,Math.abs(p.y-box.y)-box.h/2)/depth;
+    return dx*dx+dy*dy<=46*46;
 }
 
 export const layout = {
-    width:3200, height:3840, spawn:{x:766,y:1410},
-    dispatch,truck,loader:{x:440,y:2295},
+    width:2640, height:2240, spawn:{x:560,y:995},
+    dispatch,truck,office:{x:390,y:1530},officeBuilding:{x:212,y:1485,w:190,h:126},
     fields:fields.map(({plot},area)=>{
-        const dir=area<4?1:-1,x=930+area%4*560,y=aisleY-dir*320;
-        const mill:Machine={x,y,w:260,h:280,area,kind:'mill'};
-        const gate={x:x+145,y:y-dir*225};
-        const intake={x,y:y-dir*180},pickup={x,y:y+dir*180};
+        const dir=area<4?1:-1,x=millColumns[area%4],y=aisleY-dir*320;
+        const mill:Machine={x,y,w:220,h:220,area,kind:'mill'};
+        const shelf:Shelf={x:x+216,y,w:132,h:110,area,kind:'shelf'};
+        const gate={x,y:y-dir*225};
+        // Suggested stopping points for workers and offscreen wayfinding.
+        const intake={x,y:y-dir*145},pickup={x:shelf.x,y:y+dir*88};
         const stations=[
-            {action:'worker' as const,x:x+240,y:area<4?1430:2440,radius:72},
-            {action:'mill' as const,x:x+240,y:area<4?1640:2230,radius:72},
+            {action:'mill' as const,x,y:y+dir*200,radius:63},
             {action:'unlock' as const,...gate,radius:86},
         ];
         const edge={x:gate.x,y:area<4?plot.top+plot.height:plot.top};
-        return {gate,edge,mill,intake,pickup,plot,stations};
+        return {gate,edge,mill,shelf,intake,pickup,plot,stations};
     }),
 };
 
@@ -94,33 +94,33 @@ export function nearPlants(plot:typeof fields[number]['plot'],p:Spot,r:number,vi
 }
 
 type Road = {width:number;points:Point[]};
+const northRoad=northEdge+105,southRoad=southEdge-105;
+const bypasses:Road[]=millColumns.map((x,i)=>{
+    const path=i?x-169:layout.spawn.x;
+    return {width:80,points:[[path,northRoad],[path,southRoad]]};
+});
 export const roads:Road[]=[
     {width:205,points:[[0,truck.y],[truck.x,truck.y]]},
-    {width:366,points:[[dispatch.x,aisleY],[2920,aisleY]]},
-    {width:145,points:[[621,1380],[2990,1380]]},
-    {width:145,points:[[621,2460],[2990,2460]]},
-    {width:140,points:[[621,98],[621,3742]]},
-    {width:200,points:[[dispatch.x,truck.y],[dispatch.x,layout.loader.y]]},
-    {width:154,points:[[1280,1380],[1280,2460]]},
-    {width:154,points:[[1840,1380],[1840,2460]]},
-    {width:154,points:[[2400,1380],[2400,2460]]},
-    {width:154,points:[[2960,1380],[2960,2460]]},
+    {width:366,points:[[dispatch.x,aisleY],[2520,aisleY]]},
+    {width:135,points:[[layout.spawn.x,northRoad],[2515,northRoad]]},
+    {width:135,points:[[layout.spawn.x,southRoad],[2515,southRoad]]},
+    {width:120,points:[[millColumns[0],fields[0].plot.top],[millColumns[0],northRoad]]},
+    {width:120,points:[[millColumns[0],southRoad],[millColumns[0],southEdge+fields[4].plot.height]]},
+    {width:153,points:[[dispatch.x,truck.y],[layout.office.x,layout.office.y]]},
+    ...bypasses,
 ];
 
 type Built = {line:{mill:boolean}};
-function inMachine(x:number,y:number,box:Machine) {
+function occupied(x:number,y:number,box:Footprint) {
     return Math.abs(x-box.x)<=box.w/2&&Math.abs(y-box.y)<=box.h/2;
-}
-
-export function nearMachine(p:Spot,m:Machine) {
-    return atMillIntake(p,m)||atMillOutlet(p,m);
 }
 
 export function walkable(x:number,y:number,fields?:readonly Built[]) {
     if(!(x>=40 && x<=layout.width-40 && y>=40 && y<=layout.height-40))return false;
+    if(occupied(x,y,layout.officeBuilding))return false;
     if(fields)for(let i=0;i<fields.length;i++){
-        const {mill}=layout.fields[i];
-        if(fields[i].line.mill&&inMachine(x,y,mill))return false;
+        const {mill,shelf}=layout.fields[i];
+        if(fields[i].line.mill&&(occupied(x,y,mill)||occupied(x,y,shelf)))return false;
     }
     return true;
 }

@@ -12,7 +12,7 @@ export const paddyArt: SkinAtlas = {
 const { rows, dy, oddRowShiftX } = fields[harvestKinds.indexOf('rice')].plot;
 
 export function paddy(p: Brush, x: number, y: number, w: number, h: number, flip: boolean, time: number) {
-    p.image('riceBed', x, y, h + 92, w + 88, 1, Math.PI/2, flip);
+    p.image('riceBed', x, y, h + 48, w + 30, 1, Math.PI/2, flip);
     // Each bank now runs the full length of the field. Draw the ripples
     // along the actual rows, including the offset of every other row.
     for (let i = 0; i < rows; i++) {
@@ -24,5 +24,6 @@ export function paddy(p: Brush, x: number, y: number, w: number, h: number, flip
 }
 
 export function boardwalk(p: Brush, x: number, y: number, w: number, h: number) {
-    p.image('riceBoardwalk', x, y, w + 34, h + 12, 1, Math.PI/2);
+    // Eight complete planks preserve the wood grain on the short bridge.
+    p.image('riceBoardwalk', x, y, w + 6, h + 6, 1, Math.PI/2, false, undefined, [0,0,465,164]);
 }

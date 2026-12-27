@@ -17,12 +17,14 @@ function reload(g: Game) {
 
 function built() {
     const g = new Game();
+    g.farm.fields[0].open = true;
     ok(g.build(0) && g.build(2));
     return g;
 }
 
 test('first construction leaves the warehouse movable alongside the new dispenser', () => {
     const g = Game.preset('start');
+    g.farm.fields[0].open = true;
     equal(g.warehouseIndex, home);
     equal(g.board[center], null);
     ok(g.build(0));
@@ -117,7 +119,8 @@ test('retrieval compacts slots and finds a nearest empty tile from the new wareh
 
 test('a retrieved piece can fulfill a ticket only at the exact requested grade', () => {
     for (const level of [4, 6]) {
-        const g = dayTwo(), ticket = g.current().find(o => o.id === 'N2')!;
+        const g = dayTwo(), ticket = g.current().find(o => o.needs[0].level === 4)!;
+        deepStrictEqual(ticket.needs, [{ product: 0, level: 4, count: 1 }]);
         g.farm.fields[1].open = true;
         g.genes = 11110;
         for (let i = 0; i < 4; i++) ok(g.modify(0));
@@ -203,6 +206,10 @@ function dayTwo() {
 test('a full board defers a new dispenser until the player stores a piece', () => {
     const g = dayTwo();
     g.farm.fields[1].open = g.farm.fields[2].open = true;
+    equal(g.blueprint, undefined);
+    for (const ticket of g.current()) ok(g.prepareTicket(ticket) && g.deliver(ticket));
+    ok(g.confirmDay());
+    equal(g.day, 3);
     g.board = g.board.map(c => c ?? goods());
     const before = g.board.slice();
     equal(g.blueprint, 3);

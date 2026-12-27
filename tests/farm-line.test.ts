@@ -9,6 +9,22 @@ function mill(area = 0) {
     return line;
 }
 
+test('the quoted time per item matches production at every speed tier of all eight mills', () => {
+    for (const area of construction.unlock.keys()) {
+        const line = mill(area);
+        const durations = area === 0 || area === 4 ? [2, 1.6, 1.25, 1, .75, .5, .32, .2] : [2.5, 2, 1.6, 1.25, 1, .75];
+        equal(line.option('millLevel').max, durations.length - 1);
+        for (const [level, seconds] of durations.entries()) {
+            line.millLevel = level;
+            equal(line.option('millLevel').current, seconds + '秒/份');
+            line.feed(1);
+            equal(line.advance(seconds - .001), 0);
+            equal(line.advance(.001), 1);
+            equal(line.input, 0);
+        }
+    }
+});
+
 test('a single raw item produces one good, and a full shelf pauses until a player pickup', () => {
     const line = new FarmLine();
     line.advance(120);
@@ -84,12 +100,11 @@ test('an in-flight cycle keeps its original recipe and progress across gene, spe
 test('all 50 price upgrades increase the sale price, doubling only on each tenth purchase', () => {
     for (const key of Object.keys(lineValues) as (keyof typeof lineValues)[])
         equal(lineValues[key].length, linePrices[key].length + 1);
-    let lastBase = 0;
+    const basePrices = [4, 6, 8, 10, 14, 18, 24, 32];
     equal(construction.unlock.length, 8);
     for (let area = 0; area < construction.unlock.length; ++area) {
         const line = mill(area);
-        ok(line.unitPrice > lastBase);
-        lastBase = line.unitPrice;
+        equal(line.unitPrice, basePrices[area]);
         if (area) ok(construction.unlock[area] > construction.unlock[area - 1]);
         const speed = line.option('millLevel');
         equal(speed.max, area === 0 || area === 4 ? 7 : 5);
@@ -106,7 +121,8 @@ test('all 50 price upgrades increase the sale price, doubling only on each tenth
             previousCost = quote.cost;
             const last = line.unitPrice;
             ++line.priceLevel;
-            equal(line.unitPrice, level % 10 === 0 ? last * 2 : last + 1);
+            equal(line.unitPrice, level % 10 === 0 ? last * 2 : last + 2);
+            equal(quote.next, line.unitPrice + '钞票');
             equal(quote.next, line.option('priceLevel').current);
             equal(line.raw, 1);
             equal(line.millSeconds, period);

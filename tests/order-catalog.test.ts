@@ -10,9 +10,14 @@ test('opening order teaches merging and pays for a single upgrade before day two
     deepStrictEqual(first, [
         { id: 'R1', stage: 1, needs: [{ product: 0, level: 3, count: 1 }], gold: 100 },
     ]);
-    deepStrictEqual(dayReward(1), { gold: 20, genes: 10, blueprint: 1, storage: 0 });
-    deepStrictEqual(availableProducts(2), [0, 1]);
-    ok(dayOrders(2).some(o => o.needs.some(n => n.product === 1)));
+    deepStrictEqual(dayReward(1), { gold: 20, genes: 10, blueprint: null, storage: 0 });
+    deepStrictEqual(availableProducts(2), [0]);
+    deepStrictEqual(dayOrders(2).map(o => o.needs),
+        [3, 4, 5].map(level => [{ product: 0, level, count: 1 }]));
+    equal(dayReward(2).blueprint, 1);
+    deepStrictEqual(availableProducts(3), [0, 1]);
+    deepStrictEqual(dayOrders(3)[0].needs, [{ product: 1, level: 4, count: 1 }]);
+    ok(dayOrders(4).some(o => o.needs.length === 2));
     for (const d of [0, -1, .5, Infinity, NaN, Number.MAX_SAFE_INTEGER + 1]) {
         throws(() => dayOrders(d), RangeError);
         throws(() => dayReward(d), RangeError);
@@ -32,7 +37,7 @@ test('the first 30 days progress from a guided merge to eight daily tickets', ()
 
 test('blueprints precede required orders, with a separate foundation day for rice cakes', () => {
     deepStrictEqual(productRoute, [0, 1, 2, 6, 3, 7, 8, 4, 9, 10, 5, 11]);
-    deepStrictEqual(launchDays, [1, 2, 5, 8, 10, 12, 15, 18, 21, 24, 27, 30]);
+    deepStrictEqual(launchDays, [1, 3, 5, 8, 10, 12, 15, 18, 21, 24, 27, 30]);
     const granted = [0];
     for (let day = 1; day <= 100; ++day) {
         deepStrictEqual(availableProducts(day), granted);

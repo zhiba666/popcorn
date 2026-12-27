@@ -17,7 +17,6 @@ export const extraFarmPages = new Set(['district-land', 'rice-land', 'field-harv
 // One ingredient is shared by every flight, worker, basket and
 // inventory indicator. Other screens can load without the farm bundle.
 export const fieldArt: SkinAtlas = {
-  farmWood: { page: 'farm-hud', rect: [4, 4, 112, 120], corner: 54 },
   farmToast: { page: 'farm-hud', rect: [4, 128, 76, 84], corner: 36 },
   ...orchardArt,
   rgTurf:    { page: 'district-land', rect: [0, 0, 384, 512] },

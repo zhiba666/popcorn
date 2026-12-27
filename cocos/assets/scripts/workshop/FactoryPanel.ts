@@ -80,7 +80,7 @@ function upgrade(c: Card, id: number, k: Upgrade, y: number) {
     const { p, g, hit, feedback } = c, f = g.factory;
     const cost = f.cost(id, k), maxed = !Number.isFinite(cost), enough = g.coins >= cost;
     const click = k === 'click', belt = id >= 16;
-    const name = click ? '点击效率' : belt ? '传送速度' : id >= 14 ? '包装速度' : '加工速度';
+    const name = click ? '长按加速' : belt ? '传送速度' : id >= 14 ? '包装速度' : '加工速度';
     const rate = (step: number) => click ? rounded(f.clickRate(id, step) * 100) + '%' :
         String(rounded(f.rate(id, step)));
     const detail = rate(0) + (maxed ? '' : ' → ' + rate(1)) +

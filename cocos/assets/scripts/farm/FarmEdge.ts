@@ -21,18 +21,17 @@ function grove(kind:number,x:number,y:number,w:number,flip=false) {
 
 // Leave openings between groups in the second row. The two clearings reveal
 // different parts of the foothills and the stream behind the closer foliage.
-for(const [x,y,w,kind] of [
-    [280,-561,1000,1],[748,-448,772,0],[1990,-401,535,3],[3070,-464,768,1],
-    [-32,-228,941,3],[523,-126,517,2],[1004,-205,685,0],[1485,-120,425,1],
-    [1956,-223,741,2],[2482,-147,569,3],[2900,-102,464,0],[3275,-115,563,2],
-]) grove(kind,x,y,w);
+for(const [column,y,w,kind] of [
+    [.08,-561,1000,1],[.26,-448,772,0],[.63,-401,535,3],[.96,-464,768,1],
+    [-.01,-228,941,3],[.2,-126,517,2],[.38,-205,685,0],[.56,-120,425,1],
+    [.74,-223,741,2],[.94,-147,569,3],
+]) grove(kind,column*width,y,w);
 
-for(const [x,y,w,kind] of [
-    [-32,294,1017,0],[532,146,523,3],[992,195,696,2],
-    [1511,141,476,0],[1992,293,913,3],[2503,197,572,1],
-    [2866,109,487,2],[3326,188,618,0],
-    [742,506,845,1],[1284,452,711,0],[2260,594,595,2],[3012,558,684,1],
-]) grove(kind,x,height+y,w,true);
+for(const [column,y,w,kind] of [
+    [-.01,294,1017,0],[.2,146,523,3],[.38,195,696,2],
+    [.57,141,476,0],[.75,293,913,3],[.95,197,572,1],
+    [.28,506,845,1],[.49,452,711,0],[.86,594,595,2],
+]) grove(kind,column*width,height+y,w,true);
 
 // The side margins expose only a narrow slice of canopy. Never put one over
 // the westbound truck lane, even when a larger tree reaches across its centre.

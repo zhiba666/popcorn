@@ -6,19 +6,19 @@ import { numberText } from '../Paint';
 import { cashIcon, closeButton } from '../Ui';
 import { W } from '../Viewport';
 import { maxGene } from '../workshop/Factory';
-import { farmToSupply, type FarmStation } from './Farm';
+import { farmToSupply, workerStations, type FarmStation } from './Farm';
 import { farmBrush } from './FarmFieldArt';
-import { spendableCash } from './FarmGrowth';
+import { spendableCash, trainingOptions } from './FarmGrowth';
 import type { Option } from './FarmGrowth';
 import { rawCosts, recipe } from './FarmLine';
 import { machineIcon } from './FarmMachines';
 import { produce, shadow, spark, sprite } from './FarmSprites';
-import { teamRow, trainingIcon } from './FarmTraining';
+import { queueSummary, teamAt, teamPicker, teamRow, teamsHeight, trainingIcon } from './FarmTraining';
 import { plate } from './FarmPanel';
 
 const buttonX = 615, buttonW = 182, buttonH = 94, closeX = 681, header = 96;
 const ink = '#542f1e', green = '#186447', cream = '#fff7df';
-type Action = 'close' | 'outside' | 'hire' | 'gene' | Option;
+type Action = 'close' | 'outside' | 'hire' | 'gene' | Option | FarmStation;
 
 function geneUpgrade(game: Game, station: FarmStation) {
     if (station.action !== 'mill' || !game.farm.fields[station.area].line.mill) return;
@@ -32,18 +32,34 @@ function geneUpgrade(game: Game, station: FarmStation) {
     return { flavour, level, cost, locked };
 }
 
-function panel(game: Game, station: FarmStation, bottom: number, progress: number) {
-    const options = game.farm.options(station), price = game.farm.price(station);
-    const offset = 1;
-    const budget = spendableCash(game.cash, game.farm.fields[0].line);
-    const inset = header + 4 + (budget < game.cash ? 38 : 0);
+// Show the marker only when a button in this mill's drawer is actionable.
+export function canUpgradeMill(game: Game, station: FarmStation) {
+    const farm = game.farm;
+    if (station.action !== 'mill' || !farm.fields[station.area].open) return false;
+    const budget = spendableCash(game.cash, farm.fields[0].line);
+    if (farm.options(station).some(o => o.level < o.max && o.cost <= budget)) return true;
     const gene = geneUpgrade(game, station);
-    const rows = options.length + offset + Number(!!gene);
-    // Fit the whole team on a short phone without making a two-row machine fill the screen.
-    const spacing = Math.max(104, Math.min(138, Math.floor((bottom * .51 - inset - 12) / rows)));
+    return !!gene && !gene.locked && gene.cost !== undefined && gene.cost <= game.genes;
+}
+
+function panel(game: Game, station: FarmStation, bottom: number, progress: number) {
+    const farm = game.farm, field = farm.fields[station.area];
+    const office = station.action === 'worker' || station.action === 'loader';
+    const preview = station.action === 'worker' && !field.workers.length;
+    const options = preview ? trainingOptions(field.training, true) : farm.options(station);
+    const price = farm.price(station);
+    const offset = 1;
+    const budget = spendableCash(game.cash, farm.fields[0].line);
+    const head = header + 4 + (budget < game.cash ? 38 : 0);
+    const inset = head + (office ? teamsHeight : 0);
+    const gene = geneUpgrade(game, station);
+    // Do not move the selector or camera when switching between crews and dispatch.
+    const rows = office ? 4 : options.length + offset + Number(!!gene);
+    const spacing = Math.max(104, Math.min(138, Math.floor((bottom * (office ? .58 : .51) - inset - 12) / rows)));
     const size = inset + rows * spacing + 12;
     const top = bottom - size * progress;
-    return { progress, top, bottom, size, options, price, offset, budget, spacing, gene,
+    return { progress, top, bottom, size, options, price, offset, budget, spacing, gene, office, preview,
+        teamsTop: top + head,
         firstRow: top + inset + spacing / 2 };
 }
 type Panel = ReturnType<typeof panel>;
@@ -52,19 +68,23 @@ function hit(x: number, y: number, layout: Panel): Action | undefined {
     if (x < 0 || x > W || y < 0 || y >= layout.bottom) return;
     if (y < layout.top) return 'outside';
     if (Math.abs(x - closeX) <= 44 && Math.abs(y - layout.top - header / 2) <= 44) return 'close';
-    if (layout.progress < 1 || Math.abs(x - buttonX) > buttonW / 2) return;
+    if (layout.progress < 1) return;
+    if (layout.office && y >= layout.teamsTop && y < layout.teamsTop + teamsHeight)
+        return teamAt(x, y - layout.teamsTop);
+    if (Math.abs(x - buttonX) > buttonW / 2) return;
     const { firstRow, spacing } = layout;
     const row = Math.round((y - firstRow) / spacing);
     if (Math.abs(y - (firstRow + row * spacing)) > buttonH / 2) return;
     if (row === 0 && layout.price !== undefined) return 'hire';
+    if (layout.preview) return;
     if (layout.gene && row === layout.offset + layout.options.length) return 'gene';
     return layout.options[row - layout.offset];
 }
 
 function button(p: Brush, y: number, cost: number | undefined, budget: number,
-                label: string, pressed: boolean, currency: 'cash' | 'genes' = 'cash', locked?: string) {
+                label: string, pressed: boolean, currency: 'cash' | 'genes' | 'deposit' = 'cash', locked?: string) {
     const x = buttonX, w = buttonW;
-    const enabled = !locked && cost !== undefined && budget >= cost;
+    const enabled = !locked && cost !== undefined && (currency === 'deposit' ? budget > 0 : budget >= cost);
     const complete = cost === undefined;
     const down = enabled && pressed;
     const face = complete ? 'upgradeComplete' : !enabled ? 'upgradeDisabled'
@@ -107,7 +127,8 @@ function geneRow(p: Brush, cy: number, gene: NonNullable<Panel['gene']>, balance
     button(p, cy, cost, balance, cost === undefined ? '满级' : '改造', pressed, 'genes', locked);
 }
 
-function optionRow(p: Brush, cy: number, option: Option, budget: number, pressed: boolean, training: boolean) {
+function optionRow(p: Brush, cy: number, option: Option, budget: number, pressed: boolean,
+                   training: boolean, preview: boolean) {
     const { key, label, level, max, current, next, cost } = option;
     if (training) trainingIcon(p, key, 94, cy);
     else if (key === 'priceLevel') {
@@ -129,14 +150,17 @@ function optionRow(p: Brush, cy: number, option: Option, budget: number, pressed
             p.text(next, 358, cy + 22, 27, green, true, 'left', 146);
         }
     }
-    button(p, cy, full ? undefined : cost, budget, full ? '满级' : '升级', pressed);
+    button(p, cy, full ? undefined : cost, budget, full ? '满级' : '升级', pressed, 'cash', preview ? '待雇佣' : undefined);
 }
 
 export class FarmUpgrades {
     private press?: { action: Action; x: number; y: number };
     private slide = 0;
     closing = false;
-    constructor(private readonly station: FarmStation) {}
+    private station: FarmStation;
+    constructor(station: FarmStation) {
+        this.station = station.action === 'office' ? workerStations[0] : station;
+    }
 
     advance(dt: number) {
         this.slide = Math.max(0, Math.min(1, this.slide + dt / (this.closing ? -.20 : .26)));
@@ -166,7 +190,7 @@ export class FarmUpgrades {
         this.press = undefined;
     }
 
-    up(x: number, y: number, bottom: number, game: Game): 'changed' | 'gene' | 'denied' | 'close' | undefined {
+    up(x: number, y: number, bottom: number, game: Game): 'changed' | 'gene' | 'denied' | 'close' | 'touch' | undefined {
         this.move(x, y);
         const pressed = this.press?.action;
         this.cancel();
@@ -174,7 +198,13 @@ export class FarmUpgrades {
         const layout = this.layout(game, bottom);
         const target = hit(x, y, layout);
         if (typeof target === 'object') {
-            if (typeof pressed !== 'object' || pressed.key !== target.key || target.level >= target.max) return;
+            if ('area' in target) {
+                if (target !== pressed || target === this.station) return;
+                if (!game.farm.fields[target.area].open) return 'denied';
+                this.station = target;
+                return 'touch';
+            }
+            if (typeof pressed !== 'object' || !('key' in pressed) || pressed.key !== target.key || target.level >= target.max) return;
             if (target.cost <= layout.budget && game.farm.upgrade(this.station, target.key)) return 'changed';
             return 'denied';
         }
@@ -187,8 +217,9 @@ export class FarmUpgrades {
             this.closing = true;
             return 'close';
         }
-        if (layout.price === undefined || layout.price > layout.budget || !game.farm.purchase(this.station)) return 'denied';
-        return 'changed';
+        if (layout.price === undefined || !game.farm.startFunding(this.station)) return 'denied';
+        this.closing = true;
+        return 'close';
     }
 
     render(drawing: Drawing, game: Game, layout: Panel) {
@@ -205,7 +236,7 @@ export class FarmUpgrades {
         const { options, price, offset, budget, size, top, spacing, firstRow: cy } = layout;
         const p = farmBrush(drawing), pressed = this.press?.action;
         const field = game.farm.fields[area], loader = action === 'loader', worker = action === 'worker';
-        const title = loader ? '发货区' : field.plot.name;
+        const title = layout.office ? '员工管理间' : field.plot.name;
         // Continue the wooden sides behind the tab rail, with the top edge under the title.
         plate(p, 'upgradePanel', W / 2, top + size / 2 + 46, W + 16, size);
         const y = top + header / 2;
@@ -213,7 +244,7 @@ export class FarmUpgrades {
         plate(p, 'upgradeWallet', 499, y, 236, 64);
         const closing = this.press?.action === 'close' && hit(this.press.x, this.press.y, layout) === 'close';
         closeButton(p, closeX, y, closing);
-        if (loader) sprite(p, 'rgBasket', 88, y, 70);
+        if (layout.office) sprite(p, 'farmWorker0', 88, y, 72);
         else produce(p, area, 88, y, 70);
         p.text(title, 143, y, 36, cream, true, 'left', 226);
         const balance = numberText(game.cash);
@@ -223,15 +254,18 @@ export class FarmUpgrades {
             p.text('已为玉米加工机预留 ' + (game.cash - budget) + ' 钞票', W / 2, top + header + 23,
                 24, '#8e4c1a', true, 'center', W - 104);
         }
-        if (action === 'worker') {
+        if (layout.office) teamPicker(p, game.farm, layout.teamsTop, this.station,
+            typeof pressed === 'object' && 'area' in pressed ? pressed : undefined);
+        if (worker) {
             teamRow(p, field.workers.length, cy);
-            button(p, cy, price, budget, price === undefined ? '已满员' : '雇佣', pressed === 'hire');
+            button(p, cy, price, budget, price === undefined ? '已满员' : '雇佣', pressed === 'hire', 'deposit');
         } else if (loader) {
             plate(p, 'upgradeInset', 278, cy, 496, 104);
             sprite(p, 'farmWorker0', 105, cy, 84);
             p.text('装货员', 175, cy - 19, 31, ink, true, 'left');
-            p.text('待发货  ' + numberText(game.farm.waiting) + ' 份', 175, cy + 21, 25, green, true, 'left', 330);
-            button(p, cy, price, budget, game.farm.loader ? '已雇佣' : '雇佣', pressed === 'hire');
+            p.text(game.farm.loader ? '自动装货' : '手动装货', 175, cy + 21, 25, green, true, 'left', 330);
+            button(p, cy, price, budget, game.farm.loader ? '已雇佣' : '雇佣', pressed === 'hire', 'deposit');
+            queueSummary(p, game.farm, cy + 2.5 * spacing, 2 * spacing - 15);
         } else if (action === 'mill') {
             const line = field.line;
             plate(p, 'upgradeInset', W / 2, cy, 690, 124);
@@ -245,7 +279,8 @@ export class FarmUpgrades {
         options.forEach((option, i) => {
             const y = cy + (offset + i) * spacing;
             if (i) p.box(52, y - spacing / 2, W - 104, 3, 1, '#efd7a9');
-            optionRow(p, y, option, budget, typeof pressed === 'object' && pressed.key === option.key, worker);
+            optionRow(p, y, option, budget, typeof pressed === 'object' && 'key' in pressed && pressed.key === option.key,
+                worker, layout.preview);
         });
         if (layout.gene) {
             const y = cy + (offset + options.length) * spacing;

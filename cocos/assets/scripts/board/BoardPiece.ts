@@ -1,8 +1,8 @@
 import { customerCodes, warehouseCapacity } from '../Config';
 import type { Item } from '../Config';
-import { fx, goodsArt, machineArt, productInk, productTint } from '../Paint';
+import { boardGoodsSize, fx, goodsArt, machineArt, productInk, productTint } from '../Paint';
 import type { Paint } from '../Paint';
-import { finish, foodGrade, icon, ivory } from '../Ui';
+import { finish, icon, ivory } from '../Ui';
 import { customerPin } from './BoardFeedback';
 import type { BoardFeedback } from './BoardFeedback';
 import type { Pose } from './BoardMotion';
@@ -44,7 +44,7 @@ function warehouseArt(p: Paint, { x, y, sx, sy, incoming }: Pose,
     p.art('warehouse', frame, x, y - 11 * sy, 83 * sx, 73 * sy);
     if (incoming) {
         const { item, size } = incoming;
-        const pulse = Math.sin(Math.PI * Math.min(1, size / 78));
+        const pulse = Math.sin(Math.PI * Math.min(1, size / boardGoodsSize(item.level)));
         p.art('effects', fx.mint, x, y - 15 * sy, 98, 65, pulse);
         goodsArt(p, item.product, item.level, incoming.x, incoming.y, size);
     }
@@ -106,9 +106,10 @@ export function drawPiece({ p, time, products, feedback, warehouseCount, warehou
     const { x, y, sx, sy, lift } = at;
     if (at.fusion) {
         const { item, target, from } = at.fusion;
+        const size = boardGoodsSize(item.level);
         finish(p, 'shadow', target.x - 42, target.y + 11, 84, 28, 12);
         for (const t of [target, from])
-            goodsArt(p, item.product, item.level, t.x, t.y - 6, 78 * t.sx, opacity, 78 * t.sy);
+            goodsArt(p, item.product, item.level, t.x, t.y, size * t.sx, opacity, size * t.sy);
         return;
     }
     if (lift > 0) {
@@ -145,20 +146,20 @@ export function drawPiece({ p, time, products, feedback, warehouseCount, warehou
         if (paired) switchButton(p, x + 29 * sx, y - 28 * sy, scale, at.turn, at.switchDown);
         feedback.stockPlate(p, id, stock, time, x, y + 29 * sy, scale, sy);
     } else {
-        const sealed = item.kind === 'seal', size = sealed ? 72 : 78;
+        const sealed = item.kind === 'seal', size = boardGoodsSize(item.level);
         if (sealed && !lift && opacity > 0) {
             const w = 68 * sx, h = 20 * sy * opacity;
             finish(p, 'shadow', x - w / 2, y + 25 * sy - h / 2, w, h, h / 2);
         } else if (!sealed && !lift) finish(p, 'shadow', x - 44 * sx, y + 13 * sy, 88 * sx, 32 * sy, 12);
-        goodsArt(p, item.product, item.level, x, y - 6, size * sx, (sealed ? .85 : 1) * opacity, size * sy);
-        // A held or flying piece may omit drawBadge, so its grade travels with the food itself.
-        if (opacity > 0 && sx >= .46) foodGrade(p, item, x + 42 * sx, y + 28 * sy,
-            21 * Math.max(.8, (sx + sy) / 2), opacity);
+        goodsArt(p, item.product, item.level, x, y, size * sx, (sealed ? .85 : 1) * opacity, size * sy);
     }
 }
 
 export function drawBadge({ p, time }: PieceView, item: Item, x: number, y: number, order?: string, unlock = false) {
     if (isFacility(item)) return;
-    if (item.kind === 'seal') icon(p, 3, x - 27, y + 24 - (unlock ? 7 * Math.abs(Math.sin(time * 6)) : 0), unlock ? 42 : 28);
-    if (order) customerPin(p, x - 26, y - 25, customerCodes.indexOf(order[0]));
+    if (item.kind === 'seal') {
+        if (unlock) icon(p, 3, x - 27, y + 24 - 7 * Math.abs(Math.sin(time * 6)), 42);
+        else icon(p, 3, x - 33, y + 33, 28);
+    }
+    if (order) customerPin(p, x - 33, y - 33, customerCodes.indexOf(order[0]));
 }

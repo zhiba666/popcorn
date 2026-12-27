@@ -16,10 +16,11 @@ if (target !== platform || outputName !== 'cocos-douyin') throw new Error('请�
 
 const dir = path.join(root, 'build', outputName);
 const projectFile = path.join(dir, 'project.config.json');
-// Creator replaces the AppID selected in Douyin DevTools with the template value on each build.
-const appid = packages[platform].appid;
-const previous = appid === 'testappId' && fs.existsSync(projectFile)
-    ? JSON.parse(fs.readFileSync(projectFile, 'utf8')) : null;
+// The tracked config must also work when Creator starts with an empty output directory.
+const appid = packages?.[platform]?.appid;
+if (typeof appid !== 'string' || !/^tt[a-z0-9]+$/i.test(appid)) {
+    throw new Error('请在抖音构建配置中填写正式小游戏 AppID');
+}
 
 const build = spawnSync(creator, ['--project', root, '--build', 'platform=' + platform + ';configPath=' + config], {
     cwd: root, windowsHide: true, stdio: 'inherit',
@@ -28,13 +29,8 @@ if (build.error) throw build.error;
 if (build.status !== 36 || !fs.existsSync(path.join(dir, 'game.js')) || !fs.existsSync(projectFile)) {
     throw new Error('抖音小游戏构建失败 (' + build.status + ')');
 }
-if (previous?.appid && previous.appid !== appid) {
-    const project = JSON.parse(fs.readFileSync(projectFile, 'utf8'));
-    if (project.appid === appid && project.projectname === previous.projectname) {
-        project.appid = previous.appid;
-        fs.writeFileSync(projectFile, JSON.stringify(project));
-    }
-}
+const project = JSON.parse(fs.readFileSync(projectFile, 'utf8'));
+if (project.appid !== appid) throw new Error('抖音发布包 AppID 与构建配置不一致，请检查 ' + projectFile);
 
 // Creator 3.8.8 writes "subpackages" in both manifests. Only Douyin's game.json uses "subPackages".
 const gameFile = path.join(dir, 'game.json');

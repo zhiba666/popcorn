@@ -1,7 +1,7 @@
 import { warehouseCapacity } from '../Config';
 import type { Item } from '../Config';
 import { goodsArt } from '../Paint';
-import { action, finish, foodGrade, green, tag } from '../Ui';
+import { action, finish, green, tag } from '../Ui';
 import { frame } from './Dialog';
 import type { Dialog } from './Dialog';
 
@@ -19,7 +19,6 @@ export function drawWarehouse(dialog: Dialog, items: readonly Item[], hasSpace: 
         if (!item) continue;
         finish(p, 'shadow', x - 45, y + 70, 90, 28, 12);
         goodsArt(p, item.product, item.level, x, y + 49, 84);
-        foodGrade(p, item, x + 46, y + 89, 23);
         action(p, '取出', x - 47, y + 121, 94, 48, hasSpace ? 'mint' : 'disabled', 24);
         if (hasSpace) hit(x - 53, y, 106, 175, () => take(i));
     }
