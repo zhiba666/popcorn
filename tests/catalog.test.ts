@@ -2,10 +2,10 @@ import { test } from 'node:test';
 import { deepStrictEqual, equal, ok } from 'node:assert/strict';
 import {
     customerCodes, maxGoodsLevel, launchDays, productRoute,
-} from '../assets/scripts/Config';
-import { dayOrders } from '../assets/scripts/orders/OrderProgress';
-import { firstDay, machineRoute } from '../assets/scripts/BoardSupply';
-import { atlas, goodsArt, machineArt, machineIcon, portrait, productInk, productTint, supplyIcon, type Paint } from '../assets/scripts/Paint';
+} from '../cocos/assets/scripts/Config';
+import { dayOrders } from '../cocos/assets/scripts/orders/OrderProgress';
+import { firstDay, machineRoute } from '../cocos/assets/scripts/BoardSupply';
+import { atlas, goodsArt, machineArt, machineIcon, portrait, productInk, productTint, supplyIcon, type Paint } from '../cocos/assets/scripts/Paint';
 
 test('goods, dispensers, farm supplies, storage and customers use distinct atlas cells', () => {
     const seen = new Set<string>();
@@ -24,12 +24,12 @@ test('goods, dispensers, farm supplies, storage and customers use distinct atlas
         box() {}, text() {}, clip() {},
     };
     equal(maxGoodsLevel, 12);
-    deepStrictEqual(atlas.harvest, [10, 10]);
+    deepStrictEqual(atlas.harvest, [10, 8]);
     ok(!('badges' in atlas) && !('machines' in atlas));
     for (let p = 0; p < 6; ++p) {
         for (let level = 1; level <= maxGoodsLevel; ++level) {
             goodsArt(paint, p, level, 0, 0, 80);
-            const frame = level <= 10 ? 10 * p + level - 1 : (level === 11 ? 80 : 90) + p;
+            const frame = maxGoodsLevel * p + level - 1;
             ok(seen.has('harvest/' + frame));
         }
         machineArt(paint, p, 0, 0, 80);
@@ -41,11 +41,9 @@ test('goods, dispensers, farm supplies, storage and customers use distinct atlas
         }
         machineArt(paint, p, 0, 0, 80);
     }
-    const crops = ['harvest/72', 'works/grain', 'harvest/73', 'harvest/74',
-        'harvest/75', 'harvest/76', 'harvest/77', 'harvest/78'];
-    for (const [i, key] of crops.entries()) {
+    for (let i = 0; i < 8; ++i) {
         supplyIcon(paint, i, 0, 0, 80);
-        ok(seen.has(key), key);
+        ok(seen.has('harvest/' + (72 + i)));
     }
     for (const id of [14, 15, 18, 19]) machineIcon(paint, id, 0, 0, 80);
     for (const key of ['bucketPack', 'ricePack', 'granary', 'shipping']) ok(seen.has('works/' + key));

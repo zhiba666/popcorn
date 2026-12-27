@@ -1,9 +1,11 @@
 import { deepStrictEqual, equal, ok, throws } from 'node:assert/strict';
 import { test } from 'node:test';
-import { Factory, capacity, maxClick, maxSpeed, recipe, spacing } from '../assets/scripts/workshop/Factory';
-import { FactoryCamera } from '../assets/scripts/workshop/FactoryMap';
-import { PackingFeedback } from '../assets/scripts/workshop/PackingFeedback';
-import { lineLayout } from '../assets/scripts/workshop/WorkshopLayout';
+import { Factory, capacity, maxClick, maxSpeed, recipe, spacing } from '../cocos/assets/scripts/workshop/Factory';
+import { FactoryCamera } from '../cocos/assets/scripts/workshop/FactoryMap';
+import { PackingFeedback } from '../cocos/assets/scripts/workshop/PackingFeedback';
+import { lineLayout } from '../cocos/assets/scripts/workshop/WorkshopLayout';
+import { BoardSupply } from '../cocos/assets/scripts/BoardSupply';
+import { Farm } from '../cocos/assets/scripts/farm/Farm';
 
 function near(value: number, expected: number) {
     ok(Math.abs(value - expected) < 1e-6, value + ' vs ' + expected);
@@ -23,7 +25,7 @@ test('clicks animate only committed deposits and actual releases, including a bl
     const finish = (id: number, time: number) => {
         for (let i = 0; i < 10; ++i) ok(fx.boost(f, id, time));
     };
-    ok(f.fill(0, 1) && f.fill(2, 2));
+    ok(units[0].job && f.fill(2, 2));
     const before = supplies[8];
     finish(0, 0);
     equal(supplies[8], before + 1);
@@ -55,7 +57,7 @@ test('clicks animate only committed deposits and actual releases, including a bl
 
 test('fast production batches each store once and never replays offline work', () => {
     const f = prepared(1, 0, 1, 2, 8), fx = new PackingFeedback();
-    for (const id of [0, 1, 2, 8]) ok(f.fill(id, 10));
+    for (const id of [2, 8]) ok(f.fill(id, 10));
     const control = new Factory(f.state);
     const view = new FactoryCamera().view(1334, 1);
     const counters = (time: number) => {
@@ -86,27 +88,29 @@ test('fast production batches each store once and never replays offline work', (
     equal(fx.door(19, 1.46), 0);
 });
 
-test('only manual loading spends materials and basic foods go directly to shared stock', () => {
+test('base machines draw one portion at a time while flavour machines need manual loading', () => {
     const f = new Factory(), s = f.state;
     deepStrictEqual(s.supplies, Array(10).fill(0));
     s.supplies.fill(1000, 0, 8);
     deepStrictEqual(s.supplies, [1000, 1000, 1000, 1000, 1000, 1000, 1000, 1000, 0, 0]);
     ok(!f.fill(0, 1) && !f.build(16) && !f.build(14) && !f.build(8));
+    s.supplies[0] = 2;
     ok(f.build(0) && f.build(2) && !f.build(0));
     deepStrictEqual(s.open.slice(14), [true, false, true, false]);
     equal(f.maxFill(2), 0);
     ok(!f.fill(2, 1));
     equal(s.supplies[2], 1000);
-    f.advance(10);
-    equal(s.supplies[8], 0);
-    ok(f.fill(0, 96));
-    equal(s.units[0].queued, 95);
-    ok(!f.fill(0, 5) && f.fill(0, 4));
+    equal(s.supplies[0], 1);
+    equal(s.units[0].queued, 0);
     equal(f.maxFill(0), 0);
-    equal(s.supplies[0], 900);
-    ok(!f.refund(0, 100) && f.refund(0, 98));
-    equal(s.supplies[0], 998);
-    f.advance(f.rate(0) * 2);
+    ok(!f.fill(0, 1) && !f.refund(0, 1));
+    f.advance(f.rate(0));
+    equal(s.supplies[0], 0);
+    equal(s.supplies[8], 1);
+    equal(s.units[0].job?.progress, 0);
+    f.advance(f.rate(0));
+    equal(s.units[0].job, undefined);
+    equal(s.supplies[1], 1000);
     equal(s.supplies[8], 2);
     equal(f.totalStock, 0);
     equal(f.maxFill(2), 2);
@@ -120,7 +124,59 @@ test('only manual loading spends materials and basic foods go directly to shared
     equal(s.supplies[8], 1);
 });
 
-test('shared milk is reserved once, and only the job that starts locks its gene', () => {
+test('both idle base machines resume immediately on delivery and wait again when out of stock', () => {
+    const f = new BoardSupply(new Farm());
+    const { supplies, units } = f.state;
+    ok(f.build(0) && f.build(1));
+    f.advance(3600);
+    deepStrictEqual(units.slice(0, 2).map(u => u.job), [undefined, undefined]);
+    f.deliverSupplies([2, 1, 0, 0, 0, 0, 0, 0]);
+    deepStrictEqual(supplies.slice(0, 2), [1, 0]);
+    deepStrictEqual(units.slice(0, 2).map(u => u.job?.progress), [0, 0]);
+    f.advance(.6);
+    f.deliverSupplies([0, 3, 0, 0, 0, 0, 0, 0]);
+    near(units[1].job!.progress, .6 / f.rate(1));
+    equal(supplies[1], 3);
+    f.advance(3600);
+    deepStrictEqual(supplies.slice(8), [2, 4]);
+    deepStrictEqual(supplies.slice(0, 2), [0, 0]);
+    deepStrictEqual(units.slice(0, 2).map(u => u.job), [undefined, undefined]);
+    supplies[1] = 1;
+    f.advance(f.rate(1));
+    deepStrictEqual(supplies.slice(8), [2, 5]);
+});
+
+test('automatic base machines draw directly from stock and cannot load a queue', () => {
+    const f = new Factory();
+    ok(f.build(0) && f.build(1));
+    for (const id of [0, 1]) {
+        const unit = f.state.units[id];
+        unit.job = { id, rank: 1, progress: .5 };
+        f.state.supplies[id] = 2;
+        unit.queued = 1;
+        throws(() => new Factory(f.state));
+        unit.queued = 0;
+        const resumed = new Factory(f.state);
+        equal(resumed.state.supplies[id], 2);
+        resumed.advance(resumed.rate(id));
+        equal(resumed.state.supplies[id], 1);
+    }
+});
+
+test('manual batches can fill all remaining slots and only refund unstarted work', () => {
+    const f = prepared(1, 2), s = f.state;
+    ok(f.fill(2, capacity - 4));
+    equal(s.units[2].queued, capacity - 5);
+    ok(!f.fill(2, 5) && f.fill(2, 4));
+    equal(f.maxFill(2), 0);
+    equal(s.supplies[8], 1000 - capacity);
+    ok(!f.refund(2, capacity) && f.refund(2, capacity - 1));
+    deepStrictEqual([s.supplies[8], s.supplies[2]], [999, 999]);
+    equal(s.units[2].queued, 0);
+    ok(s.units[2].job);
+});
+
+test('shared milk is reserved once and grades remain undecided until firing', () => {
     const f = prepared(1, 2, 8), s = f.state;
     s.supplies[2] = 4;
     ok(f.fill(2, 3));
@@ -132,15 +188,15 @@ test('shared milk is reserved once, and only the job that starts locks its gene'
     f.advance(.5);
     s.genes[0] = 3;
     f.advance(f.rate(2) - .5);
-    equal(s.units[2].job?.rank, 3);
+    equal(s.units[2].job?.rank, 1);
     equal(s.lanes[0][0].rank, 1);
     equal(s.units[8].job?.rank, 1);
     f.advance(f.rate(8) - f.rate(2));
-    equal(s.units[8].job?.rank, 3);
+    equal(s.units[8].job?.rank, 1);
     s.genes[0] = 6;
     const restored = new Factory(s);
     restored.advance(300);
-    for (const id of [2, 8]) deepStrictEqual(restored.state.stock[id], [1, 0, 1, 0, 0, 0]);
+    for (const id of [2, 8]) deepStrictEqual(restored.state.stock[id], [2, 0, 0, 0, 0, 0]);
     equal(restored.dispatch(2), 2);
     equal(restored.totalStock, 2);
     equal(restored.dispatch(), 2);
@@ -186,7 +242,7 @@ test('speed preserves work, clicks finish at most one current item, belts have n
     ok(!f.boost(2) && !f.boost(14) && !f.boost(16));
     ok(!f.apply(16, 'click'));
     equal(f.cost(16, 'click'), Infinity);
-    ok(f.fill(0, 2) && f.fill(2, 2));
+    ok(s.units[0].job && f.fill(2, 2));
     for (let i = 0; i < 10; ++i) ok(f.boost(0));
     equal(s.supplies[8], 999);
     equal(s.units[0].job?.progress, 0);
@@ -257,7 +313,7 @@ test('full exits stop producers, opposite ports and upstream traffic all get tur
     ok(f.state.units.every(u => !u.job && !u.queued));
 });
 
-test('expansion keeps per-origin progress, packing work, grades and paid motor levels', () => {
+test('expansion keeps per-origin progress, packing work, genes and paid motor levels', () => {
     const f = prepared(2, 2, 8), s = f.state;
     ok(f.apply(2, 'speed') && f.apply(15, 'click') && f.apply(16, 'speed'));
     s.genes[0] = 4;
@@ -270,15 +326,16 @@ test('expansion keeps per-origin progress, packing work, grades and paid motor l
     const before = JSON.stringify(s.units);
     const ratio = s.lanes[0][0].distance / lineLayout(2, 0).ports[0];
     const cost = f.cost(2, 'speed');
-    equal(s.units[15].job?.rank, 4);
+    equal(s.units[15].job?.rank, 1);
     f.expand(3);
     equal(JSON.stringify(s.units), before);
     near(s.lanes[0][0].distance / lineLayout(3, 0).ports[0], ratio);
     equal(f.cost(2, 'speed'), cost);
     const restored = new Factory(s);
     restored.advance(1000);
-    equal(restored.state.stock[2][3], 2);
-    equal(restored.state.stock[8][3], 1);
+    equal(restored.state.genes[0], 4);
+    equal(restored.state.stock[2][0], 2);
+    equal(restored.state.stock[8][0], 1);
 });
 
 test('a shortened route can requeue upstream without overlapping or losing cargo', () => {
@@ -298,6 +355,7 @@ test('a shortened route can requeue upstream without overlapping or losing cargo
 
 test('offline and live steps agree across both lanes and reloads, with no duplicate deliveries', () => {
     const offline = flood(3);
+    ok(offline.build(0) && offline.build(1));
     let live = new Factory(offline.state);
     for (let n = 0; n < 5; ++n) {
         offline.advance(30);
@@ -305,6 +363,7 @@ test('offline and live steps agree across both lanes and reloads, with no duplic
         checkLanes(live);
         deepStrictEqual(live.state.stock, offline.state.stock);
         deepStrictEqual(live.state.turns, offline.state.turns);
+        deepStrictEqual(live.state.supplies, offline.state.supplies);
         live.state.units.forEach((unit, i) => {
             const other = offline.state.units[i];
             equal(unit.job?.id, other.job?.id);
@@ -344,4 +403,11 @@ test('invalid saves cannot introduce unpaid jobs, mixed series or overlapping pa
     const badGrade = altered();
     badGrade.genes[0] = 0;
     throws(() => new Factory(badGrade));
+    const unavailableGrade = altered();
+    unavailableGrade.stock[2][1] = 1;
+    throws(() => new Factory(unavailableGrade));
+    const tooMany = altered();
+    tooMany.genes[0] = 2;
+    tooMany.stock[2] = [Number.MAX_SAFE_INTEGER, 1, 0, 0, 0, 0];
+    throws(() => new Factory(tooMany));
 });

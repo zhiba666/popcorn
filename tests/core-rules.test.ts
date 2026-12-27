@@ -1,10 +1,10 @@
 import { test } from 'node:test';
 import { deepStrictEqual, equal, ok } from 'node:assert/strict';
-import { Game } from '../assets/scripts/Game';
-import { saveKey } from '../assets/scripts/Paint';
-import { center, initialBoard, maxGoodsLevel } from '../assets/scripts/Config';
-import { emptyNear, previewDrag, visible } from '../assets/scripts/board/BoardRules';
-import { dayOrders } from '../assets/scripts/orders/OrderProgress';
+import { Game } from '../cocos/assets/scripts/Game';
+import { saveKey, saveVersion } from '../cocos/assets/scripts/SaveData';
+import { center, initialBoard, maxGoodsLevel } from '../cocos/assets/scripts/Config';
+import { emptyNear, previewDrag, visible } from '../cocos/assets/scripts/board/BoardRules';
+import { dayOrders } from '../cocos/assets/scripts/orders/OrderProgress';
 
 test('board queries preserve row boundaries, nearest-tile tie breaking and drag limits', () => {
     const board = initialBoard();
@@ -43,11 +43,11 @@ test('purchasing a production machine cannot reroll the day or create extra orde
     equal(g.blueprint, 3);
 });
 
-test('the fresh save namespace rejects legacy payloads and incorrect balances', () => {
-    equal(saveKey, 'popcorn-economy-v10');
+test('the save key matches the current format and invalid states are rejected', () => {
+    equal(saveKey, 'popcorn-economy-v' + saveVersion);
     const data = JSON.parse(new Game().save());
-    equal(data.v, 10);
-    for (const change of [{v: 7}, {v: 8}, {v: 9}, {genes: -1}, {day: 0}, {coins: -1}, {cash: -1}, {cash: 0.3}, {at: -10}, {cash: 2 ** 54}])
+    equal(data.v, saveVersion);
+    for (const change of [{v: undefined}, {v: saveVersion - 1}, {genes: -1}, {day: 0}, {coins: -1}, {cash: -1}, {cash: 0.3}, {at: -10}, {cash: 2 ** 54}])
         ok(new Game(JSON.stringify({ ...data, ...change })).loadFailed);
 });
 
@@ -70,6 +70,7 @@ test('a full board blocks a new dispenser without charging either currency or co
     ok(g.build(0) && g.build(2));
     const first = g.current()[0];
     ok(g.prepareTicket(first) && g.deliver(first) && g.confirmDay());
+    g.farm.fields[1].open = g.farm.fields[2].open = true;
     const slot = g.board.indexOf(null);
     g.board = g.board.map(c => c ?? { kind: 'goods', product: 0, level: 1 });
     const before = [g.cash, g.coins];

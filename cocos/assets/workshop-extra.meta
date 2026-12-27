@@ -1,0 +1,14 @@
+{
+  "ver": "1.2.0",
+  "importer": "directory",
+  "imported": true,
+  "uuid": "fbfaec13-5f1d-44ac-b650-1613cfd75840",
+  "files": [],
+  "subMetas": {},
+  "userData": {
+    "isBundle": true,
+    "bundleConfigID": "douyin-subpackage",
+    "bundleName": "workshop-extra",
+    "priority": 1
+  }
+}

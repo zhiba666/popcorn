@@ -1,16 +1,19 @@
 import { ok } from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
-import { atlas } from '../assets/scripts/Paint';
-import { decorated } from '../assets/scripts/Decor';
-import type { Drawing, SkinAtlas } from '../assets/scripts/Decor';
-import { inlineArt } from '../assets/scripts/ArtBundles';
-import type { Point } from '../assets/scripts/workshop/FactoryMap';
+import { atlas } from '../cocos/assets/scripts/Paint';
+import { decorated } from '../cocos/assets/scripts/Decor';
+import type { Drawing, SkinAtlas } from '../cocos/assets/scripts/Decor';
+import { inlineArt } from '../cocos/assets/scripts/ArtBundles';
+import type { Point } from '../cocos/assets/scripts/workshop/FactoryMap';
 
-export const boardArt: SkinAtlas = JSON.parse(readFileSync('assets/board/atlas.json', 'utf8'));
-export const workshopArt: SkinAtlas = JSON.parse(readFileSync('assets/workshop/atlas.json', 'utf8'));
-export const resourcesArt: SkinAtlas = JSON.parse(readFileSync('assets/resources/atlas.json', 'utf8'));
-export const productionArt: SkinAtlas = JSON.parse(readFileSync('assets/production/atlas.json', 'utf8'));
-export const bundleArt = { resources: resourcesArt, board: boardArt, workshop: workshopArt,
+export const boardArt: SkinAtlas = JSON.parse(readFileSync('cocos/assets/board/atlas.json', 'utf8'));
+const workshop: SkinAtlas = JSON.parse(readFileSync('cocos/assets/workshop/atlas.json', 'utf8'));
+const expanded: SkinAtlas = JSON.parse(readFileSync('cocos/assets/workshop-extra/atlas.json', 'utf8'));
+export const workshopArt: SkinAtlas = {...workshop, ...expanded};
+export const resourcesArt: SkinAtlas = JSON.parse(readFileSync('cocos/assets/resources/atlas.json', 'utf8'));
+export const productionArt: SkinAtlas = JSON.parse(readFileSync('cocos/assets/production/atlas.json', 'utf8'));
+export const bundleArt = { resources: resourcesArt, board: boardArt, workshop, 'workshop-extra': expanded,
+    'farm-scene': inlineArt['farm-scene']!,
     production: productionArt, collection: inlineArt.collection!, farm: inlineArt.farm!, 'farm-extra': inlineArt['farm-extra']! };
 export const index: SkinAtlas = { ...resourcesArt, ...productionArt, ...boardArt, ...workshopArt };
 

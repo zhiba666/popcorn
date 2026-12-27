@@ -1,8 +1,10 @@
 import { test } from 'node:test';
 import { deepStrictEqual, equal, match, ok } from 'node:assert/strict';
-import { applyDebugAction, debugTimes } from '../assets/scripts/DebugActions';
-import { Game } from '../assets/scripts/Game';
-import { newWorker } from '../assets/scripts/farm/Farm';
+import { applyDebugAction, debugTimes } from '../cocos/assets/scripts/DebugActions';
+import { Game } from '../cocos/assets/scripts/Game';
+import { newWorker } from '../cocos/assets/scripts/farm/Farm';
+import { layout } from '../cocos/assets/scripts/farm/FarmMap';
+import { recipe } from '../cocos/assets/scripts/farm/FarmLine';
 
 test('debug coins use the shared wallet and supplies persist', t => {
     t.mock.method(Date, 'now', () => 100000);
@@ -21,11 +23,12 @@ test('debug coins use the shared wallet and supplies persist', t => {
     equal(restored.farm.coins, 0);
 });
 
-test('clearing raw materials preserves prepaid jobs and restocking never queues more work', () => {
+test('clearing raw materials preserves prepaid jobs and restocking only starts base production', () => {
     const g = new Game();
     ok(g.build(0) && g.build(2));
     applyDebugAction(g, { kind: 'supplies', crop: 0, amount: 8 });
-    ok(g.supply.fill(0, 8));
+    equal(g.supply.state.units[0].job?.progress, 0);
+    equal(g.supplies[0], 7);
     g.advanceTime(30);
     ok(g.supply.fill(2, 1));
     applyDebugAction(g, { kind: 'supplies', crop: 'all', amount: 0 });
@@ -42,8 +45,12 @@ test('debug time advances farm deliveries and production together without replay
     t.mock.method(Date, 'now', () => 100000);
     const g = new Game(), field = g.farm.fields[0];
     const stock = g.factory.totalStock;
-    field.line.mill = field.line.packer = field.line.belt = true;
+    field.line.mill = g.farm.loader = true;
     field.workers.push(newWorker(field, 0));
+    g.farm.goods[0] = 3;
+    Object.assign(g.farm.player, layout.dispatch);
+    g.farm.control(.05);
+    const initialCash = g.cash;
     ok(g.build(0) && g.build(2));
     g.supplies[8] = 3;
     ok(g.supply.fill(2, 3));
@@ -53,10 +60,15 @@ test('debug time advances farm deliveries and production together without replay
         equal(g.farm.clock, start + seconds);
     }
     ok(field.gathered > 0 && g.factory.totalStock > stock + 1);
+    equal(field.line.output, recipe.capacity);
+    equal(g.farm.shipped[0], 3);
+    equal(g.cash, initialCash + 3 * field.line.unitPrice);
     const restored = new Game(g.save());
     ok(!restored.loadFailed);
     equal(restored.offline, 0);
     equal(restored.farm.clock, g.farm.clock);
+    equal(restored.cash, g.cash);
+    equal(restored.farm.shipped[0], 3);
     deepStrictEqual(restored.factory.state, JSON.parse(g.save()).factory);
 });
 

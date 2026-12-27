@@ -1,8 +1,8 @@
-/library/
-/temp/
-/local/
-/build/
-/profiles/
+/cocos/library/
+/cocos/temp/
+/cocos/local/
+/cocos/build/
+/cocos/profiles/
 node_modules/
 .vscode/
 .idea/

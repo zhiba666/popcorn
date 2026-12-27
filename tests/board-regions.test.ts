@@ -1,8 +1,8 @@
 import { test } from 'node:test';
 import { equal, ok } from 'node:assert/strict';
-import { initialBoard, regions } from '../assets/scripts/Config';
-import { Play } from '../assets/scripts/Play';
-import { cx, cy } from '../assets/scripts/board/BoardMotion';
+import { initialBoard, regions } from '../cocos/assets/scripts/Config';
+import { Play } from '../cocos/assets/scripts/Play';
+import { cx, cy } from '../cocos/assets/scripts/board/BoardMotion';
 import { recorder } from './cocosDrawing';
 
 test('future date plates stay inside the remaining seals after early clearance', () => {

@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import { deepStrictEqual, equal, ok } from 'node:assert/strict';
-import { deviceVibration } from '../assets/scripts/engine/Vibration';
+import { deviceVibration } from '../cocos/assets/scripts/engine/Vibration';
 
 const getSystemInfoSync = () => ({ platform: 'android' });
 

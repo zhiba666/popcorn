@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import { deepStrictEqual, equal, ok } from 'node:assert/strict';
-import { center, columns, holdInterval, type Item } from '../assets/scripts/Config';
-import { attracted, BoardMotion, cx, cy, flightTime, held, HeldMotion, mergeContact, pose } from '../assets/scripts/board/BoardMotion';
+import { center, columns, holdInterval, type Item } from '../cocos/assets/scripts/Config';
+import { attracted, BoardMotion, cx, cy, flightTime, held, HeldMotion, mergeContact, pose } from '../cocos/assets/scripts/board/BoardMotion';
 
 const machine: Item = { kind: 'source', product: 0, level: 1 };
 const goods: Item = { kind: 'goods', product: 0, level: 1 };

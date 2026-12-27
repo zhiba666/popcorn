@@ -1,13 +1,14 @@
 import { test } from 'node:test';
 import { deepStrictEqual, equal, ok } from 'node:assert/strict';
-import { Play } from '../assets/scripts/Play';
-import { Game } from '../assets/scripts/Game';
-import { center } from '../assets/scripts/Config';
-import { cx, cy } from '../assets/scripts/board/BoardMotion';
-import { atlas } from '../assets/scripts/Paint';
-import { H, headerY, Viewport } from '../assets/scripts/Viewport';
-import { drawBoardHeader } from '../assets/scripts/ui/Navigation';
-import type { Hit } from '../assets/scripts/Ui';
+import { Play } from '../cocos/assets/scripts/Play';
+import { Game } from '../cocos/assets/scripts/Game';
+import { center, productTitles } from '../cocos/assets/scripts/Config';
+import { cx, cy } from '../cocos/assets/scripts/board/BoardMotion';
+import { orderBottom } from '../cocos/assets/scripts/orders/OrderTickets';
+import { atlas } from '../cocos/assets/scripts/Paint';
+import { H, headerY, Viewport } from '../cocos/assets/scripts/Viewport';
+import { drawBoardHeader } from '../cocos/assets/scripts/ui/Navigation';
+import type { Hit } from '../cocos/assets/scripts/Ui';
 import { index, recorder } from './cocosDrawing';
 
 // Except when explicitly loading a save, exercise board input after both
@@ -34,7 +35,8 @@ function board(extra = 0, saved?: string) {
         play.render(art.p);
     }
     function tap(label: string) {
-        const pos = art.labels.get(label);
+        const sprite = art.sprites.find(s => s.sprite === label);
+        const pos = sprite ? [sprite.x, sprite.y] : art.labels.get(label);
         ok(pos, label);
         play.down(pos[0], y(pos[1]));
         play.up(pos[0], y(pos[1]));
@@ -111,18 +113,19 @@ test('the balance notice covers the selection row without discarding or deselect
         }
         draw();
         tap(cx(59), cy(59) + play.boardInset);
-        const discard = labels.get('丢弃');
-        ok(discard);
+        const discard = labels.get('丢弃'), details = labels.get('i');
+        ok(discard && details);
         const coin = art.sprites.find(s => s.sprite === 'icons0' && s.y === headerY)!;
         tap(coin.x, coin.y);
         const notice = '123,456,789 金币';
-        const lower = view.extra - play.boardInset - play.dockRoom;
-        const y = play.boardInset + 1182 + lower * .48;
+        const y = details[1];
+        ok(y - 23 >= play.boardInset + orderBottom(play.boardInset, !!view.menuRow));
+        ok(y + 26 < cy(0) + play.boardInset - 46);
         deepStrictEqual(labels.get(notice), [375, y]);
         ok(!labels.has('丢弃') && !labels.has('基因改造'));
-        tap(390, y);
-        tap(575, y);
-        ok(!labels.has('改造道具  60'));
+        tap(...details);
+        tap(...discard);
+        ok(!labels.has('产品链图鉴'));
         ok(!labels.has('确认丢弃'));
         play.tick(2);
         draw();
@@ -131,20 +134,26 @@ test('the balance notice covers the selection row without discarding or deselect
         draw();
         ok(!labels.has(notice));
         deepStrictEqual(labels.get('丢弃'), discard);
-        ok(labels.has('基因改造'));
+        ok(!labels.has('基因改造'));
         tap(...discard);
-        ok(labels.has('确认丢弃'));
+        ok(play.headerVisible && !labels.has('确认丢弃'));
+        equal(play.game.board[59], null);
+        deepStrictEqual(labels.get('撤回'), discard);
+        tap(...discard);
+        deepStrictEqual(play.game.board[59], { kind: 'goods', product: 0, level: 3 });
+        deepStrictEqual(labels.get('丢弃'), discard);
     }
 });
 
-test('the board footer shows selected goods with discard confirmation and transient notices', () => {
+test('the status bar between orders and tiles shows the selected product, actions and temporary notices', () => {
     const play = new Play({save() {}, music() {}, sound() {}}, started().save());
     const r = recorder();
     function draw() {
         r.clear();
         play.render(r.p);
         ok(!r.labels.has('待补') && !r.labels.has('腾格'));
-        return [...r.labels].filter(([, [, y]]) => y > 1150 && y < 1211).map(([name]) => name);
+        return [...r.labels].filter(([, [, y]]) => y > orderBottom(0, false) && y < cy(0) - 46)
+            .map(([name]) => name);
     }
     function tap(name: string) {
         const point = r.labels.get(name);
@@ -153,24 +162,190 @@ test('the board footer shows selected goods with discard confirmation and transi
         play.up(...point);
         draw();
     }
-    deepStrictEqual(draw(), []);
+    const idle = ['i', '未选择产品', '丢弃'];
+    deepStrictEqual(draw(), idle);
+    tap('i');
+    tap('丢弃');
+    ok(play.headerVisible);
     play.game.board[24] = { kind: 'goods', product: 0, level: 3 };
-    play.down(375, 621);
-    play.up(375, 621);
-    deepStrictEqual(draw(), ['黄油  ·  3 级', '丢弃']);
+    play.down(cx(24), cy(24));
+    play.up(cx(24), cy(24));
+    deepStrictEqual(draw(), ['i', '黄油爆米花', '3 级', '丢弃']);
+    const xs = draw().map(name => r.labels.get(name)![0]);
+    deepStrictEqual(xs, xs.slice().sort((a, b) => a - b));
+    ok(!r.sprites.some(s => s.sprite.startsWith('harvest') && s.y > orderBottom(0, false) && s.y < cy(0) - 46));
+    play.down(439, 1182);
+    play.up(439, 1182);
+    draw();
+    ok(!r.labels.has('撤回') && play.game.board[24]);
+    play.down(cx(24), cy(24));
+    play.up(cx(24), cy(24));
+    draw();
     tap('丢弃');
-    tap('保留');
-    equal(play.game.board[24]?.level, 3);
-    tap('丢弃');
-    tap('确认丢弃');
     equal(play.game.board[24], null);
-    deepStrictEqual(draw(), []);
+    deepStrictEqual(draw(), ['i', '黄油爆米花', '3 级', '撤回']);
+    tap('撤回');
+    equal(play.game.board[24]?.level, 3);
+    play.down(cx(24), cy(24));
+    play.up(cx(24), cy(24));
+    deepStrictEqual(draw(), idle);
     play.game.board = play.game.board.map(c => c ?? { kind: 'goods', product: 0, level: 8 });
-    play.down(375, 713);
-    play.up(375, 713);
+    play.down(cx(center), cy(center));
+    play.up(cx(center), cy(center));
     deepStrictEqual(draw(), ['棋盘已满']);
     play.tick(2.2);
-    deepStrictEqual(draw(), []);
+    deepStrictEqual(draw(), idle);
+});
+
+test('discard and undo save immediately, and checking the catalog does not end undo', () => {
+    const { play, tap, art, drag, saved, draw } = board();
+    const g = play.game, order = g.current()[0];
+    ok(g.prepareTicket(order));
+    const at = g.allocations(order.needs)[0][0], item = g.board[at];
+    const coins = g.coins, stock = g.supply.totalStock;
+    drag(at);
+    ok(art.labels.has('交付'));
+    tap('丢弃');
+    equal(g.board[at], null);
+    ok(!art.labels.has('交付') && !art.labels.has('丢弃商品'));
+    const deleted = new Game(saved());
+    ok(!deleted.loadFailed && !deleted.ready(order));
+    equal(deleted.board[at], null);
+    equal(deleted.undoDiscard(), -1);
+    tap('i');
+    ok(art.labels.has('产品链图鉴') && art.labels.has('黄油爆米花发射器'));
+    tap('uiClose');
+    play.tick(15);
+    draw();
+    tap('撤回');
+    equal(g.board[at], item);
+    ok(art.labels.has('交付') && !art.labels.has('撤回'));
+    equal(g.undoDiscard(), -1);
+    const restored = new Game(saved());
+    ok(!restored.loadFailed && restored.ready(order));
+    deepStrictEqual(restored.board[at], item);
+    equal(restored.coins, coins);
+    equal(restored.supply.totalStock, stock);
+});
+
+test('selecting another piece ends undo, including an identical product and taps before the next frame', () => {
+    const { play, tap, drag, draw, art } = board();
+    const g = play.game;
+    for (const cell of [16, 17]) g.board[cell] = { kind: 'goods', product: 0, level: 2 };
+    drag(16);
+    tap('丢弃');
+    const oldUndo = art.labels.get('撤回')!;
+    play.down(cx(17), cy(17));
+    play.cancel();
+    draw();
+    ok(art.labels.has('撤回'));
+    play.down(cx(17), cy(17));
+    play.up(cx(17), cy(17));
+    play.down(...oldUndo);
+    play.up(...oldUndo);
+    draw();
+    equal(g.board[16], null);
+    equal(g.board[17]?.level, 2);
+    ok(!art.labels.has('撤回') && art.labels.has('丢弃'));
+    equal(g.undoDiscard(), -1);
+    tap('丢弃');
+    tap('撤回');
+    equal(g.board[16], null);
+    equal(g.board[17]?.level, 2);
+    tap('丢弃');
+    drag(center);
+    ok(!art.labels.has('撤回'));
+    equal(g.undoDiscard(), -1);
+});
+
+test('a phone interruption preserves undo, but a new game or a changed board cannot reuse it', () => {
+    const { play, tap, art, drag, draw } = board();
+    const item = { kind: 'goods' as const, product: 0, level: 4 };
+    play.game.board[24] = item;
+    drag(24);
+    tap('丢弃');
+    play.hide();
+    play.show();
+    draw();
+    tap('撤回');
+    deepStrictEqual(play.game.board[24], item);
+    tap('丢弃');
+    const replacement = play.game.fire(center);
+    equal(replacement, 24);
+    equal(play.game.undoDiscard(), -1);
+    equal(play.game.board[24]?.level, 1);
+    drag(24);
+    tap('丢弃');
+    play.restart();
+    draw();
+    ok(!art.labels.has('撤回'));
+    equal(play.game.undoDiscard(), -1);
+});
+
+test('the status info button opens the selected chain and preserves selection on return', () => {
+    for (const extra of [0, 288, 466]) {
+        const { play, art, drag, tap, draw } = board(extra, Game.preset('complete').save());
+        const g = play.game;
+        g.board[0] = { kind: 'goods', product: 11, level: 4 };
+        g.board[62] = { kind: 'goods', product: 11, level: 12 };
+        g.board[1] = { kind: 'goods', product: 5, level: 2 };
+        drag(0);
+        ok(art.labels.has('4 级'));
+        drag(62);
+        ok(art.labels.has('12 级') && art.labels.has(productTitles[11]));
+        const before = g.board.slice(), source = g.sourceFor(11);
+        tap('i');
+        ok(art.labels.has('产品链图鉴') && art.labels.has('获取途径'));
+        ok(art.labels.has(productTitles[11] + '发射器') && art.labels.has('待切换'));
+        ok(art.images.includes('dispensers11'));
+        const forms = art.sprites.filter(s => s.sprite.startsWith('riceCakes') && s.width > 100);
+        deepStrictEqual(forms.map(s => s.sprite), ['riceCakes63', 'riceCakes71']);
+        ok(art.labels.has('4 级') && art.labels.has('2 级') && art.labels.has('?'));
+        drag(source);
+        tap('uiClose');
+        ok(play.headerVisible && art.labels.has('12 级'));
+        ok(!art.labels.has('产品链图鉴'));
+        deepStrictEqual(g.board, before);
+        tap('丢弃');
+        ok(art.labels.has('撤回') && !art.labels.has('确认丢弃'));
+        equal(g.board[62], null);
+        deepStrictEqual(g.discoveredLevels(11), [4, 12]);
+    }
+});
+
+test('all three product targets open the matching chain while swiping a product only scrolls the strip', () => {
+    for (const extra of [0, 288, 466]) {
+        const { play, tap, art, draw } = board(extra, Game.preset('complete').save());
+        const g = play.game, order = g.current().at(-1)!;
+        equal(order.needs.length, 3);
+        ok(g.prepareTicket(order));
+        deepStrictEqual(g.current().filter(o => g.ready(o)), [order]);
+        draw();
+        const coins = g.coins, bottom = play.boardInset + orderBottom(play.boardInset, false);
+        const dishes = art.sprites.filter(s => /^(harvest|riceCakes)/.test(s.sprite) && s.y < bottom).slice(0, 3);
+        equal(dishes.length, 3);
+        for (const [i, dish] of dishes.entries()) {
+            const y = dish.y * H / (H + extra);
+            play.down(dish.x, y);
+            play.up(dish.x, y);
+            draw();
+            equal(play.currentPage, 'board');
+            ok(art.labels.has('产品链图鉴'));
+            ok(art.labels.has(productTitles[order.needs[i].product] + '发射器'));
+            ok(art.labels.has(order.needs[i].level + ' 级'));
+            tap('uiClose');
+        }
+        const { x, y } = dishes[2], v = y * H / (H + extra);
+        play.down(x, v);
+        play.move(15, v);
+        play.up(15, v);
+        draw();
+        ok(play.headerVisible && !art.labels.has('产品链图鉴'));
+        ok(!art.labels.has('交付'));
+        equal(g.coins, coins);
+        equal(g.done.length, 0);
+        ok(g.ready(order));
+    }
 });
 
 test('six backgrounds and the machine base address the illustrated tile sheet', () => {
@@ -192,16 +367,16 @@ test('goods and dispensers retain their art, locks and stock with live grade lab
     ok(!art.images.some(name => name.startsWith('badges')));
     ok(art.images.includes('dispensers0') && art.images.includes('stockPlate0'));
     ok(art.images.some(name => name.startsWith('stockDigits')));
-    ok(art.sprites.some(s => s.sprite === 'icons8' && s.x === cx(15) - 27));
+    ok(art.sprites.some(s => s.sprite === 'icons3' && s.x === cx(15) - 27));
     ok(art.sprites.some(s => s.sprite === 'shadow' && s.width === 68 && s.x === cx(15) && s.y === cy(15) + 25));
     cells.forEach((cell, i) => {
-        const sprite = 'harvest' + [0, 8, 9, 90][i];
+        const sprite = 'harvest' + [0, 8, 9, 11][i];
         ok(art.sprites.some(s => s.sprite === sprite && s.x === cx(cell) && s.y === cy(cell) - 6));
     });
     play.down(cx(23), cy(23));
     play.move(cx(17), cy(17));
     draw();
-    const lifted = art.sprites.filter(s => s.sprite === 'harvest90');
+    const lifted = art.sprites.filter(s => s.sprite === 'harvest11');
     equal(lifted.length, 1);
     ok(lifted[0].y < cy(17));
     ok(!art.images.some(name => name.startsWith('badges')));
@@ -301,7 +476,7 @@ test('closing the warehouse and switching pages preserves stored goods on return
         drag(center - 7, center + 1);
         drag(center + 1);
         ok(art.labels.has('棋盘仓库'));
-        tap('×');
+        tap('uiClose');
         tap('工 厂');
         ok(play.workshopVisible);
         ok(!art.labels.has('棋盘仓库'));
@@ -309,7 +484,7 @@ test('closing the warehouse and switching pages preserves stored goods on return
         ok(!art.labels.has('棋盘仓库'));
         drag(center + 1);
         ok(art.labels.has('1 / 5'));
-        tap('×');
+        tap('uiClose');
         tap('农 庄');
         equal(play.currentPage, 'farm');
         equal(play.game.warehouse.length, 1);
@@ -429,34 +604,38 @@ test('first ticket: manual drag, no double tap, live settlement gate and a singl
         equal(old.day, 2);
         equal(old.blueprint, 3);
         ok(!old.confirmDay());
-        equal(old.current().length, 2);
+        equal(old.current().length, 3);
         const restored = new Game(next.saved());
         equal(restored.day, 2);
         equal(restored.genes, 10);
     }
 });
 
-test('the tiny switch only changes the outlet, and old stock still leaves first',()=>{
+test('the tiny switch spends no stock and rolls the shared odds only when firing',t=>{
+    let rolls = 0;
+    t.mock.method(Math,'random',()=>rolls++ % 2 ? .95 : .15);
     for(const extra of [0,466]){
         const {play,drag,draw,saved}=board(extra,Game.preset('middle').save());
         const g=play.game;
         const x=cx(center)+29,y=(cy(center)-28+play.boardInset)*H/(H+extra);
-        const stock=g.supply.totalStock;
+        const stock=g.supply.totalStock, before=rolls;
         play.down(x,y);play.tick(.5);play.up(x,y);draw();
         equal(g.board[center]?.product,6);
         equal(g.supply.totalStock,stock);
-        g.supply.state.stock[8][0]=1;
+        equal(rolls,before);
         drag(center);
         drag(center);
         const emitted = g.board.filter(item=>item?.kind==='goods'&&item.product===6);
         deepStrictEqual(emitted.map(c=>c!.level).sort(),[1,2]);
+        equal(rolls,before+2);
+        equal(g.supply.totalStock,stock-2);
         const resume=new Game(saved());
         equal(resume.board[center]?.product,6);
         ok(!resume.loadFailed);
     }
 });
 
-test('gene upgrades leave goods in production, on belts and in stock at their actual grade',()=>{
+test('production and transport no longer lock a grade, including in a legacy save',t=>{
     const g=Game.preset('middle'),s=g.supply;
     g.genes=110;
     ok(s.fill(2,3));
@@ -465,15 +644,28 @@ test('gene upgrades leave goods in production, on belts and in stock at their ac
     ok(g.modify(0));
     equal(g.genes,10);
     equal(s.state.genes[0],3);
-    equal(s.state.units[2].job?.rank,2);
-    equal(s.state.lanes[0][0].rank,2);
+    equal(s.state.units[2].job?.rank,1);
+    equal(s.state.lanes[0][0].rank,1);
     ok(s.fill(8,1));
-    const resumed=new Game(g.save());
+    const legacy=JSON.parse(g.save());
+    legacy.factory.units[2].job.rank=2;
+    legacy.factory.lanes[0][0].rank=2;
+    legacy.factory.stock[2]=[2,30,0,0,0,0];
+    legacy.factory.stock[8]=[0,28,4,0,0,0];
+    const resumed=new Game(JSON.stringify(legacy));
     ok(!resumed.loadFailed);
+    equal(resumed.supply.state.units[2].job?.rank,1);
+    equal(resumed.supply.state.lanes[0][0].rank,1);
     resumed.supply.advance(600);
-    deepStrictEqual(resumed.supply.state.stock[2],[0,34,1,0,0,0]);
-    deepStrictEqual(resumed.supply.state.stock[8],[0,32,1,0,0,0]);
+    deepStrictEqual(resumed.supply.state.stock[2],[35,0,0,0,0,0]);
+    deepStrictEqual(resumed.supply.state.stock[8],[33,0,0,0,0,0]);
     ok(!resumed.modify(0));
+    t.mock.method(Math,'random',()=>.8);
+    equal(resumed.supply.take(0),2);
+    equal(resumed.supply.take(6),2);
+    const reloaded=new Game(resumed.save());
+    equal(reloaded.supply.info(0).stock,34);
+    equal(reloaded.supply.info(6).stock,32);
 });
 
 test('a settlement locks input but not queued production, then pays only once on resume',()=>{
@@ -497,41 +689,65 @@ test('a settlement locks input but not queued production, then pays only once on
     ok(!next.play.game.confirmDay());
 });
 
-test('calendar, demand and gene controls share the board transform without moving its warehouse', () => {
+test('the board keeps its calendar and demand controls but no gene icon or hidden footer targets', () => {
     for (const extra of [0, 466]) {
-        const { tap, play, art } = board(extra, Game.preset('middle').save());
+        const { tap, play, art, draw } = board(extra, Game.preset('middle').save());
         const before = play.game.board.slice();
         tap('第 8 天');
         ok(art.labels.has('经营日'));
+        ok([...art.labels.keys()].some(label => label.startsWith('基因道具 +')));
         tap('需求汇总');
         ok(art.labels.has('需求等级') && art.labels.has('牛奶米饼'));
-        tap('×');
-        tap('基因改造');
-        ok(art.labels.has('改造道具  60'));
-        tap('×');
+        tap('uiClose');
+        play.game.genes = 100;
+        draw();
+        ok(!art.labels.has('基因改造') && !art.images.includes('navigation1'));
+        const y = (play.boardInset + 1182 + (extra - play.boardInset - play.dockRoom) * .48) * H / (H + extra);
+        for (const x of [547, 626]) {
+            play.down(x, y);
+            play.up(x, y);
+            draw();
+            ok(play.headerVisible);
+        }
+        equal(play.game.genes, 100);
         deepStrictEqual(play.game.board, before);
     }
 });
 
-test('an unserved order opens the factory while a settlement blocks page changes', () => {
+test('order products open their chain in place before construction and when ready, and only delivery settles', () => {
     const { play, tap, art, draw } = board(0, new Game().save());
     const dish = art.sprites.find(s => s.sprite === 'harvest2' && s.y < 230)!;
     ok(dish);
     play.down(dish.x, dish.y);
     play.up(dish.x, dish.y);
     draw();
-    ok(play.workshopVisible);
+    equal(play.currentPage, 'board');
+    ok(art.labels.has('产品链图鉴') && art.labels.has('?'));
+    ok(art.labels.has('黄油爆米花发射器') && art.labels.has('未建造'));
+    ok(art.labels.has('1 级') && art.labels.has('12 级'));
+    ok(!art.sprites.some(s => s.sprite.startsWith('harvest') && s.width > 100));
+    tap('uiClose');
+    tap('工 厂');
     equal(play.game.blueprint, 0);
-    ok(art.labels.has('建造'));
-    tap('建造');
+    ok(art.labels.has('免费建造'));
+    tap('免费建造');
     equal(play.game.blueprint, 2);
-    tap('建造');
+    tap('uiClose');
+    tap('免费建造');
     equal(play.game.sourceFor(0), center);
     equal(play.game.supply.totalStock, 0);
     tap('定位发射器');
     equal(play.currentPage, 'board');
     ok(play.game.prepareTicket(play.game.current()[0]));
     draw();
+    play.down(dish.x, dish.y);
+    play.up(dish.x, dish.y);
+    draw();
+    ok(art.labels.has('产品链图鉴') && art.labels.has('3 级'));
+    deepStrictEqual(art.sprites.filter(s => s.sprite.startsWith('harvest') && s.width > 100)
+        .map(s => s.sprite), ['harvest2']);
+    equal(play.game.done.length, 0);
+    tap('uiClose');
     tap('交付');
     play.selectPage('factory');
     equal(play.currentPage, 'board');

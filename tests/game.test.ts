@@ -1,11 +1,12 @@
 import { test } from 'node:test';
 import { deepStrictEqual, equal, ok } from 'node:assert/strict';
-import { Game, offlineLimit } from '../assets/scripts/Game';
-import { Play } from '../assets/scripts/Play';
-import { center, maxGoodsLevel } from '../assets/scripts/Config';
-import { layout } from '../assets/scripts/farm/FarmMap';
-import { recipe } from '../assets/scripts/farm/FarmLine';
-import { construction } from '../assets/scripts/farm/FarmGrowth';
+import { Game, offlineLimit } from '../cocos/assets/scripts/Game';
+import { Play } from '../cocos/assets/scripts/Play';
+import { center, maxGoodsLevel } from '../cocos/assets/scripts/Config';
+import { layout } from '../cocos/assets/scripts/farm/FarmMap';
+import { recipe } from '../cocos/assets/scripts/farm/FarmLine';
+import { construction, startingCash } from '../cocos/assets/scripts/farm/FarmGrowth';
+import { dayOrders } from '../cocos/assets/scripts/orders/OrderProgress';
 
 function reload(g: Game) {
     const restored = new Game(g.save());
@@ -13,10 +14,74 @@ function reload(g: Game) {
     return restored;
 }
 
+test('the product catalog records acquired grades, never order targets, sealed tiles or failed shots', () => {
+    let g = new Game();
+    ok(g.build(0) && g.build(2));
+    const first = g.current()[0];
+    equal(first.needs[0].level, 3);
+    ok(g.visible(15));
+    equal(g.fire(center), -1);
+    deepStrictEqual(g.discoveredLevels(0), []);
+    g.supply.seed(1);
+    const shot = g.fire(center);
+    deepStrictEqual(g.discoveredLevels(0), [1]);
+    equal(g.drag(shot, 15), 'unseal');
+    deepStrictEqual(g.discoveredLevels(0), [1, 2]);
+    equal(g.drag(15, 22), 'unseal');
+    ok(g.deliver(first) && g.confirmDay());
+    g = reload(g);
+    deepStrictEqual(g.discoveredLevels(0), [1, 2, 3]);
+    deepStrictEqual(g.discoveredLevels(1), []);
+});
+
+test('a direct high-level shot skips undiscovered grades and never unlocks the paired product', t => {
+    t.mock.method(Math, 'random', () => .99);
+    const g = Game.preset('late');
+    const source = g.sourceFor(0);
+    deepStrictEqual(g.discoveredLevels(0), []);
+    const a = g.fire(source), b = g.fire(source);
+    deepStrictEqual(g.discoveredLevels(0), [3]);
+    equal(g.drag(a, b), 'merge');
+    deepStrictEqual(g.discoveredLevels(0), [3, 4]);
+    ok(g.discard(b));
+    deepStrictEqual(g.discoveredLevels(6), []);
+    ok(g.switchSource(source));
+    equal(g.drag(g.fire(source), g.warehouseIndex), 'store');
+    const restored = reload(g);
+    deepStrictEqual(restored.discoveredLevels(0), [3, 4]);
+    deepStrictEqual(restored.discoveredLevels(6), [3]);
+    ok(restored.discard(restored.takeWarehouse(0)));
+    deepStrictEqual(reload(restored).discoveredLevels(6), [3]);
+});
+
+test('legacy saves recover exact catalog entries from board and warehouse and validate new masks', () => {
+    const g = new Game();
+    ok(g.build(0) && g.build(2));
+    ok(g.prepareTicket(g.current()[0]));
+    deepStrictEqual(g.discoveredLevels(0), [3]);
+    const data = JSON.parse(g.save());
+    delete data.catalog;
+    data.warehouse.push({ kind: 'goods', product: 0, level: maxGoodsLevel });
+    const migrated = new Game(JSON.stringify(data));
+    ok(!migrated.loadFailed);
+    deepStrictEqual(migrated.discoveredLevels(0), [3, maxGoodsLevel]);
+    ok(migrated.discard(migrated.takeWarehouse(0)) && migrated.deliver(migrated.current()[0]));
+    deepStrictEqual(reload(migrated).discoveredLevels(0), [3, maxGoodsLevel]);
+    const masks: number[] = JSON.parse(migrated.save()).catalog;
+    for (const catalog of [null, {}, [], masks.concat(0)]) {
+        ok(new Game(JSON.stringify({ ...data, catalog })).loadFailed);
+    }
+    for (const [product, mask] of [[0, -1], [0, .5], [0, 2 ** maxGoodsLevel], [1, 1]]) {
+        const catalog = masks.slice();
+        catalog[product] = mask;
+        ok(new Game(JSON.stringify({ ...data, catalog })).loadFailed);
+    }
+});
+
 test('first real harvest to day two, with no preset, free goods or debug actions', t => {
     t.mock.method(Date, 'now', () => 100000);
     let g = new Game();
-    const f = g.farm, field = f.fields[0], {mill, packer} = layout.fields[0];
+    const f = g.farm, field = f.fields[0], { intake, pickup } = layout.fields[0];
     const wait = (seconds: number) => {
         for (let i = 0; i < Math.round(seconds * 30); i++) {
             f.control(1 / 30);
@@ -24,35 +89,42 @@ test('first real harvest to day two, with no preset, free goods or debug actions
         }
     };
     const stand = (x: number, y: number) => Object.assign(f.player, {x, y});
-    equal(g.cash, construction.mill + construction.packer);
+    equal(g.cash, startingCash);
     equal(g.coins, 0);
     equal(g.sourceFor(0), -1);
     equal(g.supply.totalStock, 0);
     deepStrictEqual(g.supplies, [0, 0, 10, 0, 0, 0, 0, 0, 0, 0]);
-    for (const key of ['mill', 'packer'] as const) {
-        const station = field.stations.find(s => s.action === key)!;
-        stand(station.x, station.y);
-        ok(f.purchase(station));
-    }
-    equal(g.cash, 0);
+    const station = field.stations.find(s => s.action === 'mill')!;
+    stand(station.x, station.y);
+    ok(f.purchase(station));
+    const afterPurchase = startingCash - construction.mill;
+    equal(g.cash, afterPurchase);
     for (const plant of field.plants) {
-        if (f.pack >= recipe.raw * recipe.box) break;
+        if (f.pack >= recipe.capacity) break;
         if (plant.readyAt > f.clock) continue;
         stand(plant.x, plant.y);
         wait(1.2);
     }
-    ok(f.bags[0] >= recipe.raw * recipe.box);
-    stand(mill.x, mill.y + mill.h / 2 + 20);
+    ok(f.bags[0] >= recipe.capacity);
+    stand(intake.x, intake.y);
     wait(2);
     g.advanceTime(20);
+    equal(f.goods[0], 0);
+    stand(pickup.x, pickup.y);
     wait(.2);
-    ok(f.goods[0] >= recipe.box);
-    stand(packer.x, packer.y - packer.h / 2 - 20);
-    wait(1.5);
-    g.advanceTime(8);
-    const paid = field.line.boxes * recipe.box;
-    ok(paid > 0);
-    equal(g.cash, paid * field.line.unitPrice);
+    equal(f.goods[0], recipe.capacity);
+    stand(layout.dispatch.x, layout.dispatch.y);
+    wait(.5);
+    equal(f.waiting, recipe.capacity);
+    equal(g.cash, afterPurchase);
+    wait(.5);
+    equal(f.shipped[0], 1);
+    equal(g.cash, afterPurchase + field.line.unitPrice);
+    wait(recipe.capacity - 1);
+    const paid = f.shipped[0];
+    equal(paid, recipe.capacity);
+    equal(f.waiting, 0);
+    equal(g.cash, afterPurchase + paid * field.line.unitPrice);
     equal(g.supplies[0], paid);
     equal(g.coins, 0);
     g = reload(g);
@@ -62,9 +134,10 @@ test('first real harvest to day two, with no preset, free goods or debug actions
     equal(g.cash, cash);
     equal(g.sourceFor(0), center);
     ok(!g.factory.fill(2, 1));
-    ok(g.factory.fill(0, 4));
-    g.advanceTime(60);
-    equal(g.supplies[0], paid - 4);
+    equal(g.factory.state.units[0].job?.progress, 0);
+    equal(g.supplies[0], paid - 1);
+    g.advanceTime(4 * g.factory.rate(0));
+    equal(g.supplies[0], paid - 5);
     equal(g.supplies[8], 4);
     equal(g.supplies[2], 10);
     equal(g.fire(center), -1);
@@ -88,7 +161,9 @@ test('first real harvest to day two, with no preset, free goods or debug actions
     equal(g.day, 2);
     equal(g.coins, 120);
     equal(g.blueprint, 3);
-    ok(g.build(3) && g.upgrade(2, 'speed'));
+    ok(!g.build(3) && g.upgrade(2, 'speed'));
+    equal(g.missingField, '甘蔗田');
+    equal(g.blueprint, 3);
     ok(!g.upgrade(2, 'click'));
     equal(g.coins, 20);
     equal(g.cash, cash);
@@ -103,36 +178,89 @@ test('a new flavour needs its actual farm area for genes even after receiving it
     ok(g.prepareTicket(first) && g.deliver(first) && g.confirmDay());
     ok(!g.modify(0) && !g.modify(1));
     equal(g.genes, 10);
-    const gate = g.farm.fields[1].stations.find(s => s.action === 'unlock')!;
-    g.cash = construction.unlock[1] + construction.mill + construction.packer;
-    Object.assign(g.farm.player, {x:gate.x, y:gate.y});
-    ok(g.farm.purchase(gate));
+    const dairy = g.farm.fields[1];
+    dairy.open = dairy.line.mill = true;
+    dairy.line.feed(3);
+    g.advanceTime(dairy.line.millSeconds / 2);
+    const price = dairy.line.unitPrice;
+    ok(!g.build(3));
     ok(g.modify(0));
     equal(g.genes, 0);
+    equal(dairy.line.raw, 1);
+    equal(dairy.line.recipeRaw, 2);
+    equal(dairy.line.unitPrice, price);
     const restored = reload(g);
+    const line = restored.farm.fields[1].line;
+    equal(line.raw, 1);
+    equal(line.recipeRaw, 2);
+    restored.advanceTime(2 * line.millSeconds);
+    equal(line.input, 0);
+    equal(line.output, 2);
     equal(restored.factory.info(0).rank, 2);
     equal(restored.factory.info(6).rank, 2);
     equal(restored.factory.info(1).rank, 1);
     ok(!restored.modify(1));
 });
 
-test('manual queues survive partial production, refunds, the offline limit and backwards clocks', t => {
+test('both finished series use the corresponding field and neither requires the dairy', () => {
+    const g = new Game();
+    const required = Array.from({ length: 14 }, (_, id) => g.supply.requiredField(id)?.plot.area);
+    deepStrictEqual(required, [0, 4, undefined, 2, 3, 5, 6, 7, undefined, 2, 3, 5, 6, 7]);
+    g.farm.fields.forEach(f => { f.open = true; });
+    ok(g.build(0) && g.build(2));
+    ok(!g.buildReady && !g.build(3), 'opening the field does not grant a blueprint');
+});
+
+test('partial deliveries and a pending settlement resume with the same orders and rewards', () => {
+    const g = Game.preset('middle');
+    const orders = dayOrders(g.day);
+    ok(g.prepareTicket(orders[0]) && g.deliver(orders[0]));
+    const resumed = reload(g);
+    deepStrictEqual(resumed.current(), orders.slice(1));
+    deepStrictEqual(resumed.reward(), g.reward());
+    for (const order of resumed.current()) ok(resumed.prepareTicket(order) && resumed.deliver(order));
+    const pending = reload(resumed);
+    const coins = pending.coins, reward = pending.reward();
+    ok(pending.settling && pending.confirmDay() && !pending.confirmDay());
+    equal(pending.coins, coins + reward.gold);
+    deepStrictEqual(reload(pending).current(), dayOrders(g.day + 1));
+});
+
+test('an installed machine requires its field in the saved farm', () => {
+    const g = new Game();
+    ok(g.build(0) && g.build(2));
+    const first = g.current()[0];
+    ok(g.prepareTicket(first) && g.deliver(first) && g.confirmDay());
+    g.farm.fields[1].open = g.farm.fields[2].open = true;
+    ok(g.build(3));
+    ok(reload(g).supply.info(1).open);
+    const save = JSON.parse(g.save());
+    save.farm.fields[2].open = false;
+    ok(new Game(JSON.stringify(save)).loadFailed);
+});
+
+test('automatic processing and manual queues survive refunds, the offline limit and backwards clocks', t => {
     let now = 100000;
     t.mock.method(Date, 'now', () => now);
     const g = new Game();
     ok(g.build(0) && g.build(2));
     g.factory.deliverSupplies([100,0,0,0,0,0,0,0]);
-    ok(g.factory.fill(0, 10));
+    equal(g.supplies[0], 99);
     g.advanceTime(.6);
-    ok(!g.factory.refund(0, 10) && g.factory.refund(0, 2));
+    ok(Math.abs(g.factory.state.units[0].job!.progress - .4) < 1e-8);
+    ok(!g.factory.refund(0, 1));
     const raw = g.save();
     now += (offlineLimit + 300) * 1000;
     const restored = new Game(raw);
     equal(restored.elapsed, offlineLimit + .6);
-    equal(restored.supplies[0], 92);
-    equal(restored.supplies[8], 8);
+    equal(restored.supplies[0], 0);
+    equal(restored.supplies[8], 100);
+    equal(restored.factory.state.units[0].job, undefined);
     equal(restored.factory.totalStock, 0);
-    ok(restored.factory.fill(2, 5));
+    ok(restored.factory.fill(2, 7));
+    ok(!restored.factory.refund(2, 7) && restored.factory.refund(2, 2));
+    equal(restored.supplies[8], 95);
+    equal(restored.supplies[2], 5);
     const next = restored.save();
     now -= 1000;
     const older = new Game(next);
@@ -145,6 +273,43 @@ test('manual queues survive partial production, refunds, the offline limit and b
     equal(ready.elapsed, restored.elapsed + 60);
     equal(reload(ready).offline, 0);
     deepStrictEqual(reload(ready).supplies, ready.supplies);
+});
+
+test('each loader delivery starts automatic production at the same time in long steps, short steps and offline', t => {
+    let now = 100000;
+    t.mock.method(Date, 'now', () => now);
+    const game = new Game(), farm = game.farm, line = farm.fields[0].line;
+    ok(game.build(0));
+    line.mill = farm.loader = true;
+    const amount = 60;
+    farm.goods[0] = amount;
+    Object.assign(farm.player, layout.dispatch);
+    farm.control(.05);
+    equal(farm.waiting, amount);
+    const expectedCash = game.cash + amount * line.unitPrice;
+    const save = game.save(), stepped = new Game(save);
+    stepped.advanceTime(.5);
+    equal(stepped.farm.shipped[0], 0);
+    stepped.advanceTime(.5);
+    equal(stepped.farm.shipped[0], 1);
+    equal(stepped.supplies[0], 0);
+    equal(stepped.supplies[8], 0);
+    equal(stepped.factory.state.units[0].job?.progress, 0);
+    const seconds = 70.75;
+    for (let elapsed = 1; elapsed < seconds; elapsed += .25) stepped.advanceTime(.25);
+    game.advanceTime(seconds);
+    now += seconds * 1000;
+    const offline = new Game(save);
+    // The first item arrives at one second, leaving time for 46.5 jobs.
+    for (const g of [game, stepped, offline]) {
+        ok(!g.loadFailed);
+        equal(g.farm.shipped[0], amount);
+        equal(g.cash, expectedCash);
+        equal(g.supplies[8], 46);
+        equal(g.supplies[0], amount - 47);
+        ok(Math.abs(g.factory.state.units[0].job!.progress - .5) < 1e-8);
+        equal(g.factory.totalStock, 0);
+    }
 });
 
 test('high grades and warehouse contents survive a full-board delivery and cannot be spent twice', () => {
@@ -179,6 +344,10 @@ test('interrupting multi-frame recovery never saves partial work or pays deliver
     g.factory.dispatch();
     g.supplies[2] = g.supplies[8] = 12;
     ok(g.factory.fill(2, 12));
+    g.farm.goods[0] = 3;
+    Object.assign(g.farm.player, layout.dispatch);
+    g.farm.control(.05);
+    equal(g.farm.waiting, 3);
     const raw = g.save();
     now += 600000;
     const written: string[] = [];
@@ -199,7 +368,8 @@ test('interrupting multi-frame recovery never saves partial work or pays deliver
     ok(steps > 1);
     const expected = new Game(raw);
     deepStrictEqual(JSON.parse(play.game.save()), JSON.parse(expected.save()));
-    ok(play.game.cash > g.cash && play.game.factory.totalStock === 12);
+    equal(play.game.cash, g.cash + 3 * g.farm.fields[0].line.unitPrice);
+    equal(play.game.factory.totalStock, 12);
     play.persist();
     equal(written.length, 1);
     equal(new Game(written[0]).offline, 0);

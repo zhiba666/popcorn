@@ -1,10 +1,11 @@
 import { test } from 'node:test';
 import { deepStrictEqual, equal, ok } from 'node:assert/strict';
-import { Game, type Order } from '../assets/scripts/Game';
-import { farmToSupply, type FarmStation } from '../assets/scripts/farm/Farm';
-import { layout } from '../assets/scripts/farm/FarmMap';
-import { recipe } from '../assets/scripts/workshop/Factory';
-import { geneCost } from '../assets/scripts/BoardSupply';
+import { Game, type Order } from '../cocos/assets/scripts/Game';
+import { farmToSupply, loaderStation, type FarmStation } from '../cocos/assets/scripts/farm/Farm';
+import { layout, type Spot } from '../cocos/assets/scripts/farm/FarmMap';
+import { recipe as farmRecipe } from '../cocos/assets/scripts/farm/FarmLine';
+import { recipe } from '../cocos/assets/scripts/workshop/Factory';
+import { geneCost } from '../cocos/assets/scripts/BoardSupply';
 
 // Isolate the factory, board and orders from farming time. No base food,
 // finished food, dispensers, blueprints or upgrades are injected here.
@@ -19,16 +20,41 @@ function stockedFarm() {
 
 // Move the test player to interaction points. Currency, harvested items and
 // worker deliveries must be produced by normal in-game transitions.
-function waitFor(g: Game, ready: () => boolean) {
-    const end = g.elapsed + 360000;
+function work(g: Game, at: Spot, seconds = .05) {
+    const f = g.farm;
+    Object.assign(f.player, { x: at.x, y: at.y });
+    for (let i = 0; i < seconds * 20; i++) {
+        f.control(.05);
+        g.advance(.05, true);
+    }
+}
+
+function collectAndDeliver(g: Game) {
+    const f = g.farm;
+    for (const [area, field] of f.fields.entries()) {
+        const amount = field.line.output;
+        if (!amount) continue;
+        if (f.pack + amount > f.capacity) work(g, layout.dispatch);
+        work(g, layout.fields[area].pickup);
+        equal(f.goods[area], amount);
+    }
+    if (f.goods.some(Boolean)) work(g, layout.dispatch);
+    ok(!f.goods.some(Boolean));
+    Object.assign(f.player, layout.spawn);
+}
+
+function waitFor(g: Game, ready: () => boolean, step = 60) {
+    const end = g.elapsed + step * 500;
     while (!ready()) {
         ok(g.elapsed < end, 'No production path on day ' + g.day);
-        g.advanceTime(60);
+        // A loader empties the dock, but every trip to the dock is still manual.
+        if (step === 60 && g.farm.loader) collectAndDeliver(g);
+        g.advanceTime(step);
     }
 }
 
 function purchase(g: Game, area: number, action: FarmStation['action']) {
-    const f = g.farm, site = f.fields[area].stations.find(s => s.action === action)!;
+    const f = g.farm, site = action === 'loader' ? loaderStation : f.fields[area].stations.find(s => s.action === action)!;
     const price = f.price(site);
     ok(price);
     waitFor(g, () => g.cash >= price);
@@ -38,82 +64,93 @@ function purchase(g: Game, area: number, action: FarmStation['action']) {
 }
 
 function harvestOpening() {
-    const g = new Game(), f = g.farm, {mill, packer} = layout.fields[0];
+    const g = new Game(), f = g.farm, { intake, pickup } = layout.fields[0];
     purchase(g, 0, 'mill');
-    purchase(g, 0, 'packer');
-    const work = (x: number, y: number, seconds: number) => {
-        Object.assign(f.player, {x, y});
-        for (let i = 0; i < seconds * 20; i++) {
-            f.control(.05);
-            g.advance(.05, true);
-        }
-    };
-    for (let trip = 0; trip < 2; trip++) {
-        for (const plant of f.fields[0].plants) {
-            if (f.pack >= 100) break;
-            if (plant.readyAt <= g.elapsed) work(plant.x, plant.y, 1.2);
-        }
-        ok(f.pack >= 100);
-        work(mill.x, mill.y + mill.h / 2 + 20, 2);
-        g.advanceTime(20);
-        work(mill.x, mill.y + mill.h / 2 + 20, .2);
-        work(packer.x, packer.y - packer.h / 2 - 20, 2);
-        g.advanceTime(8);
+    for (const plant of f.fields[0].plants) {
+        if (f.pack >= 100) break;
+        if (plant.readyAt <= g.elapsed) work(g, plant, 1.2);
     }
-    Object.assign(f.player, layout.spawn);
-    ok(g.cash >= 80 && g.build(0) && g.build(2));
+    ok(f.pack >= 100);
+    work(g, intake, 2);
+    for (let trip = 1; trip <= 3; trip++) {
+        g.advanceTime(20);
+        work(g, pickup);
+        equal(f.goods[0], farmRecipe.capacity);
+        work(g, layout.dispatch, farmRecipe.capacity);
+        equal(f.shipped[0], trip * farmRecipe.capacity);
+    }
+    purchase(g, 0, 'loader');
+    purchase(g, 0, 'worker');
+    finishStation(g, loaderStation);
+    ok(g.build(0) && g.build(2));
     return g;
 }
 
-function automateRequiredFields(g: Game) {
-    // Open in farm order up to the furthest ingredient needed today.
-    let last = 0;
-    for (const order of g.current()) for (const need of order.needs) {
-        const [base, flavour] = recipe(need.product + 2);
-        last = Math.max(last, farmToSupply.indexOf(base - 8), farmToSupply.indexOf(flavour));
+function finishStation(g: Game, station: FarmStation) {
+    const farm = g.farm;
+    for (const { key, level, max } of farm.options(station).reverse()) {
+        for (let i = level; i < max; i++) {
+            const next = farm.options(station).find(o => o.key === key)!;
+            waitFor(g, () => g.cash >= next.cost);
+            Object.assign(farm.player, { x: station.x, y: station.y });
+            ok(farm.upgrade(station, key), `area ${station.area}: failed to upgrade ${key}`);
+        }
+    }
+    Object.assign(farm.player, layout.spawn);
+}
+
+function automateRequiredFields(g: Game, machine: number) {
+    // The rice press needs its field a day before any order uses rice.
+    // Base foods in stock slots 8 and 9 come from crops 0 and 1.
+    const last = Math.max(...recipe(machine).map(i => farmToSupply.indexOf(i >= 8 ? i - 8 : i)));
+    if (!g.farm.fields[last].open) {
+        ok(!g.build(machine));
+        equal(g.blueprint, machine);
     }
     for (let area = 0; area <= last; area++) {
         const field = g.farm.fields[area];
-        if (!field.open) purchase(g, area, 'unlock');
+        if (!field.open) {
+            ok(!field.canUnlock());
+            for (const site of g.farm.fields[area - 1].stations) finishStation(g, site);
+            ok(field.canUnlock());
+            purchase(g, area, 'unlock');
+        }
         if (!field.line.mill) purchase(g, area, 'mill');
-        if (!field.line.packer) purchase(g, area, 'packer');
-        if (!field.line.belt) purchase(g, area, 'belt');
         while (field.workers.length < 3) purchase(g, area, 'worker');
     }
 }
 
-function craft(g: Game, product: number, level: number): number {
-    const machine = product + 2;
-    const factory = g.supply;
-    const { rank, stock } = factory.info(product);
-    if (level > rank) {
-        const first = craft(g, product, level - 1);
-        const seal = g.day > 2 ? g.board.findIndex((item, i) =>
-            item?.kind === 'seal' && item.product === product && item.level === level - 1 && g.visible(i)) : -1;
-        const other = seal >= 0 ? seal : craft(g, product, level - 1);
-        equal(g.drag(first, other), seal >= 0 ? 'unseal' : 'merge');
-        return other;
-    }
-    if (!stock) {
-        const base = product < 6 ? 0 : 1;
-        if (!factory.state.supplies[8 + base]) {
-            waitFor(g, () => factory.maxFill(base) > 0);
-            ok(factory.fill(base, 1), `day ${g.day}: base ${base} out of inputs`);
-            g.advanceTime(5);
-        }
-        waitFor(g, () => factory.maxFill(machine) > 0);
-        ok(factory.fill(machine, 1), `day ${g.day}: cannot feed machine ${machine}`);
-        ok(factory.boost(machine));
-        g.advanceTime(60); // Finish processing, transport and packaging.
-        equal(factory.info(product).stock, 1);
-    }
-    const source = g.sourceFor(product);
+function craft(g: Game, product: number, level: number) {
+    const machine = product + 2, factory = g.supply, source = g.sourceFor(product);
     ok(source >= 0);
     if (g.board[source]!.product !== product) ok(g.switchSource(source));
-    const tile = g.fire(source);
-    ok(tile >= 0, `day ${g.day}: could not fire product ${product}`);
-    deepStrictEqual(g.board[tile], { kind: 'goods', product, level: rank });
-    return tile;
+    // A shot can start at any unlocked grade. Carry pairs up to the order
+    // grade, keeping unmatched pieces on the board for later deliveries.
+    const maxShot = 1 + Math.floor(factory.info(product).rank / 2);
+    for (let attempt = 0; attempt < 2 ** (level - 1); ++attempt) {
+        if (!factory.info(product).stock) {
+            waitFor(g, () => factory.maxFill(machine) > 0);
+            ok(factory.fill(machine, 1), `day ${g.day}: cannot feed machine ${machine}`);
+            ok(factory.boost(machine));
+            waitFor(g, () => factory.info(product).stock > 0, 1);
+            equal(factory.info(product).stock, 1);
+        }
+        let tile = g.fire(source);
+        ok(tile >= 0, `day ${g.day}: could not fire product ${product}`);
+        const shot = g.board[tile]!;
+        ok(shot.kind === 'goods' && shot.product === product && shot.level >= 1 && shot.level <= maxShot);
+        while (g.board[tile]!.level < level) {
+            const grade = g.board[tile]!.level;
+            const other = g.board.findIndex((item, i) => i !== tile && item?.product === product &&
+                item.level === grade && (item.kind === 'goods' || item.kind === 'seal' && g.visible(i)));
+            if (other < 0) break;
+            const action = g.board[other]!.kind === 'seal' ? 'unseal' : 'merge';
+            equal(g.drag(tile, other), action);
+            tile = other;
+        }
+        if (g.board[tile]!.level === level) return;
+    }
+    throw Error(`day ${g.day}: could not craft product ${product} at grade ${level}`);
 }
 
 function serve(g: Game, order: Order) {
@@ -158,10 +195,10 @@ function settle(g: Game): Game {
 }
 
 function invest(g: Game) {
-    // Buy cheaper ranks first. Retain products at the actual grade they were made.
+    // Buy cheaper ranks first. Unfired stock uses the latest gene odds.
     for (let level = 1; level <= geneCost.length; ++level) {
         for (let i = 0; i < 6; i++) {
-            if (!g.supply.canModify(i, g.day) || g.supply.info(i).stock) continue;
+            if (!g.supply.canModify(i, g.day)) continue;
             const cost = geneCost[level - 1];
             if (g.supply.state.genes[i] !== level || g.genes < cost) continue;
             const before = g.genes;
@@ -201,6 +238,11 @@ test('day 8 recovers after deferring the rice machine and serving every other cu
 
 test('70 days from hand-harvested corn to all twelve products without any resource grants', t => {
     t.mock.method(Date, 'now', () => 100000);
+    let seed = 42;
+    t.mock.method(Math, 'random', () => {
+        seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0;
+        return seed / 0x100000000;
+    });
     let g = harvestOpening();
     let served = 0;
     const built: number[][] = [];
@@ -215,6 +257,7 @@ test('70 days from hand-harvested corn to all twelve products without any resour
                 const debut = g.current().find(order => order.needs.some(n => n.product === id - 2));
                 ok(debut && !g.canSupply(debut) && !g.deliver(debut));
             }
+            automateRequiredFields(g, id);
             ok(g.build(id), `day ${day}: failed to build ${id}`);
             ok(!g.build(id));
             built.push([day, id]);
@@ -223,19 +266,23 @@ test('70 days from hand-harvested corn to all twelve products without any resour
             const speed = g.supply.rate(2);
             ok(g.upgrade(2, 'speed'));
             ok(g.supply.rate(2) < speed);
+        } else if (day > 2) {
+            // Reinvest delivery income to keep up with the extra shots.
+            g.supply.state.open.forEach((open, machine) => {
+                if (open && g.coins >= g.supply.cost(machine, 'speed')) ok(g.upgrade(machine, 'speed'));
+            });
         }
-        if (day > 1) automateRequiredFields(g);
         invest(g);
         for (const order of g.current()) {
             serve(g, order);
             ++served;
         }
-        equal(g.supply.state.stage, day < 5 ? 0 : day < 23 ? 1 : day < 57 ? 2 : 3);
+        equal(g.supply.state.stage, day < 5 ? 0 : day < 15 ? 1 : day < 27 ? 2 : 3);
         g = settle(g);
     }
     deepStrictEqual(built, [
-        [2, 3], [5, 4], [7, 1], [8, 8], [12, 5], [17, 9],
-        [23, 10], [30, 6], [38, 11], [47, 12], [57, 7], [68, 13],
+        [2, 3], [5, 4], [7, 1], [8, 8], [10, 5], [12, 9],
+        [15, 10], [18, 6], [21, 11], [24, 12], [27, 7], [30, 13],
     ]);
     equal(g.day, 71);
     equal(g.capacity, 10);
@@ -243,14 +290,15 @@ test('70 days from hand-harvested corn to all twelve products without any resour
     ok(g.supply.state.open.every(Boolean));
     equal(g.board.filter(c => c?.kind === 'source').length, 6);
     ok(g.supply.state.genes.every(rank => rank > 1));
-    equal(served, 385);
+    equal(served, 513);
     const fields = g.farm.fields;
-    ok(fields.every(field => field.open && field.line.boxes > 0));
+    ok(fields.every((field, area) => field.open && g.farm.shipped[area] > 0));
     // Every ingredient was used and the leftover amount reconciles with
-    // completed boxes, including the ten starter units of processed milk.
-    for (const [area, field] of fields.entries()) {
-        const stock = g.supplies[farmToSupply[area]];
-        const delivered = field.line.boxes * 10 + (area === 1 ? 10 : 0);
+    // loaded items, including the ten starter units of processed milk.
+    for (const area of fields.keys()) {
+        const id = farmToSupply[area];
+        const stock = g.supplies[id] + (id < 2 ? g.supplies[8 + id] + Number(!!g.factory.state.units[id].job) : 0);
+        const delivered = g.farm.shipped[area] + (area === 1 ? 10 : 0);
         ok(stock >= 0 && stock < delivered);
     }
 });

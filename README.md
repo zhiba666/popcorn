@@ -1,8 +1,8 @@
 # 爆米花项目美术风格基准
 
-- [出货机](art/board/dispensers/dispensers.png)
-- 产品图 · [黄油](art/board/products/butter-popcorn.png)、[焦糖](art/board/products/caramel-popcorn.png)、[草莓球](art/board/products/strawberry-popcorn-balls.png)、[坚果棒](art/board/products/nut-popcorn-bars.png)、[华夫脆筒](art/board/products/waffle-popcorn-cones.png)、[巧克力方](art/board/products/chocolate-popcorn-squares.png)
-- [动物顾客](art/board/customers/customers.png)
+- [出货机与棋盘图集](cocos/assets/board/shopTiles.png)
+- 产品图 · [爆米花](cocos/assets/production/harvest.png)、[米饼](cocos/assets/board/riceCakes.png)
+- [动物顾客](cocos/assets/collection/customers.png)
 
 ## 变更规则
 

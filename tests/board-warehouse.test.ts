@@ -1,8 +1,9 @@
 import { test } from 'node:test';
 import { deepStrictEqual, equal, ok } from 'node:assert/strict';
-import { center, unlockDay, warehouseCapacity } from '../assets/scripts/Config';
-import type { Item } from '../assets/scripts/Config';
-import { Game } from '../assets/scripts/Game';
+import { center, unlockDay, warehouseCapacity } from '../cocos/assets/scripts/Config';
+import type { Item } from '../cocos/assets/scripts/Config';
+import { Game } from '../cocos/assets/scripts/Game';
+import { shotOdds } from '../cocos/assets/scripts/BoardSupply';
 
 const home = center + 1;
 const goods = (level = 1): Item => ({ kind: 'goods', product: 0, level });
@@ -45,7 +46,7 @@ test('first construction leaves the warehouse movable alongside the new dispense
 
 test('warehouse capacity follows the day in every preset and survives a save', () => {
     for (const [mode, day, capacity] of [
-        ['start', 1, 5], ['middle', 8, 6], ['late', 68, 10], ['complete', 100, 10],
+        ['start', 1, 5], ['middle', 8, 6], ['late', 30, 8], ['complete', 100, 10],
     ] as const) {
         const g = mode === 'start' ? built() : Game.preset(mode);
         equal(g.day, day);
@@ -114,36 +115,79 @@ test('retrieval compacts slots and finds a nearest empty tile from the new wareh
     deepStrictEqual(g.board[18], goods(5));
 });
 
-test('exact and higher-grade goods cannot fulfill a ticket until retrieved', () => {
-    for (const level of [3, 6]) {
-        const g = built(), ticket = g.current()[0];
+test('a retrieved piece can fulfill a ticket only at the exact requested grade', () => {
+    for (const level of [4, 6]) {
+        const g = dayTwo(), ticket = g.current().find(o => o.id === 'N2')!;
+        g.farm.fields[1].open = true;
+        g.genes = 11110;
+        for (let i = 0; i < 4; i++) ok(g.modify(0));
+        const balance = g.coins;
         g.board[16] = goods(level);
-        ok(g.ready(ticket));
+        equal(g.ready(ticket), level === 4);
         equal(g.drag(16, home), 'store');
         ok(!g.ready(ticket) && !g.deliver(ticket));
-        equal(g.coins, 0);
+        equal(g.coins, balance);
         deepStrictEqual(g.allocations(ticket.needs), [[]]);
         const restored = reload(g);
-        ok(restored.takeWarehouse(0) >= 0 && restored.deliver(ticket));
-        equal(restored.coins, ticket.gold);
+        const tile = restored.takeWarehouse(0);
+        ok(tile >= 0);
+        equal(restored.deliver(ticket), level === 4);
+        equal(restored.coins, balance + (level === 4 ? ticket.gold : 0));
+        deepStrictEqual(restored.board[tile], level === 4 ? null : goods(level));
         equal(reload(restored).warehouse.length, 0);
     }
 });
 
-test('each upgraded shot spends one unit and fills exactly one free tile with goods', () => {
+test('every gene rank rolls its exact percentages on both outlets using previously stocked goods', t => {
+    const g = Game.preset('middle'), source = g.sourceFor(0);
+    const expected = [
+        [100, 0, 0, 0], [90, 10, 0, 0], [75, 25, 0, 0],
+        [60, 30, 10, 0], [40, 35, 25, 0], [20, 40, 25, 15],
+    ];
+    g.supply.state.genes[0] = 1;
+    g.genes = 111110;
+    g.supply.dispatch();
+    g.supply.seed(600);
+    let calls = 0;
+    t.mock.method(Math, 'random', () => (calls++ % 100) / 100);
+    for (const [i, odds] of expected.entries()) {
+        if (i) ok(g.modify(0));
+        deepStrictEqual(shotOdds(i + 1), odds);
+        for (const product of [0, 6]) {
+            const counts = [0, 0, 0, 0];
+            for (let j = 0; j < 100; j++) {
+                const tile = g.fire(source), item = g.board[tile]!;
+                equal(item.product, product);
+                ++counts[item.level - 1];
+                ok(g.discard(tile));
+            }
+            deepStrictEqual(counts, odds);
+            equal(g.supply.info(product).stock, 500 - i * 100);
+            ok(g.switchSource(source));
+        }
+    }
+    equal(g.genes, 0);
+    equal(g.fire(source), -1);
+    equal(calls, 1200);
+});
+
+test('each successful shot rolls once, and blocked shots never roll or consume stock', t => {
+    let rolls = 0;
+    t.mock.method(Math, 'random', () => { ++rolls; return .999999; });
     for (const mode of ['middle', 'late', 'complete'] as const) {
         const g = reload(Game.preset(mode));
         const dispenser = g.sourceFor(0);
         const free = g.board.filter(item => !item).length;
         g.supply.seed(free);
-        const { stock, rank } = g.supply.info(0);
+        const { stock } = g.supply.info(0), before = rolls;
         for (let i = 0; i < free; i++) {
             const tile = g.fire(dispenser);
-            deepStrictEqual(g.board[tile], goods(rank));
+            deepStrictEqual(g.board[tile], goods(mode === 'middle' ? 2 : mode === 'late' ? 3 : 4));
         }
         equal(g.fire(dispenser), -1);
         equal(g.supply.info(0).stock, stock - free);
         deepStrictEqual(reload(g).board, g.board);
+        equal(rolls - before, free);
     }
 });
 
@@ -158,6 +202,7 @@ function dayTwo() {
 
 test('a full board defers a new dispenser until the player stores a piece', () => {
     const g = dayTwo();
+    g.farm.fields[1].open = g.farm.fields[2].open = true;
     g.board = g.board.map(c => c ?? goods());
     const before = g.board.slice();
     equal(g.blueprint, 3);
@@ -172,41 +217,73 @@ test('a full board defers a new dispenser until the player stores a piece', () =
     equal(restored.warehouseIndex, home);
 });
 
-test('early gene clearance creates a usable slot, preserving old grades in the factory and warehouse', () => {
+test('genes affect pending stock but preserve seals and previously fired goods', t => {
+    t.mock.method(Math, 'random', () => .95);
     const g = dayTwo();
     equal(g.drag(g.fire(center), home), 'store');
+    const first = g.fire(center);
+    const before = g.board.slice();
     g.genes = 110;
     ok(!g.modify(0)); // Day two alone cannot unlock the dairy.
     g.farm.fields[1].open = true;
     ok(g.modify(0) && g.modify(0));
     const milk = 19;
     equal(unlockDay(milk), 8);
-    equal(g.board[milk], null);
-    ok(g.visible(milk) && !g.visible(12));
-    equal(g.drag(home, milk), 'move');
-    g.supply.seed(1);
+    deepStrictEqual(g.board, before);
+    equal(g.board[milk]?.kind, 'seal');
+    ok(!g.visible(milk) && !g.visible(12));
+    equal(g.drag(home, milk), '');
     const restored = reload(g);
-    equal(restored.warehouseIndex, milk);
+    deepStrictEqual(restored.board, before);
+    deepStrictEqual(restored.board[first], goods());
     deepStrictEqual(restored.warehouse, [goods()]);
-    const count = restored.supply.state.stock[2][0];
-    ok(count > 0);
-    for (let i = 0; i < count; ++i) deepStrictEqual(restored.board[restored.fire(center)], goods());
-    deepStrictEqual(restored.board[restored.fire(center)], goods(3));
+    deepStrictEqual(restored.board[restored.fire(center)], goods(2));
     deepStrictEqual(restored.board[restored.takeWarehouse(0)], goods());
+    equal(restored.drag(first, 15), 'unseal');
 });
 
-test('warehouse saves from earlier economies are rejected without importing balances', () => {
-    const old = JSON.parse(built().save());
-    old.coins = 83;
-    equal(old.v, 10);
-    old.genes = 702;
-    old.board[center - 1] = goods(7);
-    for (const v of [9, 6, 5, 4, 3, 2]) {
-        if (v === 2) {
-            delete old.warehouse;
-            old.board[home] = null;
-        }
-        const g = new Game(JSON.stringify({ ...old, v }));
+test('a gene upgrade cannot clear future seals or authorize a warehouse on their cells in a save', () => {
+    const g = dayTwo();
+    g.farm.fields[1].open = true;
+    g.genes = 110;
+    ok(g.modify(0) && g.modify(0));
+    equal(reload(g).warehouseIndex, home);
+    for (const cell of [19, 12]) {
+        const copy = reload(g);
+        ok(unlockDay(cell) > copy.day);
+        copy.board[cell] = null;
+        ok(new Game(copy.save()).loadFailed);
+        equal(copy.drag(home, cell), 'move');
+        ok(new Game(copy.save()).loadFailed);
+    }
+});
+
+test('legacy level five and six stock follows current odds while placed pieces retain their levels', t => {
+    const g = Game.preset('complete'), source = g.sourceFor(0);
+    g.board[16] = goods(6);
+    g.warehouse.push(goods(5));
+    g.supply.state.stock[2] = [0, 0, 0, 0, 1, 1];
+    let rolls = 0;
+    t.mock.method(Math, 'random', () => rolls++ ? .99 : .01);
+    const restored = reload(g);
+    equal(restored.supply.info(0).stock, 2);
+    equal(rolls, 0);
+    deepStrictEqual(restored.board[restored.fire(source)], goods(1));
+    deepStrictEqual(restored.board[restored.fire(source)], goods(4));
+    const final = reload(restored);
+    equal(final.supply.info(0).stock, 0);
+    deepStrictEqual(final.board[16], goods(6));
+    deepStrictEqual(final.warehouse, [goods(5)]);
+    equal(rolls, 2);
+});
+
+test('an invalid warehouse cannot import balances or items', () => {
+    const data = JSON.parse(built().save());
+    data.coins = 83;
+    data.genes = 702;
+    data.board[center - 1] = goods(7);
+    for (const warehouse of [undefined, null, [null], [data.board[home]]]) {
+        const g = new Game(JSON.stringify({ ...data, warehouse }));
         ok(g.loadFailed);
         equal(g.coins, 0);
         equal(g.genes, 0);
@@ -219,7 +296,7 @@ test('on a full board all actions that free tiles preserve the warehouse and dis
     for (const action of ['merge', 'unseal', 'delivery', 'discard']) {
         const data = JSON.parse(built().save());
         data.board = data.board.map((c: Item | null) => c ?? goods());
-        if (action === 'delivery') data.board[16] = goods(6);
+        if (action === 'delivery') data.board[16] = goods(3);
         const g = reload(new Game(JSON.stringify(data)));
         deepStrictEqual(g.board, data.board);
         equal(g.warehouseIndex, home);

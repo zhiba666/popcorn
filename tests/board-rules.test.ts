@@ -3,8 +3,8 @@ import { deepStrictEqual, equal, ok } from 'node:assert/strict';
 import {
     center, columns, initialBoard, maxGoodsLevel, productRoute, regions, unlockDay,
     type Item,
-} from '../assets/scripts/Config';
-import { emptyNear, previewDrag, visible } from '../assets/scripts/board/BoardRules';
+} from '../cocos/assets/scripts/Config';
+import { emptyNear, previewDrag, visible } from '../cocos/assets/scripts/board/BoardRules';
 
 const goods = (product: number, level: number): Item => ({ kind: 'goods', product, level });
 
@@ -20,7 +20,7 @@ test('the 15 starting tiles are surrounded by 12 connected, disjoint product reg
     const seals = board.flatMap((item, i) => item?.kind === 'seal' ? [i] : []);
     equal(seals.length, 48);
     deepStrictEqual(regions.flatMap(r => r.cells).sort((a, b) => a - b), seals);
-    deepStrictEqual(regions.map(r => r.day), [1, 2, 5, 8, 12, 17, 23, 30, 38, 47, 57, 68]);
+    deepStrictEqual(regions.map(r => r.day), [1, 2, 5, 8, 10, 12, 15, 18, 21, 24, 27, 30]);
     regions.forEach(({ cells, day }, index) => {
         equal(cells.length, 4);
         const connected = new Set([cells[0]]);

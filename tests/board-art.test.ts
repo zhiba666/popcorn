@@ -1,15 +1,16 @@
 import { test } from 'node:test';
 import { deepStrictEqual, equal, ok } from 'node:assert/strict';
 import sharp from 'sharp';
-import { center } from '../assets/scripts/Config';
-import { Game } from '../assets/scripts/Game';
-import { atlas, baseMachineArt, machineIcon, factoryGoodsArt, fx, goodsArt, type Paint } from '../assets/scripts/Paint';
-import { Play } from '../assets/scripts/Play';
-import { BoardFeedback } from '../assets/scripts/board/BoardFeedback';
-import { cx, cy, held, pose } from '../assets/scripts/board/BoardMotion';
-import { drawBadge, drawPiece } from '../assets/scripts/board/BoardPiece';
-import { drawWarehouse } from '../assets/scripts/ui/WarehouseDialog';
-import { recorder } from './cocosDrawing';
+import { center, maxGoodsLevel, productTitles } from '../cocos/assets/scripts/Config';
+import { Game } from '../cocos/assets/scripts/Game';
+import { atlas, baseMachineArt, machineIcon, factoryGoodsArt, fx, goodsArt, type Paint } from '../cocos/assets/scripts/Paint';
+import { Play } from '../cocos/assets/scripts/Play';
+import { BoardFeedback } from '../cocos/assets/scripts/board/BoardFeedback';
+import { cx, cy, held, pose } from '../cocos/assets/scripts/board/BoardMotion';
+import { drawBadge, drawPiece } from '../cocos/assets/scripts/board/BoardPiece';
+import { drawProductChain } from '../cocos/assets/scripts/ui/BoardDialogs';
+import { drawWarehouse } from '../cocos/assets/scripts/ui/WarehouseDialog';
+import { bundleArt, recorder } from './cocosDrawing';
 
 function started() {
     const play = new Play({ save() {}, sound() {}, music() {} });
@@ -26,9 +27,43 @@ test('ticket art preserves size and opacity for all 72 popcorn and 72 rice cake 
         draws.length = 0;
         goodsArt(art.p, id, level, 100, 60, 44, .5, 36);
         equal(art.labels.size, 0); // The ticket supplies its own label.
-        const popcorn = level < 11 ? id * 10 + level - 1 : (level - 3) * 10 + id;
-        const frame = id < 6 ? popcorn : (id - 6) * 12 + level - 1;
+        const frame = (id % 6) * 12 + level - 1;
         deepStrictEqual(draws, [[id < 6 ? 'harvest' : 'riceCakes', frame, 100, 60, 44, 36, .5]]);
+    }
+});
+
+test('the catalog keeps four fixed slots per row and only reveals discovered product art', () => {
+    const all = Array.from({ length: maxGoodsLevel }, (_, i) => i + 1);
+    for (const product of [0, 11]) {
+        const game = Game.preset('complete');
+        const cells = game.board.flatMap((item, i) => item ? [] : [i]);
+        for (const known of [[], [3, 5, 12], all]) {
+            known.forEach((level, i) => game.board[cells[i]] = { kind: 'goods', product, level });
+            const { p, labels, sprites } = recorder();
+            const marks: { x: number; y: number }[] = [], text = p.text;
+            p.text = (...args) => {
+                if (args[0] === '?') marks.push({ x: args[1], y: args[2] });
+                text(...args);
+            };
+            drawProductChain({ p, hit() {}, close() {} }, game, product);
+            const forms = sprites.filter(s => /^(harvest|riceCakes)/.test(s.sprite));
+            equal(marks.length, maxGoodsLevel - known.length);
+            equal(forms.length, known.length);
+            const slots = all.map(level => labels.get(level + ' 级')!);
+            equal(new Set(slots.map(([x]) => x)).size, 4);
+            equal(new Set(slots.map(([, y]) => y)).size, 3);
+            all.forEach((level, i) => {
+                const [x, y] = slots[i];
+                if (i % 4) ok(x > slots[i - 1][0] && y === slots[i - 1][1]);
+                if (i >= 4) ok(x === slots[i - 4][0] && y > slots[i - 4][1]);
+                const inSlot = (a: { x: number; y: number }) => a.x === x && a.y < y && a.y > y - 126;
+                if (!known.includes(level)) return ok(marks.some(inSlot));
+                const sheet = product < 6 ? 'harvest' : 'riceCakes';
+                equal(forms.find(inSlot)?.sprite, sheet + ((product % 6) * maxGoodsLevel + i));
+            });
+            ok(labels.has(productTitles[product] + '发射器') && labels.has('获取途径'));
+            ok(sprites.some(s => s.sprite === 'dispensers' + product));
+        }
     }
 });
 
@@ -40,8 +75,13 @@ test('every rice cake, dispenser, control and effect has visible art and a trans
     for (const sheet of ['riceCakes', 'dispensers', 'navigation', 'effects'] as const) {
         const [cols, rows] = atlas[sheet];
         const bundle = sheet === 'navigation' ? 'resources' : 'board';
-        const { data, info } = await sharp(`assets/${bundle}/${sheet}.png`).extractChannel('alpha')
-            .raw().toBuffer({ resolveWithObject: true });
+        const region = bundleArt[bundle][sheet];
+        const source = sharp(`cocos/assets/${bundle}/${region?.page ?? sheet}.png`);
+        if (region) {
+            const [left, top, width, height] = region.rect;
+            source.extract({left, top, width, height});
+        }
+        const { data, info } = await source.extractChannel('alpha').raw().toBuffer({ resolveWithObject: true });
         const w = info.width / cols, h = info.height / rows;
         ok(Number.isInteger(w) && Number.isInteger(h), sheet);
         for (let frame = 0; frame < cols * rows; frame++) {
@@ -60,7 +100,7 @@ test('every rice cake, dispenser, control and effect has visible art and a trans
 
 test('each rice cake grows from a single cracker through the tiered display', async () => {
     const [cols, rows] = atlas.riceCakes;
-    const { data, info } = await sharp('assets/board/riceCakes.png').extractChannel('alpha')
+    const { data, info } = await sharp('cocos/assets/board/riceCakes.png').extractChannel('alpha')
         .raw().toBuffer({ resolveWithObject: true });
     const side = info.width / cols;
     equal(info.height, side * rows);
@@ -110,6 +150,45 @@ function pieceView(p: Paint) {
     return { p, time: 0, warehouseCount: 8, warehouseCapacity: 10, feedback: new BoardFeedback(),
         products: Array.from({ length: 12 }, (_, i) => ({ stock: i + 2, open: false })) };
 }
+
+test('every upgrade gains visible area behind the actual level badge on a 375 px board', async () => {
+    const side = 39, art = recorder(), view = pieceView(art.p);
+    const { page, rect: [left, top, width, height] } = bundleArt.production.harvest;
+    const grids = {
+        harvest: sharp('cocos/assets/production/' + page + '.png').extract({ left, top, width, height }),
+        riceCakes: sharp('cocos/assets/board/riceCakes.png'),
+    };
+    for (const sheet of ['harvest', 'riceCakes'] as const) {
+        const [cols, rows] = atlas[sheet];
+        const alpha = await grids[sheet].resize(cols * side, rows * side)
+            .extractChannel('alpha').raw().toBuffer();
+        for (let row = 0; row < 6; row++) {
+            const product = row + (sheet === 'harvest' ? 0 : 6);
+            let previous = 0;
+            for (let level = 1; level <= 12; level++) {
+                art.clear();
+                const boxes: number[][] = [];
+                art.p.box = (x, y, w, h, r) => { boxes.push([x, y, w, h, r]); };
+                drawPiece(view, { kind: 'goods', product, level }, pose(100, 100));
+                const frame = row * 12 + level - 1;
+                const piece = art.sprites.find(s => s.sprite === sheet + frame);
+                ok(piece && piece.width === side * 2);
+                const [x, y, w, h, radius] = boxes[0];
+                const u = frame % cols * side, v = Math.floor(frame / cols) * side;
+                let visible = 0;
+                for (let j = 0; j < side; ++j) for (let i = 0; i < side; ++i) {
+                    const px = piece.x - side + 2 * i + 1, py = piece.y - side + 2 * j + 1;
+                    const dx = Math.max(x + radius - px, px - x - w + radius, 0);
+                    const dy = Math.max(y + radius - py, py - y - h + radius, 0);
+                    if (dx * dx + dy * dy > radius * radius)
+                        visible += alpha[(v + j) * cols * side + u + i];
+                }
+                ok(visible > previous, sheet + ' flavour ' + row + ', grade ' + level);
+                previous = visible;
+            }
+        }
+    }
+});
 
 test('all twelve levers pivot within their tile and leave no stencil at rest', () => {
     const art = recorder(), view = pieceView(art.p);
@@ -258,7 +337,7 @@ test('grade stays at the lower right of a sealed, flying or lifted piece', () =>
             equal(food?.width, (at.lift ? 78 : 72) * at.sx);
             if (!at.lift) {
                 drawBadge(view, item, at.x, at.y);
-                ok(art.images.includes('icons8'));
+                ok(art.images.includes('icons3'));
             }
             const [x, y] = art.labels.get(String(level))!;
             ok(x > at.x && x < at.x + 45 * at.sx && y > at.y && y < at.y + 45 * at.sy);

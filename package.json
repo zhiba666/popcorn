@@ -1,18 +1,11 @@
 {
   "name": "popcorn",
-  "uuid": "12bee5b7-5717-4aac-b8fc-cf6f695cc874",
   "private": true,
-  "creator": {
-    "version": "3.8.8"
-  },
   "scripts": {
-    "test": "esbuild tests/*.test.ts --bundle --platform=node --packages=external --tsconfig-raw={} --outdir=temp/tests && node --test \"temp/tests/*.test.js\"",
+    "test": "node tools/test.cjs",
+    "review:art": "node tools/review/audit-run.cjs",
     "build": "node tools/build/build.cjs",
-    "build:douyin": "node tools/build/build.cjs douyin",
-    "art": "esbuild tools/generators/board/generate.ts --bundle --platform=node --packages=external --tsconfig-raw={} --outfile=temp/bake-atlas.cjs && node temp/bake-atlas.cjs",
-    "art:farm": "node tools/generators/farm/generate.cjs",
-    "art:workshop": "node tools/generators/workshop/generate.cjs",
-    "art:all": "npm run art && npm run art:farm && npm run art:workshop"
+    "build:douyin": "node tools/build/build.cjs douyin"
   },
   "devDependencies": {
     "esbuild": "^0.28.2",

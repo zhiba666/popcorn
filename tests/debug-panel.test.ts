@@ -1,11 +1,45 @@
 import { test } from 'node:test';
 import { deepStrictEqual, equal, ok } from 'node:assert/strict';
-import { Game } from '../assets/scripts/Game';
-import { startingCoins } from '../assets/scripts/farm/FarmGrowth';
-import { Play } from '../assets/scripts/Play';
-import { DebugPanel } from '../assets/scripts/ui/DebugPanel';
-import { H, Viewport, W } from '../assets/scripts/Viewport';
+import { runInNewContext } from 'node:vm';
+import { buildSync } from 'esbuild';
+import { Game } from '../cocos/assets/scripts/Game';
+import { startingCoins } from '../cocos/assets/scripts/farm/FarmGrowth';
+import { Play } from '../cocos/assets/scripts/Play';
+import { DebugPanel } from '../cocos/assets/scripts/ui/DebugPanel';
+import { H, Viewport, W } from '../cocos/assets/scripts/Viewport';
 import { recorder } from './cocosDrawing';
+
+test('all three pages offer independent debug panels with Cocos DEBUG disabled', () => {
+    // Run the real game entry point with just the engine and asset loading stubbed.
+    const [entry] = buildSync({
+        entryPoints: ['cocos/assets/scripts/Popcorn.ts'], bundle: true, write: false,
+        platform: 'node', external: ['cc'], tsconfigRaw: { compilerOptions: { experimentalDecorators: true } },
+    }).outputFiles;
+    const cc = {
+        _decorator: { ccclass: () => () => {} }, Component: class {}, KeyCode: {},
+        sys: { localStorage: { getItem() { return null; } } },
+    };
+    const app = runInNewContext(entry.text + '\nnew module.exports.Popcorn()', {
+        module: {}, require: (name: string) => name === 'cc/env' ? { DEBUG: false } : cc,
+    });
+    app.stage = { fit() {}, viewport: new Viewport() };
+    app.audio = { music() {}, effects() {}, cue() {} };
+    app.prepareArt = async () => {};
+    app.startGame();
+    for (const [page, title] of Object.entries({ farm: '农庄调试', board: '棋盘调试', factory: '工厂调试' })) {
+        app.play.selectPage(page);
+        const panel: DebugPanel = app.debug;
+        ok(panel, page);
+        equal(panel.opened, false);
+        const r = recorder();
+        panel.render(r.stage, true);
+        const entryPoint = r.labels.get('调试');
+        ok(entryPoint && panel.down(...entryPoint), page);
+        panel.up(...entryPoint);
+        panel.render(r.stage, true);
+        ok(r.labels.has(title), page);
+    }
+});
 
 function screen(extra: number) {
     const viewport = new Viewport(), r = recorder(), saves: string[] = [];
@@ -15,10 +49,11 @@ function screen(extra: number) {
     function draw(visible = true) {
         r.clear();
         panel.render(r.stage, visible);
-        equal(r.images.length, 0, 'The farm must not depend on the shop atlas');
+        deepStrictEqual(r.images, panel.opened ? ['uiClose'] : [], 'Only the shared close icon is needed');
     }
     function point(label: string) {
-        const pos = r.labels.get(label);
+        const sprite = r.sprites.find(s => s.sprite === label);
+        const pos = sprite ? [sprite.x, sprite.y] : r.labels.get(label);
         ok(pos, label);
         return [pos[0], pos[1] * H / (H + extra)] as const;
     }
@@ -42,6 +77,17 @@ test('debug entry respects the header, consumes modal touches and cancels drags 
     tap('调试');
     ok(panel.opened && panel.down(375, 1280));
     panel.up(375, 1280);
+    const close = point('uiClose');
+    play.dirty = false;
+    ok(panel.down(...close) && play.dirty);
+    draw();
+    ok(point('uiClose')[1] > close[1]);
+    play.dirty = false;
+    panel.move(0, 0);
+    ok(play.dirty);
+    panel.up(...close);
+    draw();
+    deepStrictEqual(point('uiClose'), close);
     const add = point('+1万');
     ok(panel.down(...add));
     panel.move(0, 0);
@@ -55,7 +101,7 @@ test('debug entry respects the header, consumes modal touches and cancels drags 
     tap('清零');
     tap('确认清零');
     equal(play.game.coins, 0);
-    tap('×');
+    tap('uiClose');
     ok(!panel.capturing);
     equal(saves.length, 2);
 });
@@ -113,7 +159,7 @@ test('each page operates on a single world and presets replace all modules toget
     equal(replacement.factory.totalStock, 0);
     tap('成品 +32');
     ok(replacement.factory.totalStock > 0);
-    tap('×');
+    tap('uiClose');
     play.startFarm(() => {});
     draw();
     tap('调试');

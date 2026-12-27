@@ -1,9 +1,9 @@
 import { test } from 'node:test';
 import { equal, ok, deepStrictEqual } from 'node:assert/strict';
-import { Game } from '../assets/scripts/Game';
-import { Play } from '../assets/scripts/Play';
-import { center } from '../assets/scripts/Config';
-import { cx, cy } from '../assets/scripts/board/BoardMotion';
+import { Game } from '../cocos/assets/scripts/Game';
+import { Play } from '../cocos/assets/scripts/Play';
+import { center } from '../cocos/assets/scripts/Config';
+import { cx, cy } from '../cocos/assets/scripts/board/BoardMotion';
 import { recorder } from './cocosDrawing';
 
 function screen(raw?: string) {
@@ -110,9 +110,12 @@ test('restart cancellation and failed writes leave the current day and inventory
     const g = play.game;
     const before = g.factory.totalStock;
     tap(687, 45);
-    for (const dismiss of ['取消', '×']) {
+    for (const dismiss of ['取消', 'uiClose']) {
         label('删档重开');
-        label(dismiss);
+        if (dismiss === 'uiClose') {
+            const close = r.sprites.find(s => s.sprite === dismiss)!;
+            tap(close.x, close.y);
+        } else label(dismiss);
         ok(r.labels.has('设置'));
     }
     const write = t.mock.method(host, 'save', () => { throw Error('storage full'); });

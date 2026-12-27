@@ -2,8 +2,8 @@ const fs = require('node:fs');
 const path = require('node:path');
 const { spawnSync } = require('node:child_process');
 
-const root = path.resolve(__dirname, '../..');
-const creator = process.env.COCOS_CREATOR || 'D:\\Cocos\\Creator\\' + require('../../package.json').creator.version + '\\CocosCreator.exe';
+const root = path.resolve(__dirname, '../../cocos');
+const creator = process.env.COCOS_CREATOR || 'D:\\Cocos\\Creator\\' + require('../../cocos/package.json').creator.version + '\\CocosCreator.exe';
 const platform = 'bytedance-mini-game';
 if (process.argv.length > 3 || (process.argv[2] && process.argv[2] !== 'douyin')) {
     throw new Error('当前仅支持抖音小游戏，请运行 npm run build');
@@ -41,7 +41,11 @@ const gameFile = path.join(dir, 'game.json');
 const game = JSON.parse(fs.readFileSync(gameFile, 'utf8'));
 const { assets } = JSON.parse(fs.readFileSync(path.join(dir, 'src/settings.json'), 'utf8'));
 const packs = game.subPackages ?? game.subpackages ?? [];
-const expected = ['farm', 'farm-extra', 'production', 'board', 'workshop', 'collection'];
+const budgets = {
+    '主包': 2.50, farm: 2.20, 'farm-scene': 1.60, 'farm-extra': 1.40, production: 1.20,
+    workshop: 2.10, 'workshop-extra': 1.80, board: 1.60, collection: .75, audio: 1.65,
+};
+const expected = Object.keys(budgets).filter(name => name !== '主包');
 function checkNames(file, names) {
     if (!Array.isArray(names) || names.length !== expected.length || expected.some(name => !names.includes(name))) {
         throw new Error(file + ' 分包清单异常，应为 ' + expected.join(', ') + '，实际为 ' + JSON.stringify(names));
@@ -74,8 +78,20 @@ for (const file of fs.readdirSync(dir, { recursive: true })) {
     sizes.set(name, sizes.get(name) + stat.size);
     total += stat.size;
 }
-const startup = sizes.get('主包') + sizes.get('farm');
-for (const [name, bytes] of [...sizes, ['新档首屏（主包 + farm）', startup], ['合计', total]]) {
-    console.log(name, (bytes / 1048576).toFixed(2), 'MiB');
+const sum = (...names) => names.reduce((bytes, name) => bytes + sizes.get(name), 0);
+const startup = sum('主包', 'farm');
+const factory = sum('production', 'workshop');
+const board = sum('production', 'board', 'collection');
+function report(name, bytes, budget) {
+    const mib = bytes / 1048576;
+    console.log(name, mib.toFixed(3), 'MiB', bytes, 'bytes');
+    if (mib > budget) console.warn(name + ' 超出项目预算 ' + budget + ' MiB');
 }
+for (const [name, bytes] of sizes) report(name, bytes, budgets[name]);
+report('新档首次可操作（主包 + farm）', startup, 5);
+report('新档含后台环境及音乐', startup + sum('farm-scene', 'audio'));
+report('合成首次进入（含共享生产包）', board);
+report('工厂首次进入（含共享生产包）', factory);
+report('扩建工厂首次进入（含共享生产包）', factory + sizes.get('workshop-extra'));
+report('合计', total, 16);
 console.log('完成', dir);

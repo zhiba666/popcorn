@@ -1,11 +1,11 @@
 import { test } from 'node:test';
 import { deepStrictEqual, equal, ok } from 'node:assert/strict';
-import { Game } from '../assets/scripts/Game';
-import { center, machineProducts, productTitles, supplies } from '../assets/scripts/Config';
-import { machineTitles, rawNames } from '../assets/scripts/BoardSupply';
-import { demand } from '../assets/scripts/orders/OrderHints';
-import { planOrder } from '../assets/scripts/orders/OrderPlan';
-import { dayOrders } from '../assets/scripts/orders/OrderProgress';
+import { Game } from '../cocos/assets/scripts/Game';
+import { center, machineProducts, productTitles, supplies } from '../cocos/assets/scripts/Config';
+import { machineTitles, rawNames } from '../cocos/assets/scripts/BoardSupply';
+import { demand } from '../cocos/assets/scripts/orders/OrderHints';
+import { planOrder } from '../cocos/assets/scripts/orders/OrderPlan';
+import { dayOrders } from '../cocos/assets/scripts/orders/OrderProgress';
 
 function built() {
     const g = new Game();
@@ -51,6 +51,10 @@ test('blueprints appear after confirmation and wait for one free dispenser slot'
     ok(!g.freeBuild);
     const caramel = g.current().find(o => o.needs[0].product === 1)!;
     ok(caramel && !g.canSupply(caramel) && !g.prepareTicket(caramel));
+    equal(g.missingField, '甘蔗田');
+    ok(!g.buildReady && !g.build(3));
+    g.farm.fields[1].open = g.farm.fields[2].open = true;
+    ok(g.buildReady);
     g.board = g.board.map(c => c ?? { kind: 'goods', product: 0, level: 1 });
     ok(!g.build(3));
     equal(g.blueprint, 3);
@@ -110,20 +114,83 @@ test('preparing an order never overwrites existing goods or makes a partial chan
     deepStrictEqual(g.board, before);
 });
 
-test('delivery accepts a single higher item, preserves exact matches and rejects stale tickets',()=>{
-    const g=built();
-    const o=g.current()[0];
-    for(const [j,level] of [5,7,3,4].entries())g.board[16+j+(j===3?4:0)]={kind:'goods',product:0,level};
-    deepStrictEqual(g.allocations([{product:0,level:2,count:1},...o.needs]),[[23],[18]]);
-    ok(g.discard(18));
-    ok(g.deliver({...o,gold:999999}));
-    equal(g.coins,o.gold);
-    equal(g.board[23],null);
-    equal(g.board[16]?.level,5);
-    ok(!g.deliver(o));
-    ok(g.confirmDay());
-    ok(!g.deliver(o));
-    equal(g.current().length,2);
+test('a grade five never pays the grade four ticket, even at maximum gene rank', () => {
+    const g = built(), first = g.current()[0];
+    ok(g.prepareTicket(first) && g.deliver(first) && g.confirmDay());
+    const low = g.current().find(o => o.id === 'N2')!;
+    const high = g.current().find(o => o.id === 'U2')!;
+    g.board[16] = { kind: 'goods', product: 0, level: 5 };
+    const balance = g.coins;
+    g.farm.fields[1].open = true;
+    g.genes = 111110;
+    for (let rank = 1; rank <= 6; rank++) {
+        equal(g.supply.info(0).rank, rank);
+        ok(g.ready(high) && !g.ready(low));
+        deepStrictEqual(planOrder(g, low).rows[0].cells, []);
+        ok(!g.deliver(low));
+        equal(g.board[16]?.level, 5);
+        equal(g.coins, balance);
+        if (rank < 6) ok(g.modify(0));
+    }
+    g.board[17] = { kind: 'goods', product: 0, level: 4 };
+    deepStrictEqual(planOrder(g, low).rows[0].cells, [17]);
+    ok(g.ready(low) && g.deliver({ ...low, gold: 999999 }));
+    equal(g.coins, balance + low.gold);
+    equal(g.board[17], null);
+    equal(g.board[16]?.level, 5);
+    ok(!g.deliver(low) && g.deliver(high));
+    equal(g.board[16], null);
+    equal(g.coins, balance + low.gold + high.gold);
+});
+
+test('only the exact rolled grade satisfies a need, even after the dispenser empties', t => {
+    const g = Game.preset('complete'), source = g.sourceFor(0);
+    const needs = [{ product: 0, level: 4, count: 1 }];
+    g.supply.dispatch(2);
+    g.supply.seed(2);
+    let roll = .3;
+    t.mock.method(Math, 'random', () => roll);
+    g.board[16] = { kind: 'goods', product: 0, level: 6 };
+    deepStrictEqual(g.allocations(needs), [[]]);
+    equal(g.board[g.fire(source)]?.level, 2);
+    deepStrictEqual(g.allocations(needs), [[]]);
+    roll = .95;
+    const exact = g.fire(source);
+    equal(g.board[exact]?.level, 4);
+    equal(g.supply.info(0).stock, 0);
+    deepStrictEqual(g.allocations(needs), [[exact]]);
+    ok(g.discard(exact));
+    deepStrictEqual(g.allocations(needs), [[]]);
+});
+
+test('shared genes do not mix food series, grades or double-count an exact match', () => {
+    const g = Game.preset('middle');
+    g.genes = 11100;
+    ok(g.modify(0) && g.modify(0) && g.modify(0));
+    equal(g.supply.info(6).rank, 5);
+    g.supply.state.stock[8].fill(0);
+    g.board[16] = { kind: 'goods', product: 0, level: 3 };
+    g.board[17] = { kind: 'goods', product: 6, level: 5 };
+    g.board[18] = { kind: 'goods', product: 6, level: 4 };
+    g.board[23] = { kind: 'goods', product: 1, level: 5 };
+    g.board[25] = { kind: 'goods', product: 6, level: 3 };
+    const rows = g.allocations([
+        { product: 6, level: 3, count: 2 },
+        { product: 6, level: 4, count: 1 },
+        { product: 6, level: 3, count: 1 },
+        { product: 0, level: 3, count: 1 },
+        { product: 1, level: 4, count: 1 },
+    ]);
+    deepStrictEqual(rows, [[25], [18], [], [16], []]);
+});
+
+test('preparing an exact ticket keeps an over-level piece and stale tickets cannot be paid twice', () => {
+    const g = built(), order = g.current()[0];
+    g.board[16] = { kind: 'goods', product: 0, level: 5 };
+    ok(!g.ready(order) && g.prepareTicket(order) && g.deliver(order));
+    equal(g.board[16]?.level, 5);
+    ok(!g.deliver(order) && g.confirmDay() && !g.deliver(order));
+    equal(g.current().length, 3);
 });
 
 test('maxed genes turn obsolete drops into a daily gold bonus and orders keep coming',()=>{
@@ -141,7 +208,7 @@ test('maxed genes turn obsolete drops into a daily gold bonus and orders keep co
         equal(g.day,day+1);
         equal(g.genes,genes);
         equal(g.coins,gold+2*revenue);
-        equal(g.current().length,6);
+        equal(g.current().length,8);
     }
 });
 

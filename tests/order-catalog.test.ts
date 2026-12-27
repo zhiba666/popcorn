@@ -1,9 +1,9 @@
 import { test } from 'node:test';
 import { deepStrictEqual, equal, ok, throws } from 'node:assert/strict';
-import { customerCodes, maxGoodsLevel, productTitles } from '../assets/scripts/Config';
+import { customerCodes, maxGoodsLevel, productTitles } from '../cocos/assets/scripts/Config';
 import { availableProducts, capacityOn, dayOrders, dayReward, launchDays, productRoute }
-    from '../assets/scripts/orders/OrderProgress';
-import { orderGold } from '../assets/scripts/orders/OrderRecipes';
+    from '../cocos/assets/scripts/orders/OrderProgress';
+import { orderGold } from '../cocos/assets/scripts/orders/OrderRecipes';
 
 test('opening order teaches merging and pays for a single upgrade before day two', () => {
     const first = dayOrders(1);
@@ -20,9 +20,19 @@ test('opening order teaches merging and pays for a single upgrade before day two
     }
 });
 
+test('the first 30 days progress from a guided merge to eight daily tickets', () => {
+    let count = 0;
+    for (let day = 1; day <= 30; ++day) {
+        const today = dayOrders(day);
+        equal(today.length, day === 1 ? 1 : day < 4 ? 3 : day < 6 ? 4 : day < 9 ? 5 : day < 13 ? 6 : day < 18 ? 7 : 8);
+        count += today.length;
+    }
+    equal(count, 193);
+});
+
 test('blueprints precede required orders, with a separate foundation day for rice cakes', () => {
     deepStrictEqual(productRoute, [0, 1, 2, 6, 3, 7, 8, 4, 9, 10, 5, 11]);
-    deepStrictEqual(launchDays, [1, 2, 5, 8, 12, 17, 23, 30, 38, 47, 57, 68]);
+    deepStrictEqual(launchDays, [1, 2, 5, 8, 10, 12, 15, 18, 21, 24, 27, 30]);
     const granted = [0];
     for (let day = 1; day <= 100; ++day) {
         deepStrictEqual(availableProducts(day), granted);
@@ -94,10 +104,9 @@ test('long-run menus preserve customer preferences, variety and a bounded share 
     for (let day = 1; day <= 1000; ++day) {
         const orders = dayOrders(day), eligible = availableProducts(day);
         const active = new Set<number>(), recipes = new Set<string>();
-        ok(orders.length >= previousSize && orders.length <= 6);
+        ok(orders.length >= previousSize && orders.length <= 8);
         previousSize = orders.length;
         const effort: number[] = [];
-        let fullyUpgraded = 0;
         for (const o of orders) {
             equal(o.stage, day);
             ok(!ids.has(o.id));
@@ -117,7 +126,6 @@ test('long-run menus preserve customer preferences, variety and a bounded share 
                 ok(Number.isInteger(n.level) && n.level >= 2 && n.level <= maxGoodsLevel);
                 const units = 2 ** (n.level - 1);
                 work += units;
-                fullyUpgraded += Math.max(1, units / 32);
                 cost += units * (5 + .5 * productRoute.indexOf(n.product));
             }
             equal(o.gold, Math.round(cost * 5 * (9 + products.length) / 10));
@@ -125,19 +133,21 @@ test('long-run menus preserve customer preferences, variety and a bounded share 
             recipes.add(o.needs.map(n => n.product + '/' + n.level).sort().join(','));
         }
         equal(recipes.size, orders.length);
-        if (day < 16) continue;
-        deepStrictEqual(orders.map(o => o.needs.length), [1, 1, 1, 2, 2, 3]);
-        ok(active.size >= 4 && active.size <= 6);
+        if (day < 18) continue;
+        deepStrictEqual(orders.map(o => o.needs.length), [1, 1, 1, 1, 2, 2, 3, 3]);
+        ok(active.size >= 5 && active.size <= 6);
         variety.add(active.size);
         const total = effort.reduce((n, value) => n + value, 0);
         ok(Math.max(...effort) <= .4 * total);
         ok(!previousWork || total <= previousWork * 1.4);
-        ok(fullyUpgraded <= 18);
+        // Measure the menu in level-one goods. A gene rank no longer fixes the shot grade.
+        ok(total <= 2944);
+        if (day >= 77) ok(total >= 2688);
         previousWork = total;
     }
     equal(portraits.size, customerCodes.length);
-    deepStrictEqual([...variety].sort(), [4, 5, 6]);
-    for (let start = 68; start < 100; ++start) {
+    deepStrictEqual([...variety].sort(), [5, 6]);
+    for (let start = 30; start < 100; ++start) {
         const active = new Set<number>();
         for (let d = start; d < start + 6; ++d)
             for (const o of dayOrders(d)) for (const n of o.needs) active.add(n.product);

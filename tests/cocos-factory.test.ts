@@ -1,15 +1,16 @@
 import { deepStrictEqual, equal, ok } from 'node:assert/strict';
 import { test } from 'node:test';
-import { Game } from '../assets/scripts/Game';
-import { Play } from '../assets/scripts/Play';
-import { machineNames, machineProducts, supplies } from '../assets/scripts/Config';
-import { goodsFrame } from '../assets/scripts/Paint';
-import { controlsAt, expansionSeconds, stations } from '../assets/scripts/workshop/FactoryMap';
-import type { Point } from '../assets/scripts/workshop/FactoryMap';
+import { Game } from '../cocos/assets/scripts/Game';
+import { Play } from '../cocos/assets/scripts/Play';
+import { machineNames, machineProducts, supplies } from '../cocos/assets/scripts/Config';
+import { goodsFrame } from '../cocos/assets/scripts/Paint';
+import { controlsAt, expansionSeconds, stations } from '../cocos/assets/scripts/workshop/FactoryMap';
+import type { Point } from '../cocos/assets/scripts/workshop/FactoryMap';
 import { recorder } from './cocosDrawing';
 
-function dayStart(day: number) {
+function dayStart(day: number, openFields = 1) {
     const g = new Game();
+    for (const field of g.farm.fields.slice(0, openFields)) field.open = true;
     while (g.day < day) {
         while (g.blueprint !== undefined) ok(g.build(g.blueprint));
         for (const order of g.current()) {
@@ -28,12 +29,17 @@ function screen(game = new Game(), pad = 0) {
     let farmVisits = 0;
     play.openFarm = () => { farmVisits++; };
     const drawing = recorder(), { labels, sprites, images } = drawing;
+    let thumb: number | undefined;
+    drawing.p.box = (x, _y, w, h, _r, color) => {
+        if (color === '#ffbf37' && w === 48 && h === 45) thumb = x + w / 2;
+    };
     const g = play.game, f = g.supply;
     ok(!g.loadFailed);
     const view = () => play.floor.camera.view(1211 + pad - play.dockRoom, f.state.stage);
     const normalized = (y: number) => y * 1334 / (1334 + pad);
     function draw(seconds = 0) {
         if (seconds) play.tick(seconds);
+        thumb = undefined;
         drawing.clear();
         play.render(drawing.p);
         equal(drawing.offset, 0);
@@ -54,21 +60,67 @@ function screen(game = new Game(), pad = 0) {
         ok(play.floor.focus(g, id, view().bottom));
         draw();
     }
+    function slide(x: number) {
+        const rail = sprites.find(s => s.sprite === 'works/cubby');
+        ok(rail && thumb !== undefined);
+        const y = normalized(rail.y);
+        play.down(thumb, y);
+        play.move(x, y);
+        draw();
+        play.up(x, y);
+        draw();
+    }
     draw();
-    return { play, g, f, draw, tap, labels, images, sprites, normalized, geometry, open, saved, view,
+    return { play, g, f, draw, tap, labels, images, sprites, normalized, geometry, open, saved, view, slide,
+        get thumb() { return thumb; },
         get visits() { return farmVisits; } };
 }
 
-test('a missing first order reaches both free construction steps and the correct machine', () => {
+test('board and factory share close feedback, without shrinking the hit area on tall screens', () => {
+    for (const pad of [0, 466]) {
+        const h = screen(Game.preset('middle'), pad), { play, draw, tap, sprites } = h;
+        const icon = () => sprites.find(s => s.sprite === 'uiClose');
+        for (const page of ['board', 'factory']) {
+            if (page === 'board') tap([690, 45]);
+            else {
+                tap('工 厂');
+                h.open(2);
+            }
+            const normal = icon();
+            ok(normal && normal.width === 70 && !h.labels.has('×'));
+            const { x, y } = normal, v = h.normalized(y);
+            play.down(x, v);
+            draw();
+            deepStrictEqual(icon(), { ...normal, width: 60, y: y + 4 });
+            play.dirty = false;
+            play.move(x - 46, v);
+            ok(play.dirty);
+            draw();
+            deepStrictEqual(icon(), normal);
+            play.up(x - 46, v);
+            draw();
+            deepStrictEqual(icon(), normal);
+            play.down(x, v);
+            play.cancel();
+            play.up(x, v);
+            draw();
+            deepStrictEqual(icon(), normal);
+            tap([x + (page === 'board' ? 45 : 41), y]);
+            ok(play.headerVisible && !icon());
+        }
+    }
+});
+
+test('the demand summary still reaches free construction and the correct machine', () => {
     const h = screen(), { f, play, tap, g } = h;
-    const food = h.sprites.find(s => s.sprite === 'harvest2' && s.y < 300);
-    ok(food);
-    tap([food.x, food.y]);
+    tap('今日需求');
+    tap('黄油爆米花');
     equal(play.currentPage, 'factory');
     equal(g.blueprint, 0);
     ok(!h.images.includes('works/track0'));
     tap('免费建造');
     equal(g.blueprint, 2);
+    ok(!g.farm.fields[1].open && g.buildReady);
     equal(play.floor.panel, undefined);
     tap('免费建造');
     equal(g.blueprint, undefined);
@@ -84,7 +136,8 @@ test('a missing first order reaches both free construction steps and the correct
     tap('定位发射器');
     equal(play.currentPage, 'board');
     equal(play.floor.panel, undefined);
-    tap([food.x, food.y]);
+    tap('今日需求');
+    tap('黄油爆米花');
     equal(play.floor.panel?.id, 2);
     tap('前往普通爆米花机');
     tap('前往农庄');
@@ -92,8 +145,31 @@ test('a missing first order reaches both free construction steps and the correct
     equal(h.visits, 1);
 });
 
+test('an earned caramel blueprint points to the farm until its sugarcane field opens', () => {
+    for (const pad of [0, 466]) {
+        const h = screen(dayStart(2), pad), { g, tap, labels } = h;
+        equal(g.blueprint, 3);
+        ok(!g.buildReady);
+        tap('工 厂');
+        ok(labels.has('焦糖爆米花机') && labels.has('先开放甘蔗田'));
+        ok(!labels.has('使用蓝图') && !labels.has('建造'));
+        tap('前往农庄');
+        equal(h.play.currentPage, 'farm');
+        equal(h.visits, 1);
+        equal(g.blueprint, 3);
+        ok(!g.factory.state.open[3]);
+        g.farm.fields[1].open = g.farm.fields[2].open = true;
+        h.play.selectPage('factory');
+        h.draw();
+        ok(g.buildReady && !labels.has('先开放甘蔗田'));
+        tap('使用蓝图');
+        equal(g.blueprint, undefined);
+        equal(h.play.floor.panel?.id, 3);
+    }
+});
+
 test('a blocked construction explains the missing dispenser slot and keeps the blueprint for retry', () => {
-    const h = screen(dayStart(2)), { g, tap, labels } = h;
+    const h = screen(dayStart(2, 3)), { g, tap, labels } = h;
     g.board = g.board.map(item => item ?? { kind: 'goods', product: 0, level: 1 });
     tap('工 厂');
     ok(labels.has('焦糖爆米花机') && labels.has('蓝图 × 1'));
@@ -107,58 +183,141 @@ test('a blocked construction explains the missing dispenser slot and keeps the b
     equal(h.play.floor.panel?.id, 3);
 });
 
-test('manual filling, partial returns, touch acceleration and public storage survive reload', t => {
-    t.mock.method(Date, 'now', () => 1000000);
-    const g = dayStart(2);
-    g.supply.deliverSupplies([15, 0, 4, 0, 0, 0, 0, 0]);
-    const h = screen(g), { f, tap } = h, { units, supplies } = f.state;
-    tap('工 厂');
-    h.open(0);
-    tap('+10');
-    tap('−1');
-    tap('填料  10 份');
-    equal(units[0].queued, 9);
-    equal(supplies[0], 5);
-    tap('−1');
-    tap('取回  9 份');
-    equal(units[0].queued, 0);
-    equal(supplies[0], 14);
-    tap('点击加速');
-    equal(units[0].job?.progress, .1);
-    tap('一键填满');
-    equal(units[0].queued, 14);
-    tap('全部取回');
-    equal(supplies[0], 14);
-    h.draw(1.5);
-    equal(supplies[8], 1);
+test('only flavour machines have a load slider and no machine panel has a boost button', () => {
+    const h = screen(Game.preset('complete'));
+    h.tap('工 厂');
+    for (let id = 0; id < 18; ++id) {
+        h.open(id);
+        for (const label of ['点击加速', '一键填满', '全部取回', '+1', '−1', '+10', '−10'])
+            ok(!h.labels.has(label), label);
+        equal(h.thumb !== undefined, id >= 2 && id < 14);
+        if (id >= 2 && id < 14) ok(h.labels.has('1 件'));
+        if (id < 2) {
+            ok(h.f.state.units[id].job);
+            ok([...h.labels.keys()].some(s => s.startsWith('自动加工中')));
+            ok(!h.labels.has('填料') && !h.labels.has('取料') && !h.labels.has('加料'));
+        }
+    }
+});
+
+test('empty machines default to the available amount and become fillable as supplies arrive', () => {
+    const h = screen(dayStart(2));
+    h.tap('工 厂');
     h.open(2);
-    const before = supplies[2];
-    tap('一键填满');
-    deepStrictEqual([supplies[8], supplies[2]], [0, before - 1]);
-    tap('点击加速');
-    const loaded = new Game(h.saved[h.saved.length - 1]);
-    ok(!loaded.loadFailed);
-    equal(loaded.supply.state.units[2].job?.progress, .1);
-    loaded.advanceTime(15);
-    equal(loaded.supply.totalStock, 1);
-    equal(loaded.supply.take(0), 1);
-    equal(loaded.supply.totalStock, 0);
+    equal(h.thumb, 635);
+    ok(h.labels.has('0 份') && h.labels.has('填料'));
+    h.tap('填料');
+    equal(h.f.state.units[2].job, undefined);
+    h.f.deliverSupplies([3, 0, 0, 0, 0, 0, 0, 0]);
+    h.draw(4.5);
+    equal(h.thumb, 635);
+    ok(h.labels.has('3 份'));
+    h.tap('填料');
+    equal(h.f.state.units[2].queued, 2);
+    equal(h.f.state.supplies[8], 0);
+    h.draw(30);
+    equal(h.thumb, 635);
+    ok(h.labels.has('0 份') && h.labels.has('填料'));
+});
+
+test('the load slider previews exact amounts and only its action button moves stock', t => {
+    t.mock.method(Date, 'now', () => 1000000);
+    for (const pad of [0, 466]) {
+        const g = dayStart(2);
+        g.supply.deliverSupplies([20, 0, 10, 0, 0, 0, 0, 0]);
+        const h = screen(g, pad), { f, tap, labels, slide } = h, { units, supplies } = f.state;
+        tap('工 厂');
+        h.draw(30);
+        h.open(2);
+        const check = (n: number, action?: string) => {
+            ok(labels.has(n + ' 份'));
+            for (const name of ['填料', '加料', '取料']) equal(labels.has(name), name === action);
+        };
+        check(20, '填料');
+        slide(375);
+        check(10, '填料');
+        equal(units[2].job, undefined);
+        tap('填料');
+        h.open(2);
+        equal(h.thumb, 375);
+        check(10);
+        slide(240);
+        check(5, '取料');
+        slide(375);
+        check(10);
+        slide(700);
+        check(10, '加料');
+        slide(240);
+        deepStrictEqual([units[2].queued, supplies[8], supplies[2]], [9, 10, 10]);
+        tap('取料');
+        check(5);
+        deepStrictEqual([units[2].queued, supplies[8], supplies[2]], [4, 15, 15]);
+        slide(510);
+        check(8, '加料');
+        tap('加料');
+        check(13);
+        deepStrictEqual([units[2].queued, supplies[8], supplies[2]], [12, 7, 7]);
+        slide(0);
+        check(12, '取料');
+        tap('取料');
+        check(1);
+        const loaded = new Game(h.saved[h.saved.length - 1]);
+        ok(!loaded.loadFailed);
+        equal(loaded.supply.state.units[2].job?.progress, 0);
+        equal(loaded.supply.state.units[2].queued, 0);
+        deepStrictEqual([loaded.supplies[8], loaded.supplies[2]], [19, 19]);
+        loaded.advanceTime(15);
+        equal(loaded.supply.totalStock, 1);
+        equal(loaded.supply.take(0), 1);
+        equal(loaded.supply.totalStock, 0);
+    }
+});
+
+test('at capacity the slider can return just one portion and dragging onto a button never confirms', () => {
+    const h = screen(Game.preset('complete'), 466);
+    h.tap('工 厂');
+    h.open(8);
+    ok(h.labels.has('100 份'));
+    h.tap('填料');
+    const unit = h.f.state.units[8];
+    equal(unit.queued, 99);
+    h.slide(635);
+    ok(h.labels.has('0 份') && h.labels.has('加料'));
+    h.tap('加料');
+    equal(unit.queued, 99);
+    h.slide(363);
+    ok(h.labels.has('1 份') && h.labels.has('取料'));
+    const rail = h.sprites.find(s => s.sprite === 'works/cubby')!;
+    const [x, y] = h.labels.get('取料')!;
+    h.play.down(363, h.normalized(rail.y));
+    h.play.move(x, h.normalized(y));
+    h.play.up(x, h.normalized(y));
+    equal(unit.queued, 99);
+    h.draw();
+    h.slide(363);
+    h.tap('取料');
+    equal(unit.queued, 98);
+    h.slide(635);
+    ok(h.labels.has('1 份') && h.labels.has('加料'));
+    h.tap('加料');
+    equal(unit.queued, 99);
 });
 
 test('a job starting between pointer down and release cannot be refunded', () => {
     const g = dayStart(2);
-    g.supply.state.supplies[0] = 2;
+    g.supply.state.supplies[8] = 2;
     const h = screen(g);
     h.tap('工 厂');
-    h.open(0);
-    h.tap('一键填满');
-    const [x, y] = h.labels.get('取回  1 份')!;
+    h.open(2);
+    h.tap('填料');
+    h.slide(100);
+    const [x, y] = h.labels.get('取料')!;
     h.play.down(x, y);
-    h.draw(h.f.rate(0));
+    h.draw(h.f.rate(2));
     h.play.up(x, y);
-    equal(h.f.state.supplies[0], 0);
-    equal(h.f.state.units[0].queued, 0);
-    ok(h.f.state.units[0].job);
+    equal(h.f.state.supplies[8], 0);
+    equal(h.f.state.units[2].queued, 0);
+    ok(h.f.state.units[2].job);
 });
 
 test('machine, click, belt and packing upgrades spend only their own cost in gold', () => {
@@ -204,10 +363,14 @@ test('no placement or stock shortcuts bypass the main board or the farm', () => 
     const before = h.f.totalStock;
     h.tap(machineProducts[13]);
     equal(h.play.floor.panel?.product, 13);
-    for (let i = 1; i <= 6; i++) {
+    ok(h.labels.has('发射概率') && !h.labels.has('分级库存'));
+    const chances = ['20%', '40%', '25%', '15%'];
+    for (let i = 1; i <= chances.length; i++) {
         ok(h.labels.has(i + '级'));
         ok(h.images.includes('works/rice5-' + i));
+        equal(h.labels.get(chances[i - 1])?.[0], h.labels.get(i + '级')![0]);
     }
+    ok(!h.labels.has('5级') && !h.labels.has('6级'));
     ok(!Array.from(h.labels.keys()).some(label => label.includes('模拟')));
     h.tap('定位发射器');
     equal(h.play.currentPage, 'board');
@@ -215,8 +378,34 @@ test('no placement or stock shortcuts bypass the main board or the farm', () => 
     equal(h.f.totalStock, before);
 });
 
+test('returning from the board requests both floors only during a consecutive expansion', () => {
+    const h = screen();
+    h.play.selectPage('factory');
+    equal(h.play.floor.previousStage(h.f), undefined);
+    h.draw();
+    for (const stage of [1, 2]) {
+        h.play.toBoard();
+        h.f.expand(stage);
+        h.play.selectPage('factory');
+        equal(h.play.floor.previousStage(h.f), stage - 1);
+        h.draw();
+        h.draw(expansionSeconds / 2);
+        ok(h.images.includes('works/ground' + (stage - 1)));
+        ok(h.images.includes('works/ground' + stage));
+        equal(h.play.floor.previousStage(h.f), stage - 1);
+        h.draw(expansionSeconds / 2);
+        equal(h.play.floor.previousStage(h.f), undefined);
+        ok(!h.images.includes('works/ground' + (stage - 1)));
+    }
+    const resumed = screen(dayStart(24, 8));
+    resumed.play.selectPage('factory');
+    equal(resumed.play.floor.previousStage(resumed.f), undefined);
+    resumed.draw();
+    deepStrictEqual(resumed.images.filter(id => id.startsWith('works/ground')), ['works/ground2']);
+});
+
 test('the circular expansion blueprint opens the correct panel without dropping an in-flight batch', () => {
-    const g = dayStart(57);
+    const g = dayStart(27, 8);
     equal(g.blueprint, 7);
     g.supply.state.supplies.fill(10);
     ok(g.supply.fill(2, 2));
@@ -230,11 +419,20 @@ test('the circular expansion blueprint opens the correct panel without dropping 
     h.tap('使用蓝图');
     equal(h.f.state.stage, 3);
     equal(h.play.floor.panel?.id, 7);
+    equal(h.play.floor.previousStage(h.f), 2);
+    h.play.tick(expansionSeconds * 2, true);
+    equal(h.view().expansion?.progress, 0, 'waiting for the ring texture must not skip the animation');
     ok(h.images.includes('works/ground2'));
+    ok(!h.images.includes('works/powerTower'));
     h.draw(expansionSeconds / 2);
     ok(h.images.includes('works/ground2') && h.images.includes('works/ground3'));
+    ok(h.images.includes('works/powerTower'));
     h.draw(expansionSeconds / 2);
     ok(h.images.includes('works/ground3') && !h.images.includes('works/ground2'));
+    const tower=h.images.indexOf('works/powerTower');
+    ok(h.images.indexOf('works/track2Right')>=0 && h.images.indexOf('works/track2Right')<tower);
+    ok(tower<h.images.indexOf('works/towerWheel') && h.images.indexOf('works/towerWheel')<h.images.indexOf('works/front3'));
+    equal(h.play.floor.previousStage(h.f), undefined);
     h.draw(60);
     equal(h.f.totalStock, 2);
     const resumed = new Game(h.g.save());
@@ -243,7 +441,7 @@ test('the circular expansion blueprint opens the correct panel without dropping 
 });
 
 test('a deferred ordinary rice cake blueprint is built before the first rice order', () => {
-    const g = dayStart(7);
+    const g = dayStart(7, 4);
     equal(g.blueprint, 1);
     for (const order of g.current()) {
         ok(g.prepareTicket(order));
@@ -254,6 +452,9 @@ test('a deferred ordinary rice cake blueprint is built before the first rice ord
     const h = screen(g);
     h.tap('工 厂');
     h.open(8);
+    ok(h.labels.has('先开放水稻田') && !h.labels.has('使用蓝图'));
+    h.g.farm.fields[4].open = true;
+    h.draw();
     h.tap('使用蓝图');
     equal(h.g.blueprint, 8);
     equal(h.play.floor.panel, undefined);
@@ -269,9 +470,24 @@ test('a deferred ordinary rice cake blueprint is built before the first rice ord
     equal(h.g.board[h.g.sourceFor(6)]?.product, 6);
 });
 
+test('the gear beside a compact warning still opens every missing input and its source', () => {
+    const g=dayStart(30,8);
+    ok(g.build(g.blueprint!));
+    const h=screen(g);
+    h.tap('工 厂');
+    equal(h.images.filter(k=>k==='works/badgeMissing').length,2);
+    const {gx,gy}=h.geometry(4);
+    h.tap([gx,gy]);
+    equal(h.play.floor.panel?.id,4);
+    ok(h.labels.has('缺普通爆米花、草莓'));
+    h.tap('前往普通爆米花机');
+    equal(h.play.floor.panel?.id,0);
+    ok(h.labels.has('缺玉米 · 到货自动加工'));
+});
+
 test('Cocos art and all gear targets remain reachable in the four halls on short and tall screens', () => {
-    for (const [stage, day] of [2, 17, 47, 68].entries()) {
-        const g = dayStart(day);
+    for (const [stage, day] of [2, 12, 24, 30].entries()) {
+        const g = dayStart(day, 8);
         ok(g.build(g.blueprint!));
         for (const pad of [0, 466]) {
             const h = screen(g, pad);
@@ -287,7 +503,7 @@ test('Cocos art and all gear targets remain reachable in the four halls on short
                 }
                 equal(h.play.floor.panel?.id, id, 'day ' + day + ', id ' + id);
                 ok(h.labels.has(machineNames[id]));
-                const close = h.sprites.find(s => s.sprite === 'works/dismiss');
+                const close = h.sprites.find(s => s.sprite === 'uiClose');
                 ok(close);
                 h.tap([close.x, close.y]);
                 equal(h.play.floor.panel, undefined);
@@ -327,13 +543,13 @@ test('two busy lines use their actual food frames and feedback records one produ
     const h = screen(Game.preset('complete'));
     h.tap('工 厂');
     const { f } = h;
-    ok(f.fill(0, 8) && f.fill(7, 1) && f.fill(13, 1));
+    ok(f.state.units[0].job && f.fill(7, 1) && f.fill(13, 1));
     const before = f.totalStock, base = f.state.supplies[8];
     h.draw(f.rate(13));
     equal(f.state.lanes[0][0].id, 7);
     equal(f.state.lanes[1][0].id, 13);
-    ok(h.images.includes('harvest' + goodsFrame(5, 6)));
-    ok(h.images.includes('works/rice5-6'));
+    ok(h.images.includes('harvest' + goodsFrame(5, 1)));
+    ok(h.images.includes('works/rice5-1'));
     equal(f.state.supplies[8] - base, 7);
     h.draw(3);
     equal(f.totalStock - before, 2);
@@ -356,7 +572,7 @@ test('the first workbench uses the same build path as the blueprint card', () =>
         ok(!h.images.includes('works/timber'));
         ok(h.images.includes('works/popper') && h.images.includes('works/console'));
         equal(h.g.blueprint, 2);
-        const close = h.sprites.find(s => s.sprite === 'works/dismiss')!;
+        const close = h.sprites.find(s => s.sprite === 'uiClose')!;
         h.tap([close.x, close.y]);
         h.tap('建造');
         equal(h.play.floor.panel?.id, 2);
@@ -365,7 +581,7 @@ test('the first workbench uses the same build path as the blueprint card', () =>
     }
 });
 
-test('all motor levels use their own equipment and leave the grade of goods unchanged', () => {
+test('all motor levels use their own equipment and show base products before firing', () => {
     const h = screen(Game.preset('complete'));
     h.tap('工 厂');
     ok(h.f.fill(2, 1) && h.f.fill(8, 1));
@@ -379,7 +595,7 @@ test('all motor levels use their own equipment and leave the grade of goods unch
             const deluxe = speed >= (name === 'popper' ? 4 : 6);
             ok(h.images.includes('works/' + name + (deluxe ? 'Deluxe' : '')));
         }
-        ok(h.images.includes('works/rice0-6') && h.images.includes('harvest' + goodsFrame(0, 6)));
+        ok(h.images.includes('works/rice0-1') && h.images.includes('harvest' + goodsFrame(0, 1)));
     }
 });
 
@@ -393,7 +609,7 @@ test('an upgraded rice press changes on the panel and floor in sync, even when c
     h.draw(.1);
     equal(h.images.filter(key => key === 'works/press0-1').length, 2);
     ok(!h.images.includes('works/press0-2'));
-    const close = h.sprites.find(s => s.sprite === 'works/dismiss')!;
+    const close = h.sprites.find(s => s.sprite === 'uiClose')!;
     h.tap([close.x, close.y]);
     h.draw(.22);
     equal(h.images.filter(key => key === 'works/press0-2').length, 1);
@@ -406,7 +622,8 @@ test('an upgraded rice press changes on the panel and floor in sync, even when c
 test('working parts and badges stop with their jobs after a burst of production', () => {
     const h = screen(Game.preset('middle'));
     h.tap('工 厂');
-    ok(h.f.fill(0, 1) && h.f.fill(1, 1) && h.f.fill(8, 1));
+    ok(h.f.state.units[0].job && h.f.state.units[1].job && h.f.fill(8, 1));
+    h.f.state.supplies[0] = h.f.state.supplies[1] = 0;
     h.draw(.05);
     for (const key of ['flywheel', 'kernel', 'piston', 'die0', 'badgeCorn', 'badgeRice'])
         ok(h.images.includes('works/' + key), key);
