@@ -16,7 +16,8 @@ async function collect() {
     const files: FileInfo[] = [];
     const first = new Map<string, number>(), uuids = new Map<string, number>();
     const pages = new Map<string, FileInfo>();
-    for (const folder of ['cocos/assets', 'cocos/build/cocos-douyin']) {
+    const build = existsSync('cocos/build/cocos-douyin/game.json') ? 'cocos/build/cocos-douyin' : 'cocos/build/douyin-game';
+    for (const folder of ['cocos/assets', build]) {
         if (folder.startsWith('cocos/build') && !existsSync(folder)) continue;
         const paths = readdirSync(folder, { recursive: true, encoding: 'utf8' })
             .filter(f => /\.(png|webp|jpe?g)$/i.test(f)).sort();
@@ -68,12 +69,19 @@ async function contactSheets(out: string, files: FileInfo[]) {
     return sheets;
 }
 
-export async function auditFiles(out: string, { images, frames }: Textures, rec: Scenes) {
+export async function auditFiles(out: string, { images, frames, grids }: Textures, rec: Scenes) {
     const { files, pages } = await collect();
     const metrics: Record<string, unknown> = {};
     const entries = Object.entries(frames);
     const sceneSets = Object.entries(rec).map(([name, scene]) => [name, new Set(scene.frames)] as const);
     let used = 0, empty = 0, translucent = 0;
+    // Never count a grid twice. Compact fallback paintings are intentionally
+    // retained in the reference sheets even on a fully decorated stage.
+    const sources: string[] = [], fallback: string[] = [], reserve: string[] = [], unvisited: string[] = [];
+    const keys = Object.keys(frames);
+    for (const name of pages.keys()) {
+        if (!entries.some(([, f]) => f.page === name)) throw Error('Unmapped texture: ' + name);
+    }
     for (const page of new Set(entries.map(([, f]) => f.page))) {
         const file = pages.get(page);
         if (!file || !images[page]) throw Error('Missing texture ' + page);
@@ -100,10 +108,24 @@ export async function auditFiles(out: string, { images, frames }: Textures, rec:
                 }
             }
             const scenes = sceneSets.filter(([, ids]) => ids.has(key)).map(([name]) => name);
+            let usage = 'scene';
             if (scenes.length) used++;
+            else if (Object.hasOwn(grids, key) && keys.some(k => k.startsWith(key + '#'))) {
+                sources.push(key);
+                usage = 'grid';
+            } else if (['dispensers#12', 'dispensers#13', 'icons#7', 'shop7'].includes(key)) {
+                fallback.push(key);
+                usage = 'fallback';
+            } else if (['icons#6', 'wood2', 'wood3'].includes(key)) {
+                reserve.push(key);
+                usage = 'reserve';
+            } else {
+                unvisited.push(key);
+                usage = 'unvisited';
+            }
             if (!maxAlpha) empty++;
             else if (!opaque) translucent++;
-            metrics[key] = { ...frame, file: file.id, scenes, maxAlpha, cover: Math.round(100 * opaque / (w * h)),
+            metrics[key] = { ...frame, file: file.id, usage, scenes, maxAlpha, cover: Math.round(100 * opaque / (w * h)),
                 span: opaque ? Math.round(100 * (right - left + 1) / w) : 0,
                 heightPct: opaque ? Math.round(100 * (bottom - top + 1) / h) : 0,
                 centerPct: opaque ? [Math.round(100 * sumX / (opaque * w)), Math.round(100 * sumY / (opaque * h))] : null,
@@ -112,6 +134,8 @@ export async function auditFiles(out: string, { images, frames }: Textures, rec:
     }
     writeFileSync(join(out, 'files.json'), JSON.stringify(files, null, 2));
     writeFileSync(join(out, 'metrics.json'), JSON.stringify(metrics));
+    const coverage = { textures: pages.size, frames: entries.length, used, sources, fallback, reserve, unvisited };
+    writeFileSync(join(out, 'coverage.json'), JSON.stringify(coverage, null, 2));
     const previews = ['products.png'];
     for (let i = 0; i < entries.length; i += 256) {
         const canvas = createCanvas(1344, 1344), c = canvas.getContext('2d');
@@ -136,5 +160,7 @@ export async function auditFiles(out: string, { images, frames }: Textures, rec:
         console.log('Build audit:', built.length, 'textures,', missing.length, 'missing,', changed.length, 'different');
     }
     console.log('Atlas audit:', entries.length, 'frames,', used, 'drawn,', empty, 'empty,', translucent, 'translucent');
-    return { previews, frameCount: entries.length, used, empty, translucent, build };
+    console.log('Other entries:', sources.length, 'grids,', fallback.length, 'fallbacks,', reserve.length,
+        'reserved,', unvisited.length, 'unvisited', unvisited.join(', '));
+    return { previews, frameCount: entries.length, used, empty, translucent, build, coverage };
 }

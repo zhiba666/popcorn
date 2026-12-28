@@ -1,40 +1,37 @@
+import { crewIdle } from './FarmCrew';
 import type { Farm } from './Farm';
 import { layout } from './FarmMap';
 import { sign } from './FarmControls';
 import { packet } from './FarmMachines';
 import { shadow, spark, sprite, type Brush } from './FarmSprites';
-import { truck, tripDuration } from './FarmTruck';
+import { truck, tripDuration, loadingArc, type Parcel } from './FarmTruck';
 import { balanceText } from '../Paint';
-import { cashIcon } from '../Ui';
+import { cashIcon, meter } from '../Ui';
 
 export const dockStack = { x: layout.dispatch.x - 203, y: layout.dispatch.y - 40 };
 
 // A staffed counter below the dock, with a separate, walkable entrance.
-function office(p:Brush,x:number,y:number,open:boolean) {
-    sprite(p,shadow,x,y+62,257,58,.72);
-    p.box(x-99,y-54,198,124,13,'#683819');
-    p.box(x-93,y-48,186,109,10,'#c87937');
-    p.box(x-79,y-39,158,82,8,'#58301e');
-    p.box(x-72,y-32,144,73,7,'#27535a');
-    for(const side of [-1,1]){
-        p.box(x+side*88-5,y-36,10,93,4,'#ffcc77');
-        p.box(x+side*50-15,y-23,30,52,4,'#528987');
-        p.box(x+side*50-11,y-19,21,16,3,'#87cbc6');
+function office(p: Brush, x: number, y: number, farm: Farm, hired: number) {
+    const t = farm.visualClock, open = farm.fields[0].open;
+    const near = Math.hypot(farm.player.x - layout.office.x, farm.player.y - layout.office.y) < 158;
+    const waving = near && !farm.funding, celebrating = hired >= 0 && hired < 1.28;
+    // The hatch and the lip are cuts of the same painting. The clerk stays behind the counter.
+    sprite(p, shadow, x, y + 63, 275, 54, .75);
+    sprite(p, 'staffKiosk', x, y - 30, 248, 190);
+    const bob = Math.sin(t * (open ? 2.8 : 1.8)), wave = Math.sin(t * 9.2);
+    const pose = !open ? 0 : celebrating ? 5 : waving ? (wave < 0 ? 3 : 4) : t % 4.21 > 4.05 ? 2 : 1;
+    const rise = celebrating ? Math.sin(Math.PI * hired / 1.28) : 0;
+    const h = (open ? 59 : 48) + bob * 1.45 + rise * 7;
+    // Both raised paws face the entrance on the right; keep the shoulders on the lip.
+    sprite(p, 'clerk' + pose, x + (waving ? 5 : 0), y + 13 - h/2, h * .94, h, 1,
+        waving && open && !celebrating ? wave * .06 : .025 * bob, pose === 4);
+    p.image('staffKiosk', x, y + 37.5, 248, 55, 1, 0, false, undefined, [0, 216, 400, 88]);
+    if (rise > 0) for (const side of [-1, 1]) {
+        const d = (19 + 5 * Math.sin(8 * hired + side)) * rise;
+        sprite(p, spark, x + side * 40, y - 10 - 28 * hired, d, d, rise, hired * side);
     }
-    if(open)sprite(p,'farmWorker0',x,y+13,87);
-    sign(p,'signTimber',x,y+49,206,43);
-    p.box(x-108,y+27,216,10,5,'#f7be62');
-    // Scalloped canopy with a raised ridge and a hanging wood plaque.
-    p.box(x-112,y-86,224,59,12,'#60301d');
-    for(let i=0;i<9;i++){
-        const u=x-108+i*24;
-        p.box(u,y-81,24,52,9,i%2?'#d5984e':'#1f6859');
-        p.box(u,y-81,24,42,7,i%2?'#ffdf97':'#49b490');
-    }
-    sign(p,open?'signTeal':'signFaded',x,y-79,194,57);
-    p.text('员工管理间',x,y-79,26,'#fff7d8');
-    sprite(p,'rgBush',x-96,y+49,83,58);
-    sprite(p,'rgFlowers',x-97,y+51,68,53);
+    sign(p, open ? 'signTeal' : 'signFaded', x + 4, y + 50, 184, 47);
+    p.text('员工管理间', x + 4, y + 50, 25, '#fff7d8');
 }
 
 function stock(p: Brush, farm: Farm, ox: number, oy: number) {
@@ -42,9 +39,7 @@ function stock(p: Brush, farm: Farm, ox: number, oy: number) {
     const n = farm.waiting;
     sign(p, 'signTeal', x, y, 244, 73);
     p.text('待发货 ' + balanceText(n, 104), x, y - 7, 27, '#fff9de', true, 'center', 192);
-    p.box(x - 91, y + 11, 182, 12, 6, '#112e26');
-    const w = 180 * farm.loadProgress;
-    if (w > 0) p.box(x - 90, y + 12, w, 10, Math.min(5, w / 2), '#83f5a4');
+    meter(p, x - 90, y + 12, 180, farm.loadProgress, 10);
 
     if (!n) return;
     // Show the next product on top of a representative stack of up to three sacks.
@@ -60,16 +55,16 @@ function stock(p: Brush, farm: Farm, ox: number, oy: number) {
     packet(p, area, sx + (n === 2 ? 30 : 0), sy - (n > 2 ? 50 : 0), 76);
 }
 
-function loader(p: Brush, farm: Farm, x: number, y: number) {
+function loader(p: Brush, farm: Farm, x: number, y: number, progress: number, age: number) {
     const active = farm.waiting > 0;
-    const progress = farm.loadProgress;
-    const pose = !active ? 0 : progress < .3 ? 5 : progress < .72 ? 6 : 7;
+    const pose = active ? progress < .15 ? 5 : progress < .34 ? 26 : progress < .71 ? 6 : progress < .87 ? 7 : 27
+        : age < .14 ? 27 : age < .31 ? 7 : age < .64 ? 25 : crewIdle(farm.visualClock);
     const lift = active ? Math.sin(Math.PI * progress) * 4 : 0;
     sprite(p, shadow, x, y, 86, 21, .7);
     sprite(p, 'farmWorker' + pose, x, y - 46 - lift, 96, 96, 1, 0, true);
-    if (active && progress >= .3) {
-        const reach = Math.min(1, (progress - .3) / .42);
-        packet(p, farm.loadingArea, x - 12 - reach * 24, y - 31 - reach * 15 - lift, 38);
+    if (active && progress >= .15) {
+        const reach = Math.min(1, Math.max(0, (progress - .34) / .49));
+        packet(p, farm.loadingArea, x - 13 - reach * 23, y - 21 - reach * 26 - lift, 38);
     }
 }
 
@@ -77,12 +72,23 @@ function loader(p: Brush, farm: Farm, x: number, y: number) {
 export class FarmDispatch {
     private readonly shipped: number[] = [];
     private paidAt = -Infinity;
+    private staff = 0;
+    private hiredAt = -Infinity;
+    private liftingSince?: number;
     private cash = 0;
-    private cargo: number[] = [];
-    private trip?: { at: number; cargo: number[] };
+    private cargo: Parcel[] = [];
+    private trip?: { at: number; cargo: Parcel[] };
 
     update(farm: Farm, dt: number) {
         const { visualClock: t, shipped } = farm;
+        let total = Number(farm.loader);
+        for (const field of farm.fields) total += field.workers.length;
+        if (dt && total > this.staff) this.hiredAt = t;
+        this.staff = total;
+        // The top loading rate pays 40 sacks/s. Group them into visible
+        // throws so the bear never cycles through five poses in 25 ms.
+        if (farm.loader && farm.waiting) this.liftingSince ??= t - .42 * farm.loadProgress;
+        else this.liftingSince = undefined;
         // The simulation can settle several units, even several crop types, in
         // one rendered frame. Include every paid unit, but show at most three.
         for (let i = 0; i < shipped.length; i++) {
@@ -93,8 +99,11 @@ export class FarmDispatch {
             this.paidAt = t;
             this.cash += n * farm.fields[i].line.unitPrice;
             for (let k = 0; k < Math.min(n, 3); k++) {
-                this.cargo.push(i);
-                if (this.cargo.length > 3) this.cargo.shift();
+                // Never replace an airborne sack with a newer one when
+                // a staffed dock loads more than three during a single arc.
+                if (this.cargo.length === 3 && t - this.cargo[2].at < loadingArc) break;
+                const slot = Math.min(2, this.cargo.length);
+                this.cargo[slot] = { area: i, at: t, byHand: !farm.loader };
             }
         }
         if (this.trip && t - this.trip.at >= tripDuration) this.trip = undefined;
@@ -107,17 +116,20 @@ export class FarmDispatch {
 
     draw(p: Brush, ox: number, oy: number, farm: Farm, width: number, height: number, bleed: number) {
         const building=layout.officeBuilding, bx=building.x+ox, by=building.y+oy;
-        if(bx>=-145&&bx<=width+145&&by>=-bleed-100&&by<=height+120)
-            office(p,bx,by,farm.fields[0].open);
+        if(bx>=-145&&bx<=width+145&&by>=-bleed-100&&by<=height+135)
+            office(p,bx,by,farm,farm.visualClock - this.hiredAt);
         const x = layout.truck.x + ox, y = layout.truck.y + oy;
         if (y < -bleed - 530 || y > height + 240 || x < -265 || ox > width + 520) return;
         const age = farm.visualClock - this.paidAt;
         const phase = this.trip ? (farm.visualClock - this.trip.at) / tripDuration : 0;
-        truck(p, x, y, this.trip?.cargo ?? this.cargo, phase, age);
+        truck(p, x, y, this.trip?.cargo ?? this.cargo, phase, age, farm.visualClock);
         stock(p, farm, ox, oy);
-        if (farm.loader) loader(p, farm, layout.dispatch.x + ox + 186, layout.dispatch.y + oy - 59);
+        if (farm.loader) {
+            const progress = (farm.visualClock - (this.liftingSince ?? farm.visualClock)) / .42 % 1;
+            loader(p, farm, layout.dispatch.x + ox + 186, layout.dispatch.y + oy - 59, progress, age);
+        }
         if (age < .78) {
-            const cy = y - 140 - age * 68;
+            const cy = y - (farm.loader ? 140 : 187) - age * 68;
             const sum = '+' + balanceText(this.cash, 119);
             const w = Math.max(112, sum.length * 16 + 69);
             sign(p, 'signTeal', x, cy, w, 52);

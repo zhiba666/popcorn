@@ -1,10 +1,10 @@
 import { Game } from './Game';
 import type { Item, Order, Preset } from './Game';
-import { attracted, BoardMotion, cellAt, cx, cy, flightTime, HeldMotion, mergeContact, pose } from './board/BoardMotion';
+import { attracted, BoardMotion, cellAt, cx, cy, flightTime, HeldMotion, locateDuration, mergeContact, pose } from './board/BoardMotion';
 import type { Pose } from './board/BoardMotion';
 import { BoardFeedback } from './board/BoardFeedback';
 import { drawNotice, drawSelection, selectionY } from './board/BoardHints';
-import { drawBoard } from './board/BoardView';
+import { drawBoard, village } from './board/BoardView';
 import { FactoryRoom } from './workshop/FactoryRoom';
 import { factoryPaint } from './Decor';
 import { PackingFeedback } from './workshop/PackingFeedback';
@@ -16,11 +16,11 @@ import { holdDelay, holdInterval, productTitles, unlockDay } from './Config';
 import type { OrderPlan } from './orders/OrderPlan';
 import { drawOrderTickets, orderBottom, orderRailY, ticketPlans } from './orders/OrderTickets';
 import { OrderStrip } from './orders/OrderStrip';
-import { cream, type Hit } from './Ui';
-import { dockRoom, headerLayout, drawGold, drawBoardHeader, drawHeader, drawPageIcon, drawTabs, type MainPage } from './ui/Navigation';
+import { cream, dismissPage, dismissSeconds, enamel, panelLift, pressedPaint, type Hit } from './Ui';
+import { DockMotion, dockRoom, tabCenter, headerLayout, drawGold, drawBoardHeader, drawHeader, drawLoading, drawTabs, type MainPage } from './ui/Navigation';
 import type { Dialog } from './ui/Dialog';
 import { confirmRestart, drawSettings } from './ui/SettingsDialog';
-import type { Viewport } from './Viewport';
+import { headerY, type Viewport } from './Viewport';
 
 import { drawCalendar, drawDemand, drawProductChain, drawSettlement } from './ui/BoardDialogs';
 import { drawWarehouse } from './ui/WarehouseDialog';
@@ -28,7 +28,6 @@ import { drawWarehouse } from './ui/WarehouseDialog';
 type Modal = 'calendar' | 'demand' | 'chain' | 'settlement' | 'warehouse' | 'config' | 'restart' | '';
 type Rect = { x: number; y: number; w: number; h: number };
 type Area = Rect & { control?: 'close'; machine?: number } & ({ run: () => void } | { slide: (x: number) => void });
-const boostInterval = .2;
 type Touch = {
     x: number;
     y: number;
@@ -71,6 +70,7 @@ export class Play {
     private page: MainPage = 'board';
     private loading = false;
     private modal: Modal = '';
+    private dismissing?: { modal: Modal; at: number };
     private chainProduct = 0;
     readonly floor = new FactoryRoom();
     private hitOffset = 0;
@@ -80,8 +80,12 @@ export class Play {
     private located?: { cell: number; start: number };
     private selected = -1;
     private touch?: Touch;
+    private pressAt = -1;
     private selectedAt = -1;
     private time = 0;
+    private readonly dock = new DockMotion();
+    private openedAt = -1;
+    private toggledAt = { music: -1, sound: -1 };
     private redraw = 0;
     private untilSave = 10;
     private background = '';
@@ -211,6 +215,8 @@ export class Play {
             this.g.resumeSession(previous);
         }
         this.background = '';
+        this.dismissing = undefined;
+        this.floor.clearDismissal();
         this.resume();
     }
     cue(event: GameCue, variant = 0) {
@@ -226,9 +232,11 @@ export class Play {
         return this.modal ? 1262 + this.extraHeight() : this.boardInset + selectionY(this.statusTop);
     }
     private open(m: Modal) {
+        this.dismissing = undefined;
         this.areas = [];
         if (m && m !== 'settlement') this.strip.clearDelivery();
         if (m && m !== 'settlement' && m !== this.modal) this.cue('open');
+        if (m !== this.modal && m) this.openedAt = this.time;
         this.modal = m;
         this.toastUntil = 0;
         this.dirty = true;
@@ -240,9 +248,13 @@ export class Play {
         if (this.workshopVisible && !pendingArt) this.floor.advance(f, dt, this.g.speed);
         this.g.advance(dt, false, this.workshopVisible ? this.packing.events(this.time + dt) : undefined);
         if (this.inWorkshop && f.totalStock > before) this.cue('packed');
-        if (this.located && this.loading) this.located.start += dt;
+        if (this.located && (this.loading || pendingArt)) this.located.start += dt;
         this.time += dt;
-        if (this.located && this.time - this.located.start >= 2.6) this.located = undefined;
+        if (this.located && this.time - this.located.start >= locateDuration) this.located = undefined;
+        if (this.dismissing && this.time - this.dismissing.at >= dismissSeconds) {
+            this.dismissing = undefined;
+            this.dirty = true;
+        }
         if (this.page === 'board' && f.totalStock > before) {
             for (const source of this.g.board) {
                 if (source?.kind !== 'source') continue;
@@ -258,17 +270,14 @@ export class Play {
         if (t?.hit?.machine !== undefined) {
             if (!this.inWorkshop || pendingArt) this.cancel();
             else if (!t.scrolled && frameEnd >= t.next) {
-                // The held machine survives redraws. Timestamp each release at the
-                // current tick so a parcel still traverses its whole chute.
-                const id = t.hit.machine;
-                if (this.packing.boost(f, id, this.time)) {
-                    this.floor.motion.tap(id);
-                    this.cue('boost');
-                    this.persist();
-                } else if (!t.repeat) this.cue('denied');
-                // Even an idle or blocked machine consumes the long press.
-                t.repeat = true;
-                t.next = (frameEnd >= t.next + boostInterval ? this.time : t.next) + boostInterval;
+                // Consume the entire hold, including the release above the new panel.
+                this.touch = undefined;
+                if (f.canFill(t.hit.machine) && 'run' in t.hit) {
+                    this.areas = [];
+                    t.hit.run();
+                    this.host.vibrate?.('short');
+                }
+                this.dirty = true;
             }
         } else if (t && !t.drag && frameEnd >= t.next && this.g.board[t.from]?.kind === 'source') {
             t.repeat = true;
@@ -277,6 +286,7 @@ export class Play {
             else if (frameEnd >= t.next + holdInterval) t.next = this.time + holdInterval;
             else t.next += holdInterval;
         }
+        if (!pendingArt && this.inWorkshop && f.totalStock > before) this.dock.shipped(this.time);
         this.redraw -= dt;
         if (this.strip.tick(dt)) this.dirty = true;
         // Invalidate the last frame as well, so a short motion leaves no residual offset.
@@ -286,10 +296,18 @@ export class Play {
         const notice = this.toastUntil > this.time - dt &&
             (this.time - this.toastStart < .13 + dt || this.toastUntil - this.time < .16);
         const selecting = this.selected >= 0 && this.time - this.selectedAt < .32 + dt;
-        const everyFrame = (!this.modal && (this.workshopVisible || !!this.located || selecting)) || notice;
+        const toggling = this.modal === 'config' &&
+            this.time - Math.max(this.toggledAt.music, this.toggledAt.sound) < .18 + dt;
+        const pressing = !!t?.hit && this.time - this.pressAt < .09 + dt;
+        const sheet = this.modal === 'chain' || this.modal === 'warehouse' ||
+            this.modal === 'calendar' || this.modal === 'demand';
+        const everyFrame = pendingArt || !!this.dismissing || pressing || toggling || this.dock.moving(this.time, dt) ||
+            this.time - this.openedAt < (sheet ? .43 : .24) + dt || (!this.modal && (this.workshopVisible || !!this.located || selecting)) || notice;
         if (everyFrame || this.redraw <= 0 || this.motion.playing || lifting || reacting) {
             this.dirty = true;
-            this.redraw = everyFrame ? 0 : this.modal ? .35 : .3;
+            // Idle portraits blink for 140 ms. Give each at least two frames
+            // while keeping idle shop rendering below the full gesture rate.
+            this.redraw = everyFrame ? 0 : this.modal ? .35 : 1 / 20;
         }
         this.motion.advance(this.time);
     }
@@ -314,6 +332,11 @@ export class Play {
 
     down(x: number, y: number) {
         if (this.restoring || this.touch || this.background) return;
+        if (this.dismissing || this.floor.dismissing) {
+            this.dismissing = undefined;
+            this.floor.clearDismissal();
+            this.dirty = true;
+        }
         // A board notice replaces the selection controls for its duration.
         if (this.page === 'board' && this.toastUntil > this.time && Math.abs(this.sceneY(y) - this.toastY) < 26) return;
         const hit = this.areas
@@ -347,6 +370,7 @@ export class Play {
             this.motion.stop(item);
             this.feedback.interrupt(from);
         }
+        if (hit) this.pressAt = this.time;
         this.touch = { x, y, startX: x, startY: y,
             onFloor: this.inWorkshop && this.sceneY(y) > 94 && this.sceneY(y) < this.floorBottom,
             next: this.time + holdDelay, from,
@@ -379,6 +403,7 @@ export class Play {
             }
             return;
         }
+        if (t.hit && inside(t.hit, t.x, t.y) !== inside(t.hit, x, y)) this.dirty = true;
         t.x = x;
         t.y = y;
         if (t.hit?.control === 'close') {
@@ -435,6 +460,10 @@ export class Play {
         this.touch = undefined;
         this.dirty = true;
         if (t.repeat || t.scrolled || (t.hit?.machine !== undefined && !this.inWorkshop)) return;
+        if (t.hit?.machine !== undefined) {
+            if (inside(t.hit, x, y)) this.boostMachine(t.hit.machine);
+            return;
+        }
         if (t.hit) {
             if ('run' in t.hit && inside(t.hit, x, y)) {
                 this.areas = [];
@@ -543,6 +572,21 @@ export class Play {
         return { x, y: (y + this.hitOffset) * scale, w, h: h * scale };
     }
 
+    private pressed(p: Paint) {
+        const t = this.touch, hit = t?.hit;
+        if (!p.image || !t || !hit || t.scrolled || hit.control || hit.machine !== undefined ||
+            !('run' in hit) || !inside(hit, t.x, t.y)) return p;
+        const u = Math.min(1, Math.max(0, (this.time - this.pressAt) / .09));
+        const depth = 1 - .82 * (1 - u) ** 3;
+        return pressedPaint(p, (x, y, w, h) => {
+            // Match in input space, including the panel's current slide.
+            // A warehouse tray and its button share a single tall target.
+            if (hit.w > w + 60 || hit.w < w * .56) return 0;
+            const rect = this.hitRect(x, y, w, h);
+            return inside(hit, rect.x + rect.w / 2, rect.y + rect.h / 2) ? depth : 0;
+        });
+    }
+
     private get closePressed() {
         const t = this.touch;
         return t?.hit?.control === 'close' && inside(t.hit, t.x, t.y);
@@ -562,20 +606,18 @@ export class Play {
 
     render(p: Paint, pageLoad?: { failed: boolean; retry: () => void }) {
         if (this.page === 'farm') return;
+        if (this.loading && !pageLoad && this.page === 'board') this.strip.welcome();
         this.loading = !!pageLoad;
+        const controls = this.pressed(p);
+        if (!this.modal) p = controls;
         this.p = this.page === 'factory' ? factoryPaint(p) : p;
         this.areas = [];
         if (pageLoad) {
             const height = 1334 + this.extraHeight(), y = height / 2;
             const label = this.page === 'board' ? '合成' : '工厂';
-            p.box(0, 0, 750, height, 0, '#352324');
-            drawPageIcon(p, this.page, 375, y - 130, 175);
-            p.text(pageLoad.failed ? label + '画面加载失败' : '正在准备' + label + '…', 375, y, 30, '#fff5da');
-            if (pageLoad.failed) {
-                p.surface?.('mint', 245, y + 46, 260, 82, 22);
-                p.text('重新加载', 375, y + 87, 30, '#ffffff');
-                this.hit(245, y + 46, 260, 82, pageLoad.retry);
-            }
+            drawLoading(p, this.page, height, this.menuRow?.bleed ?? 0,
+                pageLoad.failed ? label + '画面加载失败' : '正在准备' + label + '…', pageLoad.failed, this.time);
+            if (pageLoad.failed) this.hit(245, y + 46, 260, 82, pageLoad.retry);
             drawGold(p, this.g, this.menuRow);
             if (!this.g.settling) this.drawNavigation(p);
             if (this.page === 'factory') this.drawToast(p);
@@ -597,8 +639,7 @@ export class Play {
         if (this.page === 'board') {
             // Keep the village horizon aligned with the receipt rail on tall screens.
             const horizon = this.boardInset + orderRailY(this.boardInset, !!this.menuRow) + 9;
-            const height = Math.max(225, horizon + bleed);
-            p.art('shop', 0, 375, horizon - height / 2, Math.max(750, height * 2.3), height);
+            village(p, horizon, bleed, this.time);
             this.translated(this.boardInset, () => this.board(layout.coinX));
         } else this.factory();
         const header = {
@@ -612,13 +653,19 @@ export class Play {
         else drawHeader(this.p, this.g, this.page, this.menuRow, headerHit, header, p);
         this.drawNavigation(p);
         if (this.modal) this.areas = [];
-        this.p = p;
-        if (this.modal) {
-            const progress = this.modal === 'settlement' ? this.strip.settlementProgress : 1;
-            const opacity = Math.round(158 * progress).toString(16).padStart(2, '0');
-            const offset = (1 - progress) * (1160 + this.extraHeight() / 2);
-            p.box(0, -bleed, 750, 1334 + this.extraHeight() + bleed, 0, '#281609' + opacity);
-            this.translated(this.extraHeight() / 2 + offset, () => this.dialog());
+        this.p = controls;
+        if (this.modal || this.dismissing) {
+            const display = (modal: Modal, dy = 0) => {
+                const sale = modal === 'settlement', age = this.time - this.openedAt;
+                const progress = sale ? this.strip.settlementProgress : .68 + .32 * Math.min(1, age / .14);
+                const opacity = Math.round(158 * progress).toString(16).padStart(2, '0');
+                const offset = sale ? (1 - progress) * (1160 + this.extraHeight() / 2) : panelLift(age);
+                p.box(0, -bleed, 750, 1334 + this.extraHeight() + bleed, 0, '#281609' + opacity);
+                this.translated(this.extraHeight() / 2 + offset + dy, () => this.dialog(modal));
+            };
+            const old = this.dismissing;
+            if (old) dismissPage(p, this.time - old.at, dy => display(old.modal, dy));
+            else display(this.modal);
         }
         if (this.page === 'board') this.strip.drawDelivery(p, this.boardInset, layout.coinX);
         this.drawToast(p);
@@ -626,7 +673,7 @@ export class Play {
 
     private drawNavigation(p: Paint) {
         drawTabs(p, { page: this.page, extra: this.extraHeight(), row: this.menuRow,
-            hasFarm: !!this.openFarm, buildReady: this.g.buildReady,
+            hasFarm: !!this.openFarm, buildReady: this.g.buildReady, time: this.time, ...this.dock.frame(this.time, this.loading),
             select: page => this.selectPage(page) }, this.floor.panel && !this.loading ? undefined : this.hit);
     }
 
@@ -634,15 +681,22 @@ export class Play {
         if (this.toastUntil > this.time) {
             if (this.page === 'board')
                 return drawNotice(p, this.toast, this.toastY, this.time - this.toastStart, this.toastUntil - this.time);
-            const w = Math.min(700, 56 + this.toast.length * 26);
-            const y = this.page === 'farm' ? 198 :
-                this.floorBottom - (this.floor.panel || this.g.blueprint === undefined ? 45 : 183);
-            if (this.workshopVisible && !this.loading && p.workshopArt)
-                p.workshopArt('toast', 375, y, Math.max(w, 528), 66);
-            else p.box((750 - w) / 2, y - 35, w, 70, 32, '#422313ed');
-            p.text(this.toast, 375, y, 25, cream, true, 'center', w - 38);
+            const w = Math.min(700, 105 + this.toast.length * 26);
+            const age = this.time - this.toastStart, left = this.toastUntil - this.time;
+            const fade = Math.min(1, left / .16);
+            const y = (this.page === 'farm' ? 198 :
+                this.floorBottom - (this.floor.panel || this.g.blueprint === undefined ? 45 : 183))
+                + 11 * (1 - Math.min(1, age/.13)) ** 2 - 7 * (1 - fade);
+            if (p.image) {
+                enamel(p, 'cocoa', 375, y, w, 70, fade);
+                p.image(this.page === 'farm' ? 'uiLeaf' : 'uiGear', 419 - w/2, y, 42, 42,
+                    fade, -.5 * (1 - Math.min(1, age/.24)));
+            } else p.box((750 - w) / 2, y - 35, w, 70, 32, '#422313ed');
+            const ink = cream + Math.round(fade * 255).toString(16).padStart(2, '0');
+            p.text(this.toast, 396, y, 25, ink, true, 'center', w - 87);
             // Play's animation clock is paused while FarmScreen advances the game.
             this.toastUntil -= farmElapsed;
+            this.toastStart -= farmElapsed;
         }
     }
 
@@ -659,6 +713,7 @@ export class Play {
     }
     private workshop() {
         this.strip.clearDelivery();
+        if (this.page !== 'factory') this.dock.enter(this.time);
         this.page = 'factory';
         this.selected = -1;
         this.floor.enter(this.floorBottom);
@@ -669,11 +724,15 @@ export class Play {
         this.floor.focus(this.g, id, this.floorBottom);
     }
     toBoard(cell = -1) {
+        if (this.page !== 'board') {
+            this.dock.enter(this.time);
+            this.strip.welcome();
+        }
         this.page = 'board';
         this.floor.panel = undefined;
         this.selected = -1;
         this.open('');
-        if (cell >= 0 && this.g.visible(cell)) this.located = { cell, start: this.time };
+        this.located = cell >= 0 && this.g.visible(cell) ? { cell, start: this.time } : undefined;
     }
     private visitFarm() {
         if (!this.openFarm) return;
@@ -687,10 +746,28 @@ export class Play {
         this.persist();
         this.openFarm();
     }
+    private boostMachine(id: number) {
+        const f = this.g.factory, before = f.totalStock;
+        if (!this.packing.boost(f, id, this.time)) {
+            this.cue('denied');
+            return;
+        }
+        this.floor.motion.tap(id);
+        this.cue('boost');
+        if (f.totalStock > before) {
+            this.cue('packed');
+            this.dock.shipped(this.time);
+        }
+        this.persist();
+    }
+
     private factory() {
         const g = this.g;
+        const touch = this.touch, id = touch?.hit?.machine;
         this.floor.draw(this.p, g, this.time, this.floorBottom, this.packing, {
             hit: this.hit,
+            holding: touch && !touch.scrolled && id !== undefined && g.factory.canFill(id)
+                ? { id, progress: 1 - (touch.next - this.time) / holdDelay } : undefined,
             machine: (machine, x, y, w, h, run) => this.areas.push({ ...this.hitRect(x, y, w, h), run, machine }),
             closePressed: this.closePressed,
             slide: (x, y, w, h, slide) => this.areas.push({ ...this.hitRect(x, y, w, h), slide }),
@@ -732,13 +809,13 @@ export class Play {
             heldPiece: t?.drag?.sample(t.x, this.boardY(t.y), this.time),
             selected: this.selected, selectionAge: this.time - this.selectedAt, plans: this.plans, located: this.located,
             feedback: this.feedback, motion: this.motion,
-        }, () => {
+        }, locatedProduct => {
             if (this.modal || this.toastUntil <= this.time) {
                 const discarded = g.discardedItem, item = discarded ?? g.board[this.selected];
                 drawSelection(p, this.hit, item, statusTop, details, !!discarded, () => {
                     if (discarded) this.undoDiscard(discarded);
                     else if (item) this.discard(item);
-                });
+                }, locatedProduct);
             }
             drawOrderTickets(p, this.hit, {
                 plans: this.plans, strip: this.strip, feedback: this.feedback, balanceX,
@@ -751,7 +828,7 @@ export class Play {
     private discard(item: Item) {
         const cell = this.selected;
         if (this.g.board[cell] !== item || !this.g.discard(cell)) return;
-        this.motion.stop(item);
+        this.motion.discard(item, cell, this.time, selectionY(this.statusTop));
         this.feedback.interrupt(cell);
         this.selected = -1;
         this.cue('discard');
@@ -762,6 +839,7 @@ export class Play {
         if (this.g.discardedItem !== item) return;
         const cell = this.g.undoDiscard();
         if (cell < 0) return;
+        this.motion.discard(item, cell, this.time, selectionY(this.statusTop), true);
         this.selected = cell;
         this.selectedAt = this.time;
         this.cue('retrieve');
@@ -784,21 +862,36 @@ export class Play {
     }
 
     private dialogControls(back: Modal = ''): Dialog {
+        if (this.dismissing) return { p: this.p, hit() {}, close() {} };
         return { p: this.p, hit: this.hit, closePressed: this.closePressed, close: () => {
+            const modal = this.modal;
             if (!back) this.cue('close');
             this.open(back);
+            if (!back && modal && modal !== 'settlement') this.dismissing = { modal, at: this.time };
         } };
     }
 
-    private dialog() {
+    private dialog(modal: Modal) {
         const g = this.g;
-        switch (this.modal) {
-            case 'settlement':
-                return drawSettlement(this.dialogControls(), g, () => {
+        switch (modal) {
+            case 'settlement': {
+                const offset = this.hitOffset;
+                return drawSettlement(this.dialogControls(), g, rows => {
                     if (!g.confirmDay()) return;
                     this.cue('morning');
                     this.plans = [];
                     this.strip = new OrderStrip();
+                    this.strip.claim(rows, offset, kind => {
+                        switch (kind) {
+                            case 'gold': return { x: headerLayout(this.menuRow).coinX, y: headerY };
+                            case 'storage': {
+                                const cell = g.warehouseIndex;
+                                return cell < 0 ? undefined : { x: cx(cell), y: cy(cell) + this.boardInset };
+                            }
+                            case 'genes': return this.openFarm ? tabCenter('farm', true, this.extraHeight(), this.menuRow) : undefined;
+                            case 'blueprint': return tabCenter('factory', !!this.openFarm, this.extraHeight(), this.menuRow);
+                        }
+                    });
                     this.motion.clear();
                     this.feedback = new BoardFeedback();
                     const opening = g.board.flatMap((item, i) =>
@@ -806,13 +899,14 @@ export class Play {
                     if (opening.length) this.feedback.reveal(opening, this.time);
                     this.open('');
                     this.persist();
-                });
+                }, this.strip.celebrationAge);
+            }
             case 'calendar':
-                return drawCalendar(this.dialogControls(), g, () => this.open('demand'));
+                return drawCalendar(this.dialogControls(), g, () => this.open('demand'), this.time - this.openedAt);
             case 'demand':
-                return drawDemand(this.dialogControls(), g, id => this.machine(id));
+                return drawDemand(this.dialogControls(), g, id => this.machine(id), this.time - this.openedAt);
             case 'chain':
-                return drawProductChain(this.dialogControls(), g, this.chainProduct);
+                return drawProductChain(this.dialogControls(), g, this.chainProduct, this.time - this.openedAt);
             case 'warehouse':
                 return drawWarehouse(this.dialogControls(), g.warehouse, g.board.includes(null), slot => {
                     const index = g.takeWarehouse(slot);
@@ -824,15 +918,16 @@ export class Play {
                     this.feedback.pickup(g, index, this.time + flightTime);
                     this.persist();
                     this.toBoard();
-                }, g.capacity);
+                }, g.capacity, this.time - this.openedAt);
             case 'config':
                 return drawSettings(this.dialogControls(), g, name => {
+                    this.toggledAt[name] = this.time;
                     g[name] = !g[name];
                     if (name === 'music') this.host.music(g.music);
                     else this.host.effects?.(g.sound);
                     this.cue('touch');
                     this.save();
-                }, () => this.open('restart'));
+                }, () => this.open('restart'), name => this.time - this.toggledAt[name]);
             case 'restart':
                 return confirmRestart(this.dialogControls('config'), g.done.length, g.orderList.length, () => this.restart());
         }

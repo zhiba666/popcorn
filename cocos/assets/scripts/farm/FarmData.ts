@@ -9,15 +9,37 @@ export const pageOffsets: Record<string, [string, number, number]> = {
 // Preview X and detail texture ratio.
 export const sceneSlots: Record<string, [number, number]> = {"valley-edge":[0,1],"fallow":[260,1],"harvest-decor":[648,0.75],"harvest-plaza":[892,0.8392857142857143],"duck-pond":[1120,1]};
 export const farmArt: SkinAtlas = {
+    clerk0: { page: 'stead', rect: [862, 338, 118, 126] },
+    clerk1: { page: 'stead', rect: [986, 338, 118, 126] },
+    clerk2: { page: 'stead', rect: [1110, 338, 118, 126] },
+    clerk3: { page: 'stead', rect: [862, 474, 118, 126] },
+    clerk4: { page: 'stead', rect: [986, 474, 118, 126] },
+    clerk5: { page: 'stead', rect: [1110, 474, 118, 126] },
+    staffKiosk: { page: 'stead', rect: [4, 4, 400, 304] },
+    produceStand: { page: 'stead', rect: [412, 4, 260, 142] },
+    loadingDeck: { page: 'stead', rect: [4, 338, 850, 266] },
+    cartWay: { page: 'stead', rect: [4, 612, 1224, 274] },
+    millPond: { page: 'stead', rect: [780, 4, 448, 326] },
+    swim0: { page: 'stead', rect: [412, 154, 84, 78] },
+    swim1: { page: 'stead', rect: [503, 154, 84, 78] },
+    swim2: { page: 'stead', rect: [594, 154, 84, 78] },
+    swim3: { page: 'stead', rect: [685, 154, 84, 78] },
+    flutter0: { page: 'stead', rect: [412, 240, 84, 70] },
+    flutter1: { page: 'stead', rect: [503, 240, 84, 70] },
+    flutter2: { page: 'stead', rect: [594, 240, 84, 70] },
     rgLand: {"page":"ring-land","rect":[0,0,530,530]},
     rgRail: {"page":"ring-garden","rect":[236,4,160,90]},
     rgWhiteRail: {"page":"ring-garden","rect":[404,138,160,90]},
     rgBush: {"page":"ring-garden","rect":[572,4,160,111]},
     rgStone: {"page":"ring-garden","rect":[236,102,160,93]},
     rgFlowers: {"page":"ring-garden","rect":[404,4,160,126]},
-    rgApron: {"page":"ring-ground","rect":[0,0,671,419]},
+    rgApron: {page:'ring-ground',rect:[4,4,392,392]},
     rgTree: {"page":"ring-garden","rect":[4,4,224,220]},
-    rgBrokenRail: {"page":"ring-houses","rect":[4,4,308,92]},
+    rgBrokenRail: { page:'ring-houses', rect:[4,4,308,96] },
+    rgBrokenWhiteRail: { page:'ring-houses', rect:[4,108,308,96] },
+    soilDust: {page: 'farm-controls', rect: [407, 209, 128, 93]},
+    dewDrop: {page: 'farm-controls', rect: [541, 210, 52, 78]},
+    pondSplash: {page: 'farm-controls', rect: [405, 311, 184, 82]},
     farm32: {"page":"farm-controls","rect":[220,220,160,160]},
     farm37: {"page":"farm-controls","rect":[3,1247,160,160]},
     farm44: {"page":"farm-controls","rect":[169,1247,140,140]},
@@ -73,7 +95,7 @@ export const terrain = {
         {
             name: "奶牛牧场",
             plot: {"dx":154,"dy":75,"oddRowShiftX":33.88},
-            crop: {"ripe":"rgCow","cut":"rgCow","width":111,"cutWidth":111,"cutOpacity":0.65}
+            crop: {"ripe":"rgCow","cut":"rgCow","width":111,"cutWidth":111,"cutOpacity":1}
         },
         {
             name: "甘蔗田",

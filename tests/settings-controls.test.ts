@@ -15,7 +15,7 @@ test('both audio switches keep their full touch area and reverse knob and label 
         drawSettings(dialog, settings, key => { settings[key] = !settings[key]; }, () => {});
         const switches = hits.filter(([x]) => x === 420);
         deepStrictEqual(switches.map(row => row.slice(0, 4)), [[420, 564, 171, 69], [420, 671, 171, 69]]);
-        ok(!art.images.includes('wood3'));
+        ok(!art.images.includes('stone'));
         for (const [i, [x, y, w, h, tap]] of switches.entries()) {
             const on = i === 0 ? musicOn : !musicOn;
             const knob = art.sprites.find(s => s.sprite === 'round' && s.y > y && s.y < y + h);
@@ -33,10 +33,10 @@ test('disabled buttons and blocked warehouse withdrawals show the inactive skin 
     const art = recorder(), hits: Parameters<Hit>[] = [];
     const hit: Hit = (...args) => hits.push(args);
     button(art.p, hit, '取出', 90, 120, 100, 56, () => {}, false);
-    ok(art.images.includes('wood3'));
+    ok(art.images.includes('stone'));
     equal(hits.length, 0);
     art.clear();
     drawWarehouse({ p: art.p, hit, close() {} }, [{ kind: 'goods', product: 0, level: 1 }], false, () => {});
-    ok(art.images.includes('wood3'));
+    ok(art.images.includes('stone'));
     equal(hits.length, 1); // Close is the only active control.
 });

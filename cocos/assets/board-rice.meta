@@ -1,0 +1,14 @@
+{
+  "ver": "1.2.0",
+  "importer": "directory",
+  "imported": true,
+  "uuid": "66a38f60-b5cd-44eb-86e4-9997b9f53660",
+  "files": [],
+  "subMetas": {},
+  "userData": {
+    "isBundle": true,
+    "bundleConfigID": "douyin-subpackage",
+    "bundleName": "board-rice",
+    "priority": 1
+  }
+}

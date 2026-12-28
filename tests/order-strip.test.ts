@@ -176,6 +176,7 @@ test('three dishes keep separate touch columns, check marks and delivery targets
         equal(ready.length, 4);
         equal(ready[0].product, undefined);
         ok(ready[0].y + ready[0].h < hitTop);
+        ok(ready[0].w >= 90 && ready[0].h >= 50 && ready[0].y >= 86 - room);
         deepStrictEqual(ready.slice(1), hits);
         const payout = scene.images.find(a => a.sheet === 'stockPlate')!;
         const face = scene.faces[0];
@@ -291,6 +292,34 @@ test('dragging clips partial cards and only fully visible products are tappable 
     strip.reveal(0, plans.length);
     strip.tick(.2);
     deepStrictEqual(draw(plans, strip).hits, start.hits);
+});
+
+test('morning greetings stagger the art without shifting order targets, including after an immediate drag', () => {
+    const g = Game.preset('complete');
+    for (const order of g.current()) if (!g.ready(order)) ok(g.prepareTicket(order));
+    const plans = ticketPlans(g);
+    for (const room of [0, 57, 99]) {
+        const strip = new OrderStrip();
+        const rest = draw(plans, strip, room);
+        strip.welcome();
+        const first = draw(plans, strip, room);
+        deepStrictEqual(first.hits, rest.hits);
+        ok(first.scene.faces[0].y > rest.scene.faces[0].y);
+        ok(first.scene.dishes[0].w < rest.scene.dishes[0].w);
+        ok(strip.tick(.11));
+        const moving = draw(plans, strip, room);
+        deepStrictEqual(moving.hits, rest.hits);
+        ok(moving.scene.dishes[0].y < rest.scene.dishes[0].y);
+        equal(moving.scene.faces[2].y, first.scene.faces[2].y);
+        strip.drag(46);
+        const partial = draw(plans, strip, room);
+        ok(!partial.hits.some(h => h.product === undefined && h.order === plans[0].order));
+        strip.tick(.6);
+        const settled = draw(plans, strip, room);
+        deepStrictEqual(settled.hits, partial.hits);
+        equal(settled.scene.dishes[0].w, rest.scene.dishes[0].w);
+        equal(strip.tick(.1), false);
+    }
 });
 
 test('ready tickets come first and delivery buttons on clipped cards stay inactive', () => {

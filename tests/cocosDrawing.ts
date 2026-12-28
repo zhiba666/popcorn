@@ -13,9 +13,9 @@ export const workshopArt: SkinAtlas = {...workshop, ...expanded};
 export const resourcesArt: SkinAtlas = JSON.parse(readFileSync('cocos/assets/resources/atlas.json', 'utf8'));
 export const productionArt: SkinAtlas = JSON.parse(readFileSync('cocos/assets/production/atlas.json', 'utf8'));
 export const bundleArt = { resources: resourcesArt, board: boardArt, workshop, 'workshop-extra': expanded,
-    'farm-scene': inlineArt['farm-scene']!,
+    'farm-scene': inlineArt['farm-scene']!, 'farm-work': inlineArt['farm-work']!, 'board-rice': inlineArt['board-rice']!,
     production: productionArt, collection: inlineArt.collection!, farm: inlineArt.farm!, 'farm-extra': inlineArt['farm-extra']! };
-export const index: SkinAtlas = { ...resourcesArt, ...productionArt, ...boardArt, ...workshopArt };
+export const index: SkinAtlas = { ...resourcesArt, ...productionArt, ...boardArt, ...workshopArt, ...bundleArt.collection };
 
 // Exercise the actual painter installed on the Cocos stage, including masks and crop coordinates.
 export function recorder(extraArt: SkinAtlas = {}) {

@@ -10,7 +10,7 @@ import { factoryGoodsArt as goodsArt, machineIcon, supplyIcon } from '../Paint';
 import { machineNames } from '../Config';
 import type { Paint } from '../Paint';
 import type { GameCue } from '../SoundDesign';
-import { finish, action, ivory, cocoa, leaf } from '../Ui';
+import { dismissPage, dismissSeconds, finish, action, ivory, cocoa, leaf, meter as drawMeter } from '../Ui';
 import type { Hit } from '../Ui';
 import { basicFloor } from './FactoryFloor';
 import { depthScale, seriesOf, storeModel } from './WorkshopLayout';
@@ -19,6 +19,7 @@ import { WorkshopMotion } from './WorkshopMotion';
 type Controls = {
     hit: Hit;
     machine?: (id:number,x:number,y:number,w:number,h:number,open:()=>void)=>void;
+    holding?: { id: number; progress: number };
     closePressed?: boolean;
     slide?: Slide;
     cue?(event: GameCue, variant?: number): void;
@@ -98,13 +99,11 @@ function drawStatus(p:Paint,factory:Factory,st:Station,control:ReturnType<typeof
         const left=lampX-w/2, top=lampY-h/2;
         if(left+w<=0 || left>=750 || top+h<=94 || top>=bottom)return;
         const rim=h/16;
-        p.box(left-rim,top-rim,w+2*rim,h+2*rim,3*rim,'#572301');
-        p.box(left,top,w,h,2.5*rim,'#ffdf87');
-        p.box(left+rim,top+rim,w-2*rim,h-2*rim,2*rim,'#492616');
+        if (p.image) p.image('cocoa',lampX,lampY,w+2*rim,h+2*rim,1,0,false,[34,34,4*rim]);
+        else p.box(left,top,w,h,2.5*rim,'#492616');
         p.text(String(queued+1),lampX,lampY-rim,Math.max(11,h*.54),ivory,true,'center',w-3*rim);
         const bar=w-6*rim;
-        p.box(left+3*rim,top+h-4*rim,bar,2*rim,rim,'#1d1412');
-        if(active.progress>0)p.box(left+3*rim,top+h-4*rim,bar*active.progress,2*rim,rim,'#62ebac');
+        drawMeter(p,left+3*rim,top+h-4*rim,bar,active.progress,2*rim);
         return;
     }
     if(idle && (overview || slide) && p.workshopArt) {
@@ -124,10 +123,9 @@ function drawStatus(p:Paint,factory:Factory,st:Station,control:ReturnType<typeof
         const cy=lowerArc ? lampY : badgeTop(y,z,factory.state.stage)+badgeHeight(z)/2;
         if(x+d/2<=0 || x-d/2>=750 || cy+d/2<=94 || cy-d/2>=bottom)return;
         // A dark enamel inset keeps pale kernels legible against the windows.
-        p.box(x-d/2,cy-d*.46,d,d,d/2,'#602606');
-        p.box(x-d*.45,cy-d*.46,d*.9,d*.9,d*.45,'#ffce68');
-        p.box(x-d*.395,cy-d*.39,d*.79,d*.79,d*.395,'#893509');
-        supplyIcon(p,alert.ingredient,x,cy,d*.74);
+        if (p.workshopArt) p.workshopArt('pinSupply',x,cy+d*.095,d*1.24,d*1.44);
+        else p.box(x-d/2,cy-d*.46,d,d,d/2,'#602606');
+        supplyIcon(p,alert.ingredient,x,cy,d*.9);
         return;
     }
     const fault=blocked || missing!==undefined;
@@ -140,20 +138,19 @@ function drawStatus(p:Paint,factory:Factory,st:Station,control:ReturnType<typeof
     const left=x-w/2, top=mounted ? lampY-h/2 : badgeTop(y,z,factory.state.stage), cy=top+h*.48;
     const d=limit(18*sizeAtDepth,9,21);
     if(!mounted && lampX+d>0 && lampX-d<750 && lampY+d>94 && lampY-d<bottom) {
-        p.box(lampX-d*.5,lampY-d*.5,d,d,d*.5,'#643011');
-        p.box(lampX-d*.42,lampY-d*.44,d*.84,d*.84,d*.42,'#ffc75a');
-        p.box(lampX-d*.32,lampY-d*.34,d*.64,d*.64,d*.32,blocked?'#d62517':'#f46c06');
-        p.box(lampX-d*.19,lampY-d*.23,d*.24,d*.24,d*.12,ivory);
+        if (p.image) p.image(blocked?'uiAlert':'uiAmber',lampX,lampY,d*1.17,d*1.17);
+        else p.box(lampX-d*.5,lampY-d*.5,d,d,d*.5,blocked?'#d62517':'#f46c06');
     }
     if(left+w<=0 || left>=750 || top+h<=94 || top>=bottom)return;
-    const skin=blocked?'badgeBlocked':missing!==undefined?'badgeMissing':idle?'badgeIdle':
+    const skin=blocked?'badgeBlocked':missing!==undefined?'badgeMissing':idle?'badgeReady':
         seriesOf(id)?'badgeRice':'badgeCorn';
     const label=blocked?'堵塞':missing!==undefined?'缺料':idle?(packer?'待机':'待填料'):
         packer?'包装':id<2?'自动':String(queued+1);
     const refill=idle && !packer;
     const textOnly=refill && (w<75 || !p.workshopArt);
     const ix=left+w*(refill ? .18 : .211);
-    if (p.workshopArt) p.workshopArt(skin,x,top+h/2,w,h);
+    if (textOnly && p.image) p.image('custard',x,top+h/2,w,h,1,0,false,[34,34,h*.39]);
+    else if (p.workshopArt) p.workshopArt(skin,x,top+h/2,w,h);
     else {
         p.box(left,top,w,h,h/2,cocoa);
         p.box(left+2,top+2,w-4,h-4,h/2-2,blocked?'#b8291f':missing!==undefined?'#af4609':
@@ -174,16 +171,29 @@ function drawStatus(p:Paint,factory:Factory,st:Station,control:ReturnType<typeof
     if(active) {
         // Keep the ends of the fill inside the recessed meter, even at overview scale.
         const px=left+w*108/256, py=top+h*(meter ? .36 : 78/112), width=w*127/256, height=h*(meter ? .29 : 13/112);
-        const fill=width*active.progress, r=Math.min(fill,height)/2;
-        p.box(px,py,width,height,height/2,'#241611');
-        if(fill>0)p.box(px,py,fill,height,r,'#53e89b');
-        if(fill>height)p.box(px+r,py,fill-height,height*.4,height*.2,'#d3ffb9');
+        drawMeter(p,px,py,width,active.progress,height);
     }
 }
 
 export class FactoryRoom {
     readonly camera=new FactoryCamera();
-    panel?:Panel;
+    private card?: Panel;
+    private closing?: { card: Panel; elapsed: number; shown: number };
+    get dismissing() { return !!this.closing; }
+    clearDismissal() { this.closing = undefined; }
+    private panelAge = 0;
+    private readonly displayed: number[] = [];
+    private readonly receivedAt: number[] = [];
+    private unveilAt = 0;
+    get panel() { return this.card; }
+    set panel(value: Panel | undefined) {
+        this.clearDismissal();
+        if (value !== this.card) {
+            this.panelAge = this.unveilAt = 0;
+            this.displayed.length = this.receivedAt.length = 0;
+        }
+        this.card = value;
+    }
     readonly motion=new WorkshopMotion();
     private readonly beltTravel=[0,0];
     private destination?:number;
@@ -218,9 +228,30 @@ export class FactoryRoom {
         return true;
     }
 
-    // Integrate distance, not time times the latest speed. Upgrades then
-    // leave the moving ribs in place and the pause menu stops them too.
+    // Only track the open store. Reopening it must not replay everything
+    // produced while the player was visiting the other rooms.
+    private observeStore(factory: Factory, raw: boolean) {
+        const { supplies, stock } = factory.state;
+        const end = raw ? supplies.length : stock.length;
+        for (let id = raw ? 0 : 2; id < end; id++) {
+            const quantity = raw ? supplies[id] : stock[id][0];
+            const before = this.displayed[id];
+            if (before !== undefined && quantity > before &&
+                this.panelAge - (this.receivedAt[id] ?? -1) > .36) this.receivedAt[id] = this.panelAge;
+            if (!quantity && before) this.receivedAt[id] = -1;
+            this.displayed[id] = quantity;
+        }
+    }
+
+    // Integrate distance so the moving ribs also stop while paused.
     advance(factory:Factory,dt:number,speed:number) {
+        if (this.closing && (this.closing.elapsed += dt) >= dismissSeconds) this.clearDismissal();
+        if (this.card) {
+            this.panelAge += dt;
+            if (this.card.id >= 18) this.observeStore(factory, this.card.id === 18);
+            const event = this.card.activity;
+            if (event && (event.age += dt) >= .61) this.card.activity = undefined;
+        }
         this.camera.advance(dt);
         this.motion.advance(factory,dt,speed);
         for(let i=0;i<2;i++)if(factory.state.open[16+i])
@@ -261,6 +292,9 @@ export class FactoryRoom {
             const goal=this.destination;
             if(goal!==undefined && !expanded && this.focus(g,goal,bottom))return;
             this.panel={id:pending};
+            // Let the installed machine touch down in view. An explicit
+            // order destination above takes the direct route to its controls.
+            this.unveilAt=expanded ? expansionSeconds : .48;
             this.destination=undefined;
         };
         const openPanel=(id:number)=>{
@@ -268,7 +302,9 @@ export class FactoryRoom {
             controls.cue?.('open');
         };
         // No future sites on screen until their shape and construction rights are unlocked.
-        let slots=stations(factory,missing ? undefined : pending,view.expansion);
+        // A new blueprint can unlock on this very frame. Show its ghost only
+        // after the current machine's arrival card has been dismissed.
+        let slots=stations(factory,missing || this.unveilAt ? undefined : pending,view.expansion);
         if(view.expansion?.to===3 && view.expansion.progress<ringBayReady)
             slots=slots.filter(st=>st.id!==7 && st.id!==13);
         // Separate the pinch thresholds so small finger movements do not
@@ -288,6 +324,10 @@ export class FactoryRoom {
             };
             const z=view.scale;
             let buildButton:(()=>void)|undefined;
+            // Draw the newest gesture over the housings, independent of their depth order.
+            const holding = controls.holding && controls.holding.progress > .4 ? controls.holding : undefined;
+            const target = holding?.id ?? this.motion.lastTap;
+            let feedback:(()=>void)|undefined;
             for (const st of slots) {
                 const {id}=st;
                 const control=controlsAt(view,st);
@@ -323,15 +363,39 @@ export class FactoryRoom {
                 }
                 drawStatus(paint,factory,st,control,z,bottom,alerts[id]);
                 hit(x-w/2,bodyTop,w,bodyBottom-bodyTop,()=>openPanel(id),id);
+                if (id !== target || bodyBottom < 94 || bodyTop > bottom || x < -w / 2 || x > 750 + w / 2) continue;
+                const pulse = this.motion.impulse(id);
+                if (holding || pulse > 0) feedback = () => {
+                    const cx = limit(x, 66, 684);
+                    const cy = limit(bodyTop - (holding ? 52 : 36 + (1 - pulse) * 22), 128, bottom - 32);
+                    if (holding) {
+                        paint.workshopArt?.('hopper', cx, cy - 6, 43, 43);
+                        drawMeter(paint, cx - 53, cy + 19, 106, holding.progress, 14, 'Gold');
+                    } else {
+                        if (paint.image) paint.image('jade', cx, cy, 110, 48, 1, 0, false, [34,34,17]);
+                        else paint.box(cx-55,cy-24,110,48,18,leaf);
+                        paint.text('+' + Math.round(factory.clickRate(id)*100) + '%', cx, cy-1, 25, ivory);
+                    }
+                };
             }
+            feedback?.();
             buildButton?.();
             packing.draw(paint,stage,view,time);
         });
         if(this.panel) {
             const close=()=>{this.panel=undefined;};
             const current=this.panel.id;
-            drawPanel(p,g,this.panel,bottom,controls.hit,()=>{close();controls.cue?.('close');},controls.feedback,{
-                closePressed:controls.closePressed,
+            const dismiss = () => {
+                const card = this.panel, shown = this.panelAge;
+                const visible = !this.unveilAt || shown >= this.unveilAt + .26;
+                close();
+                if (card && visible) this.closing = { card, shown, elapsed: 0 };
+                controls.cue?.('close');
+            };
+            drawPanel(p,g,this.panel,bottom,controls.hit,dismiss,controls.feedback,{
+                age:this.panelAge, receivedAt:this.receivedAt, closePressed:controls.closePressed,
+                unveilAt:this.unveilAt,
+                reveal:()=>{this.panelAge=this.unveilAt+.27;},
                 slide:controls.slide, motion:this.motion, cue:controls.cue,
                 focus:id=>{
                     if(!this.focus(g,id,bottom))return controls.cue?.('denied');
@@ -347,7 +411,10 @@ export class FactoryRoom {
             machineIcon(p,pending,124,y+55,78);
             p.text(machineNames[pending],180,y+39,28,cocoa,true,'left',275);
             const detail=missing?'先开放'+missing:g.freeBuild?'开局设备':stage===2&&pending===7?'建造后扩建圆形厂房':'蓝图 × 1';
-            p.text(detail,181,y+77,22,leaf,true,'left');
+            const glyph=missing?'uiLeaf':g.freeBuild?'uiHammer':'uiBlueprint';
+            const swing=g.freeBuild&&!missing ? -.36*Math.max(0,Math.sin(time*3.8))**4 : 0;
+            p.image?.(glyph,197,y+77,36,36,1,swing);
+            p.text(detail,p.image?220:181,y+77,22,leaf,true,'left',p.image?243:278);
             controls.hit(56,y,638,112,()=>{});
             if(missing) {
                 action(p,'前往农庄',473,y+18,196,73,'gold',27);
@@ -357,5 +424,14 @@ export class FactoryRoom {
                 controls.hit(473,y+12,196,88,construct);
             }
         }
+        const old = this.closing;
+        if (old) dismissPage(p, old.elapsed, drop => {
+            // Closing panels have neither gesture targets nor slide handlers.
+            const noop = () => {};
+            drawPanel(p, g, old.card, bottom, noop, noop, noop, {
+                age: old.shown + old.elapsed, motion: this.motion, drop, focus: noop,
+                visitFarm: controls.visitFarm && noop, locate: controls.locate && noop,
+            });
+        });
     }
 }

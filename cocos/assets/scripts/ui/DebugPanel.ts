@@ -3,7 +3,7 @@ import { applyDebugAction, debugTimes, rawMaterials, type DebugAction } from '..
 import { numberText, type Paint } from '../Paint';
 import type { Preset } from '../Game';
 import type { Play } from '../Play';
-import { action, button, cream, divider, green, ink, type Hit } from '../Ui';
+import { action, button, cream, divider, enamel, green, ink, paperSlip, type Hit } from '../Ui';
 import { coinX, H, headerY, W, type Viewport } from '../Viewport';
 import { frame, type Dialog } from './Dialog';
 
@@ -16,8 +16,7 @@ const contains = (a: Area, x: number, y: number) =>
 const stages: [Preset, string][] = [['start', '第 1 天'], ['middle', '第 8 天'], ['late', '第 ' + lastLaunchDay + ' 天'], ['complete', '全解封']];
 const title = { board: '棋盘调试', factory: '工厂调试', farm: '农庄调试' };
 
-// Each page owns an instance. Draw with primitives so the farm can open
-// its controls even before the shop textures have loaded.
+// Each page owns an instance. Use only the always-loaded controls here.
 export class DebugPanel {
     opened = false;
     private areas: Area[] = [];
@@ -93,23 +92,37 @@ export class DebugPanel {
         this.apply(resource !== 'supplies' ? { kind: resource, amount } : { kind: resource, crop: this.crop, amount });
     }
 
-    render(p: Paint, showEntry: boolean) {
+    render(p: Paint, showEntry: boolean, fps?: string) {
         this.areas = [];
         const { extra, menuRow } = this.viewport;
         if (!this.opened) {
             if (!showEntry) return;
-            const y = headerY + 16;
-            p.box(coinX - 32, y - 14, 64, 29, 12, '#124b44');
-            p.text('调试', coinX, y, 21, cream);
-            const top = menuRow?.hitTop ?? 2;
-            this.hit(coinX - 38, top, 76, 86 - top, () => {
+            // Dock to the upper trim, clear of guests' ears and the coin value.
+            // A deep cutout only leaves room at the lower edge of the wallet.
+            const safe = menuRow?.hitTop ?? 2, below = safe > 7;
+            const height = below ? 20 : Math.min(25, 29 - safe);
+            const y = below ? headerY + 23 : safe + height / 2;
+            const width = fps ? 125 : 67;
+            if (p.image) enamel(p, 'jade', 19 + width / 2, y, width, height);
+            else p.box(19, y - height / 2, width, height, height / 2, '#124b44');
+            p.text('调试', fps ? 49 : coinX, y, below ? 15 : 17, cream);
+            if (fps) p.text(fps, 102, y, below ? 14 : 16, '#ffe198', true, 'center', 62);
+            const top = below ? headerY + 5 : safe;
+            const open = () => {
                 this.currency = this.play.currentPage === 'farm' ? 'cash' : 'coins';
                 this.opened = true;
-            });
+            };
+            const bottom = below ? 84 : 39;
+            this.hit(coinX - 38, top, 76, bottom - top, open);
+            if (fps) this.hit(coinX + 38, y - height / 2, 51, bottom - y + height / 2, open);
             return;
         }
         const bleed = menuRow?.bleed ?? 0;
         p.box(0, -bleed, W, H + extra + bleed, 0, '#281609ad');
+        if (fps) {
+            enamel(p, 'jade', 69, headerY, 98, 35);
+            p.text(fps, 69, headerY, 19, cream, true, 'center', 82);
+        }
         const draw = () => {
             const dialog = { p, hit: this.hit, close: () => this.close(), closePressed: this.pressed?.control === 'close' };
             if (this.pending) this.confirmPreset(dialog, this.pending);
@@ -160,7 +173,8 @@ export class DebugPanel {
             const x = 91 + i % 5 * 116, top = y + 350 + Math.floor(i / 5) * 89;
             const selected = crop === this.crop;
             const amount = crop === 'all' ? rawMaterials.length + ' 种' : numberText(g.factory.state.supplies[crop]);
-            p.box(x, top, 105, 80, 18, selected ? green : '#f5e6c7');
+            if (selected && p.image) enamel(p, 'jade', x + 52.5, top + 40, 105, 80);
+            else paperSlip(p, x, top, 105, 80, selected);
             p.text(name, x + 52, top + 23, 25, selected ? cream : ink);
             p.text(amount, x + 52, top + 56, 24, selected ? '#ffe38e' : green, true, 'center', 99);
             hit(x, top, 105, 80, () => { this.crop = crop; this.message = ''; });
@@ -170,11 +184,12 @@ export class DebugPanel {
             const list = g.current();
             this.ticket = list.length ? this.ticket % list.length : 0;
             const order = list[this.ticket];
-            row(['成品 +32', order ? order.id + '  ▸' : '已完成', '备齐订单'], 628, i => {
+            row(['成品 +32', order ? order.id : '已完成', '备齐订单'], 628, i => {
                 if (!i) this.apply({ kind: 'refill' });
                 else if (order && i === 1) this.ticket = (this.ticket + 1) % list.length;
                 else if (order) this.apply({ kind: 'prepare', id: order.id });
             });
+            if (order) p.image?.('uiNext', 431, y + 660, 29, 29);
         } else if (page === 'farm') {
             row(crops.slice(), 628, i => {
                 if (!g.farm.jumpTo(i)) return;
@@ -234,7 +249,7 @@ export class DebugPanel {
             p.text(edit.resource !== 'supplies' ? name + '余额将变为 0' : '仅清空原料库存，在途货物仍会送达',
                 375, y + 164, 26, ink);
         } else {
-            p.box(120, y + 133, 510, 90, 20, '#f5e6c7');
+            paperSlip(p, 120, y + 133, 510, 90);
             p.text(edit.digits ? '+' + numberText(Number(edit.digits)) : '输入增加数量',
                 375, y + 178, 32, edit.digits ? green : ink);
             ['1', '2', '3', '4', '5', '6', '7', '8', '9', '重输', '0', '退格'].forEach((key, i) => {

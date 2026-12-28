@@ -15,6 +15,7 @@ export function cellAt(x: number, y: number) {
 }
 export const flightTime = 0.15;
 export const mergeContact = .075;
+export const locateDuration = 2.6;
 
 // Coordinates refer to the center of the tile, including for the moving badges.
 export function pose(x: number, y: number, sx = 1, sy = sx, lift = 0) {
@@ -26,6 +27,7 @@ export type Pose = Transform & {
     switchDown?: boolean;
     turn?: number;
     blocked?: number;
+    transfer?: number;
     incoming?: { item: Item; x: number; y: number; size: number };
     fusion?: { item: Item; from: Transform; target: Transform };
 };
@@ -104,6 +106,37 @@ export class BoardMotion {
     sample(item: Item, now: number) {
         const motion = this.active.get(item);
         return motion?.at(now - motion.start);
+    }
+
+    // Game state changes on the tap. Sampling first allows an immediate undo
+    // to catch the same piece in flight, even across several rapid reversals.
+    discard(item: Item, cell: number, now: number, binY: number, undo = false) {
+        const home = pose(cx(cell), cy(cell)), bin = pose(606, binY, .18);
+        const from = this.sample(item, now) ?? (undo ? bin : home);
+        const to = undo ? home : bin;
+        const distance = Math.hypot(to.x - from.x, to.y - from.y);
+        const travel = .12 + Math.min(.22, distance * .00025);
+        const settle = .14;
+        const bend = Math.min(42, distance * .12) * (home.x > 560 ? -1 : 1);
+        const rise = Math.min(52, distance * .16);
+        this.active.set(item, {
+            start: now, duration: travel + (undo ? settle : 0),
+            at(age) {
+                if (age >= travel) {
+                    if (!undo) return bin;
+                    const bounce = spring(Math.min(1, (age - travel) / settle));
+                    return pose(to.x, to.y + 6 * bounce, 1 + .15 * bounce, 1 - .18 * bounce);
+                }
+                const u = Math.max(0, age / travel);
+                const t = u * u * (3 - 2 * u), arc = 4 * t * (1 - t);
+                const size = undo ? easeOut(t) : t * t;
+                const at: Pose = pose(mix(from.x, to.x, t) + bend * arc, mix(from.y, to.y, t) - rise * arc,
+                    mix(from.sx, to.sx, size) * (1 - .09 * arc),
+                    mix(from.sy, to.sy, size) * (1 + .05 * arc), mix(from.lift, to.lift, t) + rise * arc);
+                at.transfer = arc;
+                return at;
+            },
+        });
     }
 
     respond(item: Item, cell: number, now: number, kind: 'turn' | 'blocked') {

@@ -5,7 +5,7 @@ import { availableProducts, capacityOn, dayOrders, dayReward, launchDays, produc
     from '../cocos/assets/scripts/orders/OrderProgress';
 import { orderGold } from '../cocos/assets/scripts/orders/OrderRecipes';
 
-test('opening order teaches merging and pays for a single upgrade before day two', () => {
+test('opening order teaches merging and awards the first coins toward research', () => {
     const first = dayOrders(1);
     deepStrictEqual(first, [
         { id: 'R1', stage: 1, needs: [{ product: 0, level: 3, count: 1 }], gold: 100 },

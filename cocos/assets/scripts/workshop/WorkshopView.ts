@@ -1,4 +1,5 @@
 import type { Drawing } from '../Decor';
+import { forage, sparrow } from '../Sparrow';
 import { goodsFrame } from '../Paint';
 import { screen, storePlacement } from './FactoryMap';
 import type { Scenery, Station, View } from './FactoryMap';
@@ -46,7 +47,16 @@ class Layer {
     // The garden sits below the factory slab. Anchor the drive to the front
     // step and damp the camera motion with distance into the orchard.
     const sx=(375-dx)/scale, sy=((bottom-10)/2-dy)/scale-550;
-    this.image(key, x+sx*parallax, y+sy*parallax, w, h, 0, false, opacity);
+    if (key==='horizon') {
+      // At a corner of a pinched-out view, stop the distant landscape at
+      // its trim instead of letting a narrow strip of the clear colour show.
+      const margin = (bottom-this.view.top)/2;
+      const cy = (bottom+this.view.top)/2;
+      const [u,v] = screen(this.view,x+sx*parallax,y+sy*parallax);
+      const px = Math.max(751-w*scale/2,Math.min(w*scale/2-1,u));
+      const py = Math.max(cy+margin+1-h*scale/2,Math.min(cy-margin-1+h*scale/2,v));
+      this.paint.image('works/'+key,px,py,w*scale,h*scale,opacity);
+    } else this.image(key, x+sx*parallax, y+sy*parallax, w, h, 0, false, opacity);
   }
 
 }
@@ -78,38 +88,79 @@ function parcel(p:Layer, id:number, rank:number, x:number, y:number, size=51, li
   food(p,id,rank,x,y-lift,size);
 }
 
-// Draw the moving seams as one run of strokes, underneath all cargo.
-function treads(p:Layer,path:ReturnType<typeof beltPath>,distance:number) {
-  if (!p.paint.path) return;
-  const {at,length}=path, z=p.view.scale;
+// Mark every sixth slat. Keep its identity across pitch boundaries and
+// shorten the metal bar in the same projection as the edges of the rubber.
+function treads(p:Layer,path:ReturnType<typeof beltPath>,distance:number,alpha:number) {
+  const {at,length}=path;
   const pitch=42;
-  for(let d=distance%pitch;d<length-15;d+=pitch) {
+  let index=-Math.floor(distance/pitch);
+  for(let d=distance%pitch;d<length-15;d+=pitch,index++) {
     if(d<15)continue;
-    const [x,y]=screen(p.view,...at(d));
-    if(x < -22*z || x>750+22*z || y<94-22*z || y>p.view.bottom+22*z)continue;
-    // Keep the moving highlights on the rubber inside the two enamel rails.
-    const [u,v]=beltAcross(path,d);
-    const dx=u*21*z, dy=v*21*z;
-    p.paint.path([[x-dx,y-dy],[x+dx,y+dy]],'#d2ecff52',2.4*z);
+    const [x,y]=at(d);
+    const [u,v]=beltAcross(path,d), span=Math.hypot(u,v);
+    const marker=index%6===0;
+    const fade=ease((Math.min(d,length-d)-15)/18);
+    p.image(marker?'beltMarker':'beltRib',x,y,46*span,(marker?11:7)*.62/span,
+      Math.atan2(v,u),false,(marker ? .93 : .76)*fade*alpha);
   }
 }
 
-function hall(p:Layer, stage:number, layer:'ground'|'front') {
+// Anchors are measured on the complete painted roof, in texels. Draw the
+// attachments under the very same mask as the last hall expansion.
+function boiler(p: Layer, {motion, time}: Scenery) {
+  const plate = p.paint.entry('works/ground3');
+  const [x, y, w, h] = plate.world!, [, , cols, rows] = plate.rect;
+  const sx = w / cols, sy = h / rows;
+  const atX = (u: number) => x + (u - cols / 2) * sx;
+  const atY = (v: number) => y + (v - rows / 2) * sy;
+  const load = motion.boilerPressure, pulse = motion.steamPhase;
+  const stack = (u: number, v: number, width: number, offset: number) => {
+    const cx = atX(u), cy = atY(v - width * .12), size = width * sx;
+    p.image('flueLip', cx, atY(v), size, size * .59);
+    if (load < .01) return;
+    const phase = (pulse + offset) % 1;
+    const t = phase * Math.PI;
+    const r = size * (.32 + phase * .78);
+    const bend = phase * (41 + 18 * Math.sin(time * 1.4 + offset));
+    p.image('puff', cx - bend, cy - size * phase, r, r, -.54 * phase, false,
+      Math.sin(t) * (.47 + .43 * load) * Math.min(1, load * 4));
+  };
+  stack(263, 122, 47, .41);
+  stack(313, 66, 66, 0);
+  stack(364.5, 134, 45, .74);
+  const cx = atX(969.5), cy = atY(157);
+  const needle = -1.93 + 3.79 * load + .028 * Math.sin(tau * pulse * 2) * load;
+  const length = 50 * sx;
+  // The cap sits at 87 percent of this crop's height.
+  const arm = length * .37;
+  p.image('pressureDial', cx, cy, 122 * sx, 122 * sy);
+  p.image('pressureHand', cx + Math.sin(needle) * arm, cy - Math.cos(needle) * arm,
+    length * .29, length, needle);
+  const jump = Math.sin(pulse * Math.PI) ** 8 * load;
+  p.image('skyPop', atX(640), atY(109 - jump * 3), sx * (53 + 4 * jump), sy * (48 + 4 * jump),
+    .075 * jump);
+}
+
+function hall(p:Layer, stage:number, layer:'ground'|'front', scene:Scenery) {
   const e=p.view.expansion, key=layer+stage;
-  if (!e) return p.layer(key);
+  const install = (inside: Layer) => {
+    inside.layer(key);
+    if (stage === 3 && layer === 'ground') boiler(inside, scene);
+  };
+  if (!e) return install(p);
   // Uncover the added right wing first. Later halls open from the centre.
   // Both floor plates remain at their baked world scale throughout the move.
   const t=ease((e.progress-.06)/.76);
   if (t<1) p.layer(layer+e.from,1-ease((t-.42)/.58));
   if (t<=0) return;
-  if (t>=1) return p.layer(key);
+  if (t>=1) return install(p);
   const [cx,,width]=p.paint.entry('works/ground'+stage).world!;
   const left=cx-width/2, right=cx+width/2;
   const a=stage===1 ? left : mix(cx,left,t);
   const b=mix(stage===1?left:cx,right,t);
   const [x]=screen(p.view,a,0),[end]=screen(p.view,b,0);
   p.paint.reveal([[x,94],[end,94],[end,p.view.bottom],[x,p.view.bottom]],0,
-    inside=>new Layer(inside,p.view).layer(key));
+    inside=>install(new Layer(inside,p.view)));
   if(layer==='front')return;
   const intensity=Math.sin(Math.PI*t);
   for(const edge of (stage===1?[b]:[a,b])){
@@ -180,7 +231,7 @@ function tracks(p:Layer, scene:Scenery, bodies:(Body|undefined)[]) {
     const path=paths[s];
     if(e && stage>1 && blend<1)rail(p,e.from,s,1-blend);
     rail(p,stage,s,stage===1?1:blend);
-    if(blend>.5 || stage===1)treads(p,beltPath(stage,s),scene.beltTravel[s]);
+    if(blend>.5 || stage===1)treads(p,beltPath(stage,s),scene.beltTravel[s],stage===1?1:ease(blend*2-1));
     // A tall motor casts onto the rollers as well as the floor. At this
     // height the same silhouette lands closer to its source. Draw below
     // the cargo so food rising out of the shadow stays legible.
@@ -253,6 +304,141 @@ function tracks(p:Layer, scene:Scenery, bodies:(Body|undefined)[]) {
 }
 
 // Give the first blueprint the whole workbench before the line is installed.
+// Plant in the gap between orchard and hall. The treetops drift more slowly
+// than the workshop when the player pans, and pivot at the root in the wind.
+const grove: [string,number,number,number][] = [
+  ['orchardApple',-431,-306,212], ['sweetCorn',-248,-321,157],
+  ['orchardPear',438,-267,190], ['meadow',331,-288,128],
+  ['orchardPear',-842,1168,204], ['meadow',-679,1230,123],
+  ['orchardApple',711,1212,218], ['sweetCorn',532,1320,194],
+  ['meadow',-371,1385,146], ['orchardPear',-635,1594,201],
+  ['sweetCorn',-1071,854,222], ['orchardApple',1172,1019,204],
+];
+function garden(p:Layer,time:number) {
+  p.layer('horizon',1,.22);
+  p.layer('meadow',1,.062);
+  const {dx,dy,scale,bottom}=p.view;
+  const ox=(375-dx)/scale*.062,oy=(((bottom-10)/2-dy)/scale-550)*.062;
+  for(const [key,x,y,w] of grove){
+    const h=p.height(key,w), sway=Math.sin(time*1.9+x*.019);
+    const angle=.015*sway+.011*Math.sin(time*2.5+y*.06);
+    p.image('shadow',x+ox+6,y+oy-5,w*1.05,w*.35,0,false,.68);
+    p.image(key,x+ox+angle*h*.43,y+oy-h*.47,w,h,angle,x<0);
+  }
+  // Small visitors share the orchard's camera motion, including on expansion.
+  for (const side of [-1, 1]) {
+    const { dx: hop, lift, frame, flip } = forage(time + (side < 0 ? .6 : 2.7));
+    const x = ox + (side < 0 ? -186 : 295) + hop, y = oy + (side < 0 ? -246 : -203);
+    const [sx, sy] = screen(p.view, x, y - lift);
+    const size = 53 * scale;
+    if (!visible(p.view, sx, sy, size * 1.4, size * 2)) continue;
+    p.image('shadow', x, y, 54, 17, 0, false, .55 - lift * .017);
+    sparrow(p.paint, sx, sy, size, frame, flip);
+  }
+}
+
+// The first visit can precede unlocking the corn field. The planning desk is
+// scenery only, and is cleared before the actual machine hit target appears.
+function workSpot(scene:Scenery) {
+  if(!scene.factory.state.open[0])return {x:151,y:486,size:153};
+  const t=scene.view.stage===3 ? ease(scene.view.expansion?.progress??1) : 0;
+  return {x:mix(275,-64,t),y:mix(264,893,t),size:116};
+}
+
+// Both clocks keep the same time on an expansion. The late tower is viewed
+// obliquely, so project the tips onto its painted dial before rotating the hands.
+function clockHands(p: Layer, x: number, y: number, time: number, alpha: number, tower = false) {
+  const hand = (a: number, length: number, height: number) => {
+    const c = Math.cos(a), s = Math.sin(a);
+    const u = tower ? .882 * c + .035 * s : c, v = tower ? .132 * c + s : s;
+    // The brass hub lies 17 pixels along a 158-pixel needle.
+    const radius = length * (0.5 - 17 / 158);
+    p.image('clockHand', x + u * radius, y + v * radius,
+      length * Math.hypot(u, v), height, Math.atan2(v, u), false, alpha);
+  };
+  const minutes = 8 + time * 1.2;
+  hand(tau * ((10 + minutes / 60) / 12 - .25), tower ? 42 : 23, tower ? 14 : 7.5);
+  hand(tau * (minutes / 60 - .25), tower ? 56 : 30, tower ? 12 : 6.9);
+}
+
+function furnishings(p:Layer,scene:Scenery) {
+  const {time,view,factory}=scene;
+  const {stage,expansion}=view;
+  const alpha=expansion ? ease((expansion.progress-.36)/.44) : 1;
+  const opening=!factory.state.open[0];
+  if(stage!==3){
+    const [x,y]=outlines[stage][0];
+    const cy=y-(stage===0?239:257);
+    p.image('hallClock',x,cy,101,106,0,false,alpha);
+    clockHands(p, x, cy, time, alpha);
+    const shine=Math.max(0,Math.cos(time*1.17))**7;
+    if(shine>.04)p.image('glint',x+28,y-(stage===0?264:282),34*shine,34*shine,0,false,alpha);
+  }
+  if(stage===0 || stage===1){
+    const x=stage===0?-738:-872,y=stage===0?556:607;
+    shadow(p,x,y,89);
+    p.image('plant',x,y-52,95);
+    const u=stage===0?470:878;
+    const v=stage===0?400:574;
+    shadow(p,u,v,112);
+    p.image('crate',u,v-48,112);
+  }
+  if(stage===0 || stage===2) {
+    const x=stage===0?-465:-951, y=stage===0?193:236;
+    shadow(p,x,y,58);
+    p.image('lamp',x,y-71,58);
+    p.image('warmth',x,y-111,110,110,0,false,.18+.11*Math.sin(2.2*time));
+  }
+  if(opening && !scene.stations.some(s=>s.id===0)) {
+    shadow(p,-66,454,256);
+    p.image('draftingBoard',-66,350,332);
+    const gleam=Math.max(0,Math.sin(time*2.22))**4;
+    if(gleam>.02)p.image('glint',-147,292,36*gleam);
+    shadow(p,-332,551,126);
+    p.image('delivery',-337,490,162);
+  }
+}
+
+// The mechanic keeps the same boot anchor in all eight poses. The arm reaches
+// a separate toolbox and the glint appears only at the bottom of the stroke.
+function mechanic(p:Layer,scene:Scenery,{x,y,size}:ReturnType<typeof workSpot>) {
+  const {time,motion}=scene;
+  const opening=!scene.factory.state.open[0];
+  const age=motion.serviceAge;
+  const cycle=(time+1.1)%6.8;
+  const working=cycle>2 && cycle<3.96;
+  const step=(cycle-2)%.98;
+  const cheer=age>=0 && age<1.23;
+  const frame=cheer ? (age<.24?2:age<.92?3:1) :
+    working ? (step<.28?4:step<.40?5:step<.65?6:step<.82?7:0) :
+    cycle<.13||cycle>5.54 && cycle<5.67 ? 1 : cycle>4.84 && cycle<5.46 && opening ? 2 : 0;
+  const jump=cheer?Math.sin(Math.PI*clamp01((age-.2)/.5))*size*.18:0;
+  const hit=frame===6?Math.sin(Math.PI*(step-.40)/.25):0;
+  const bob=Math.sin(time*4)*1.25;
+  const lift=jump-hit*3+bob;
+  const boxX=x-size*.51, boxY=y-size*.076;
+  shadow(p,boxX,boxY,size*.39);
+  p.image('tools',boxX,boxY-size*.146,size*.32,size*.355,hit*.055);
+  p.image('shadow',x+3,y,size*.84-jump*.57,size*.22);
+  p.image('tech'+frame,x,y-size*.472-lift,size*224/185,size);
+  if(hit>.05)p.image('glint',boxX+size*.125,boxY-size*.27,4+hit*size*.18);
+  // One bead leaves the ear on the second downstroke, then falls clear
+  // of the returning wrench. It follows the same camera as the mechanic.
+  if(!cheer && cycle>3.39 && cycle<3.88){
+    const t=(cycle-3.39)/.49;
+    const [px,py]=screen(p.view,x+size*(.33+.22*t),y-size*(.66+.5*t-.93*t*t));
+    const d=size*p.view.scale*.183*Math.sin(Math.PI*t);
+    if (d>.5 && visible(p.view,px,py,d,d)) p.paint.image('uiDrop',px,py,d,d,1-t*t,-.89+.78*t);
+  }
+  if(cheer && age>.22 && age<.91) {
+    const q=(age-.22)/.69;
+    for(const sign of [-1,1]){
+      const w=8+Math.sin(q*Math.PI)*21;
+      p.image('glint',x+sign*(38+37*q),y-size*(.89+.42*q),w,w,sign*q,false,1-q*q);
+    }
+  }
+}
+
 function opening(p:Layer,x:number,y:number,time:number) {
   cast(p,'popper',x-49,y+170,180,180,82);
   shadow(p,x-204,y+137,203);
@@ -576,19 +762,21 @@ function equipment(p:Layer,scene:Scenery,b:Body,bodies:(Body|undefined)[],opacit
 // The tower's feet sit on the inner floor. Keep the wheel, exhaust and
 // shadow attached to that pivot during the last expansion and while zooming.
 function powerTower(p:Layer,time:number,alpha:number) {
-  const y=ringCenter-22;
-  const rise=42*(1-alpha);
-  p.image('powerTower',0,y-145+rise,400,440,0,false,alpha);
+  const y = ringCenter - 167 + 42 * (1 - alpha);
+  p.image('powerTower', 0, y, 400, 440, 0, false, alpha);
+  clockHands(p, -61, y - 32, time, alpha, true);
   // Each frame is projected onto the sloping front wall. Rotating a flat
   // sprite would also rotate its apparent tilt and make the axle wobble.
-  const [px,py]=screen(p.view,-63,y-91+rise), size=74*p.view.scale;
+  const [px,py]=screen(p.view,-56,y+79), size=64*p.view.scale;
   if(visible(p.view,px,py,size,size)) {
     const key='works/towerWheel', [,,width,cell]=p.paint.entry(key).rect;
     const frame=Math.floor(time*12)%(width/cell);
     p.paint.image(key,px,py,size,size,alpha,0,false,undefined,[frame*cell,0,cell,cell]);
   }
-  steam(p,123,y-263+rise,time*.59,alpha);
-  steam(p,-126,y-260+rise,time*.68+.44,alpha);
+  steam(p, 113, y - 103, time * .59, alpha);
+  steam(p, -114, y - 117, time * .68 + .44, alpha);
+  const glint = Math.max(0, Math.cos(time * 1.54)) ** 10;
+  if (glint > .04) p.image('glint', 40, y - 187, 55 * glint, 55 * glint, 0, false, alpha);
 }
 
 // Sunlight is attached to the panes, including when the camera moves.
@@ -613,10 +801,10 @@ function windowLight(p:Layer,stage:number) {
 export function drawWorkshop(paint:Drawing,scene:Scenery) {
   const {view,stations,time,factory}=scene;
   const p=new Layer(paint,view);
-  p.layer('horizon',1,.22);
-  p.layer('meadow',1,.062);
+  garden(p,time);
   const {stage}=factory.state;
-  hall(p,stage,'ground');
+  hall(p,stage,'ground',scene);
+  furnishings(p,scene);
   const tower=stage===3 ? ease(((view.expansion?.progress??1)-.34)/.48) : 0;
   const bodies:(Body|undefined)[]=[];
   for(const st of stations)
@@ -636,16 +824,23 @@ export function drawWorkshop(paint:Drawing,scene:Scenery) {
   });
   const {ramps,front,overRollers,opacity}=tracks(p,scene,bodies);
   if(tower>0)powerTower(p,time,tower);
+  let crewDrawn=false;
+  const spot=workSpot(scene);
   for(const {id,x,y,pending} of stations) {
+    if(!crewDrawn && y>spot.y){
+      mechanic(p,scene,spot);
+      crewDrawn=true;
+    }
     if(id>=18)warehouse(p,scene,id,false);
     else if(pending && id===0)opening(p,x,y,time);
     else if(visible(view,...screen(view,x,y),316*view.scale,480*view.scale))
       equipment(p,scene,bodies[id]!,bodies,opacity,ramps[id]);
   }
+  if(!crewDrawn)mechanic(p,scene,spot);
   // Draw the queue above its entry rollers, including after it stops.
   for(const [id,rank,x,y,size] of overRollers)food(p,id,rank,x,y,size);
   for(const draw of front)draw();
   windowLight(p,stage);
-  hall(p,stage,'front');
+  hall(p,stage,'front',scene);
   paint.image('works/vignette',375,(view.bottom+94)/2,750,view.bottom-94);
 }

@@ -131,3 +131,31 @@ test('stopping a chest cancels its incoming food and retrieval has no dispenser 
     equal(opened.lever, undefined);
     equal(opened.incoming, undefined);
 });
+
+test('discard reverses from the live pose, lands once, and never animates another identical piece', () => {
+    for (const cell of [0, 6, center, 62]) {
+        const m = new BoardMotion();
+        m.discard(goods, cell, 0, 252);
+        const before = m.sample(goods, .09)!;
+        ok(before.transfer && before.sx < 1);
+        equal(m.sample({ ...goods }, .09), undefined);
+        m.discard(goods, cell, .09, 252, true);
+        for (const key of ['x', 'y', 'sx', 'sy', 'lift'] as const) equal(m.sample(goods, .09)![key], before[key]);
+        const back = m.sample(goods, .132)!;
+        m.discard(goods, cell, .132, 252);
+        equal(m.sample(goods, .132)!.x, back.x);
+        equal(m.sample(goods, .132)!.y, back.y);
+        m.advance(.6);
+        ok(!m.playing);
+        m.discard(goods, cell, .8, 252, true);
+        const leaving = m.sample(goods, .8)!;
+        equal(leaving.x, 606);
+        equal(leaving.y, 252);
+        ok(leaving.sx < .25);
+        const home = m.sample(goods, 1.4)!;
+        equal(home.x, cx(cell));
+        equal(home.y, cy(cell));
+        m.advance(1.4);
+        ok(!m.playing);
+    }
+});

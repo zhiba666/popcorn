@@ -441,6 +441,48 @@ test('ordinary merges scatter crumbs, consecutive merges add glints, a pause res
     deepStrictEqual(s.sounds, [['combine', 0], ['combine', 1], ['combine', 0]]);
 });
 
+test('rice crumbs, wheat and crown follow the result and vanish when another drag starts', () => {
+    for (const [product, level] of [[6, 1], [0, 7], [0, 9], [5, 11], [11, 11]]) {
+        const s = new Screen(Game.preset('complete'));
+        const b = s.play.game.board;
+        for (const i of [16, 17]) b[i] = { kind: 'goods', product, level };
+        const images: { key: string; x: number; y: number; w: number; h: number; flip?: boolean }[] = [];
+        (s as Paint).image = (key, x, y, w, h, alpha = 1, angle, flip) => {
+            if (alpha > 0 && ['cracker', 'ricePuff', 'laurel', 'diadem'].includes(key))
+                images.push({ key, x, y, w, h, flip });
+        };
+        const count = (id: string) => images.filter(a => a.key === id).length;
+        s.hover(16, 17);
+        equal(images.length, 0);
+        s.play.up(cx(17), cy(17));
+        s.draw(.05);
+        equal(images.length, 0);
+        s.draw(.12);
+        equal(count('cracker') > 0, product >= 6);
+        equal(count('ricePuff') > 0, product >= 6);
+        equal(s.artAt.some(a => a.sheet === 'effects' && a.index === fx.crumb), product < 6);
+        equal(count('diadem'), 0);
+        images.length = 0;
+        s.draw(.21);
+        equal(count('diadem'), level === 11 ? 1 : 0);
+        equal(count('laurel'), level >= 9 ? 2 : 0);
+        for (const a of images) {
+            if (a.key === 'laurel') equal(a.flip, a.x > cx(17));
+            if (a.key === 'diadem') {
+                equal(a.x, cx(17));
+                ok(a.y < cy(17) && a.y > cy(17) - halfTile);
+            }
+        }
+        images.length = 0;
+        s.hover(17, 16);
+        equal(images.length, 0);
+        s.play.cancel();
+        s.draw(.03);
+        equal(images.length, 0);
+        equal(b[17]?.level, level + 1);
+    }
+});
+
 test('one useful piece sends one trail to the first matching customer and surplus pieces do not replay it', () => {
     const g = board(2, 16, 17, 18, 23);
     const s = new Screen(g);

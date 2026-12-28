@@ -2,7 +2,7 @@ import { customerCodes, warehouseCapacity } from '../Config';
 import type { Item } from '../Config';
 import { boardGoodsSize, fx, goodsArt, machineArt, productInk, productTint } from '../Paint';
 import type { Paint } from '../Paint';
-import { finish, icon, ivory } from '../Ui';
+import { enamel, finish, icon, ivory } from '../Ui';
 import { customerPin } from './BoardFeedback';
 import type { BoardFeedback } from './BoardFeedback';
 import type { Pose } from './BoardMotion';
@@ -22,15 +22,18 @@ export function isFacility(item?: Item | null) {
 }
 
 function counter(p: Paint, x: number, y: number, sx: number, sy: number,
-                 value: number, total: number, accent?: string) {
+                 value: number, total: number, accent?: 'ruby' | 'jade') {
     const scale = (sx + sy) / 2, plate = y + 29 * sy;
     const width = total < 10 ? 74 : 80;
     p.art('stockPlate', 0, x, plate, width * scale, 27 * scale);
-    if (accent) p.box(x - (width / 2 - 11) * scale, plate - 9 * sy, (width - 22) * scale, 18 * sy, 6 * scale, accent);
+    if (accent && p.image) enamel(p, accent, x, plate, (width - 14) * scale, 24 * sy, 1, 8 * scale);
+    else if (accent) p.box(x - (width / 2 - 11) * scale, plate - 9 * sy, (width - 22) * scale,
+        18 * sy, 6 * scale, accent === 'ruby' ? '#ac3920' : '#087564');
     const digits = value + '/' + total, step = total < 10 ? 14 : 11;
     for (let i = 0; i < digits.length; i++) {
         const dx = x + (i - (digits.length - 1) / 2) * step * scale;
-        if (digits[i] === '/')
+        if (digits[i] === '/' && p.image) p.image('stockSlash', dx, plate, 10 * sx, 17 * sy);
+        else if (digits[i] === '/')
             p.path?.([[dx - 3 * sx, plate + 7 * sy], [dx + 3 * sx, plate - 7 * sy]], '#fffae0', 3.8 * scale);
         else p.art('stockDigits', Number(digits[i]), dx, plate, (step + 2) * scale, 18 * sy);
     }
@@ -48,7 +51,7 @@ function warehouseArt(p: Paint, { x, y, sx, sy, incoming }: Pose,
         p.art('effects', fx.mint, x, y - 15 * sy, 98, 65, pulse);
         goodsArt(p, item.product, item.level, incoming.x, incoming.y, size);
     }
-    counter(p, x, y, sx, sy, count, capacity, full ? '#ac3920' : receiving ? '#087564' : undefined);
+    counter(p, x, y, sx, sy, count, capacity, full ? 'ruby' : receiving ? 'jade' : undefined);
 }
 
 // Pivot and resting knob centres in the 256 px dispenser frames, in product order.
@@ -60,7 +63,7 @@ const levers = [
 ];
 
 function dispenser(p: Paint, id: number, x: number, y: number, w: number, h: number, pull = 0) {
-    if (pull < .01 || !p.mask || !p.path) return machineArt(p, id, x, y, w, h);
+    if (pull < .01 || !p.mask || !p.image) return machineArt(p, id, x, y, w, h);
     const [ax, ay, kx, ky] = levers[id];
     const u = (px: number) => x + (px - 128) * w / 256;
     const v = (py: number) => y + (py - 128) * h / 256;
@@ -74,8 +77,10 @@ function dispenser(p: Paint, id: number, x: number, y: number, w: number, h: num
     const radius = Math.hypot(ay - ky, (kx - ax) / .68);
     const tipX = u(ax + radius * .68 * Math.cos(angle)), tipY = v(ay - radius * Math.sin(angle));
     const s = (w + h) / 512;
-    for (const [width, color] of [[15, '#692e0c'], [10, '#e69720'], [4, '#fff298']] as const)
-        p.path([[u(ax - 4), v(ay)], [u(ax), v(ay)], [tipX, tipY]], color, width * s);
+    const pivotX = u(ax), pivotY = v(ay), dx = tipX - pivotX, dy = tipY - pivotY;
+    p.image('leverArm', pivotX + dx / 2, pivotY + dy / 2, 15 * s, Math.hypot(dx, dy) + 6 * s,
+        1, Math.atan2(-dx, dy));
+    p.image('hub', pivotX, pivotY, 21 * s, 21 * s);
     p.art('effects', fx.knob, tipX, tipY, 35 * s);
 }
 
@@ -83,21 +88,10 @@ function switchButton(p: Paint, x: number, y: number, s: number, turn = 0, down 
     const pulse = Math.sin(Math.PI * turn);
     s *= down ? .85 : 1 + .09 * pulse;
     y += down ? 2 : 0;
-    const disk = (r: number, dy: number, color: string) =>
-        p.box(x - r * s, y + (dy - r) * s, 2 * r * s, 2 * r * s, r * s, color);
-    disk(18, 0, '#633316');
-    disk(17, 0, '#e49b33');
-    disk(16.5, -.8, '#fff1b2');
-    disk(15, -.5, '#064b42');
-    disk(14, -1.5, down ? '#075045' : '#087965');
-    if (!p.path) return p.text('⇄', x, y - s, 22 * s, ivory, true);
-    // The switch is only 18 px wide on a phone. Use solid arrowheads and broad stems.
-    // A half turn exchanges the two identical arrows. Leave the brass bezel upright.
-    const angle = Math.PI * turn * turn * (3 - 2 * turn);
-    const a = Math.cos(angle) * s, b = Math.sin(angle) * s;
-    const arrow = [[-9, -7], [3, -7], [3, -11], [12, -4.5], [3, 1], [3, -2], [-9, -2]];
-    for (const sign of [-1, 1])
-        p.path(arrow.map(([u, v]) => [x + sign * (u * a - v * b), y - s + sign * (u * b + v * a)]), '#fffbe9', 0);
+    if (!p.image) return p.text('⇄', x, y - s, 22 * s, ivory, true);
+    // The pressed icon is physically smaller. Reset its painted highlight at rest.
+    const angle = -.39 * Math.sin(2 * Math.PI * turn) * (1 - turn);
+    p.image('uiSwap', x, y, 38 * s, 38 * s, 1, angle);
 }
 
 export function drawPiece({ p, time, products, feedback, warehouseCount, warehouseReceiving,
@@ -118,7 +112,8 @@ export function drawPiece({ p, time, products, feedback, warehouseCount, warehou
     }
     if (isFacility(item)) {
         const id = item.product;
-        if (at.blocked) {
+        if (at.blocked && p.image) p.image('rimRuby', x, y, 95 * sx, 96 * sy, at.blocked);
+        else if (at.blocked) {
             const red = Math.round(145 * at.blocked).toString(16).padStart(2, '0');
             p.box(x - 42, y - 43, 84, 86, 14, '#ed4625' + red);
         }
@@ -158,8 +153,11 @@ export function drawPiece({ p, time, products, feedback, warehouseCount, warehou
 export function drawBadge({ p, time }: PieceView, item: Item, x: number, y: number, order?: string, unlock = false) {
     if (isFacility(item)) return;
     if (item.kind === 'seal') {
-        if (unlock) icon(p, 3, x - 27, y + 24 - 7 * Math.abs(Math.sin(time * 6)), 42);
-        else icon(p, 3, x - 33, y + 33, 28);
+        const dx = x - (unlock ? 27 : 33), dy = y + (unlock ? 24 - 7 * Math.abs(Math.sin(time * 6)) : 33);
+        const w = unlock ? 38 : 25;
+        if (p.image) p.image(unlock ? 'lockOpen' : 'lockGold', dx, dy, w, w * 1.15, 1,
+            unlock ? Math.sin(time * 7) * .12 : 0);
+        else icon(p, 3, dx, dy, unlock ? 42 : 28);
     }
     if (order) customerPin(p, x - 33, y - 33, customerCodes.indexOf(order[0]));
 }

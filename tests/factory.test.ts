@@ -217,7 +217,7 @@ test('all twelve origins use their actual distance, belt velocity and own packin
         near(s.lanes[series][0].distance, port);
         const speed = f.rate(belt), period = f.rate(pack);
         f.advance(port / speed / 2);
-        ok(f.apply(belt, 'speed'));
+        s.units[belt].speed = 1;
         near(s.lanes[series][0].distance, port / 2);
         equal(f.rate(pack), period);
         f.advance(port / f.rate(belt) / 2);
@@ -225,7 +225,7 @@ test('all twelve origins use their actual distance, belt velocity and own packin
         equal(s.lanes[series].length, 0);
         f.advance(period * .75);
         equal(f.totalStock, 0);
-        ok(f.apply(pack, 'speed'));
+        s.units[pack].speed = 1;
         near(s.units[pack].job!.progress, .75);
         f.advance(f.rate(pack) * .25);
         equal(s.stock[id][0], 1);
@@ -233,31 +233,30 @@ test('all twelve origins use their actual distance, belt velocity and own packin
     }
 });
 
-test('speed preserves work, clicks finish at most one current item, belts have no click upgrade', () => {
-    const f = prepared(3, 0, 2, 13), s = f.state;
-    equal(f.cost(2, 'speed'), 100);
-    equal(f.cost(2, 'click'), 100);
+test('free taps finish at most one item and preserve old motor and tap levels across saves', () => {
+    let f = prepared(3, 0, 2, 13), s = f.state;
     equal(f.rate(2), 5);
-    ok(f.cost(13, 'speed') > f.cost(2, 'speed'));
-    ok(!f.boost(2) && !f.boost(14) && !f.boost(16));
-    ok(!f.apply(16, 'click'));
-    equal(f.cost(16, 'click'), Infinity);
+    for (const id of [-1, 1, 2, 3, 14, 16, 18, Infinity, NaN, .5]) ok(!f.boost(id));
+    for (const id of [-1, 0, 1, 3, 14, 16, 18, Infinity, NaN, 2.5]) ok(!f.canFill(id));
+    equal(f.clickRate(16), 0);
+    ok(f.canFill(2) && f.canFill(13));
     ok(s.units[0].job && f.fill(2, 2));
     for (let i = 0; i < 10; ++i) ok(f.boost(0));
     equal(s.supplies[8], 999);
     equal(s.units[0].job?.progress, 0);
     equal(f.clickRate(2), .1);
     f.advance(4.5);
-    ok(f.apply(2, 'speed'));
+    s.units[2].speed = 1;
+    s.units[2].click = maxClick;
+    f = new Factory(s);
+    s = f.state;
+    equal(f.rate(2), 4);
     near(s.units[2].job!.progress, .9);
-    for (let i = 0; i < maxClick; ++i) ok(f.apply(2, 'click'));
     equal(f.clickRate(2), .5);
-    equal(f.cost(2, 'click'), Infinity);
-    ok(!f.apply(2, 'click') && f.boost(2));
+    ok(f.boost(2));
     equal(s.units[2].job?.progress, 0);
     equal(s.lanes[0].length, 1);
-    for (let i = 1; i < maxSpeed; ++i) ok(f.apply(2, 'speed'));
-    ok(!f.apply(2, 'speed'));
+    s.units[2].speed = maxSpeed;
     f.advance(30);
     equal(f.totalStock, 2);
     ok(f.fill(2, 1));
@@ -272,7 +271,7 @@ function flood(stage: number) {
     const f = prepared(stage);
     for (let id = 2; id < 14; ++id) {
         if (!f.build(id)) continue;
-        for (let n = 0; n < maxSpeed; ++n) ok(f.apply(id, 'speed'));
+        f.state.units[id].speed = maxSpeed;
         ok(f.fill(id, capacity));
     }
     return f;
@@ -315,7 +314,7 @@ test('full exits stop producers, opposite ports and upstream traffic all get tur
 
 test('expansion keeps per-origin progress, packing work, genes and paid motor levels', () => {
     const f = prepared(2, 2, 8), s = f.state;
-    ok(f.apply(2, 'speed') && f.apply(15, 'click') && f.apply(16, 'speed'));
+    s.units[2].speed = s.units[15].click = s.units[16].speed = 1;
     s.genes[0] = 4;
     ok(f.fill(8, 1));
     f.advance(f.rate(8) + lineLayout(2, 1).ports[0] / f.rate(17));
@@ -325,12 +324,12 @@ test('expansion keeps per-origin progress, packing work, genes and paid motor le
     f.advance(.5);
     const before = JSON.stringify(s.units);
     const ratio = s.lanes[0][0].distance / lineLayout(2, 0).ports[0];
-    const cost = f.cost(2, 'speed');
+    const speed = f.rate(2);
     equal(s.units[15].job?.rank, 1);
     f.expand(3);
     equal(JSON.stringify(s.units), before);
     near(s.lanes[0][0].distance / lineLayout(3, 0).ports[0], ratio);
-    equal(f.cost(2, 'speed'), cost);
+    equal(f.rate(2), speed);
     const restored = new Factory(s);
     restored.advance(1000);
     equal(restored.state.genes[0], 4);
@@ -340,7 +339,7 @@ test('expansion keeps per-origin progress, packing work, genes and paid motor le
 
 test('a shortened route can requeue upstream without overlapping or losing cargo', () => {
     const f = prepared(2, 6);
-    for (let i = 0; i < maxSpeed; ++i) ok(f.apply(6, 'speed'));
+    f.state.units[6].speed = maxSpeed;
     ok(f.fill(6, capacity));
     f.advance(70);
     const n = f.state.lanes[0].length;
@@ -391,6 +390,11 @@ test('invalid saves cannot introduce unpaid jobs, mixed series or overlapping pa
     const f = flood(3);
     f.advance(30);
     const altered = () => new Factory(f.state).state;
+    for (const [id, speed, click] of [[2, maxSpeed + 1, 0], [2, 0, maxClick + 1], [16, 0, 1]]) {
+        const legacy = altered();
+        Object.assign(legacy.units[id], { speed, click });
+        throws(() => new Factory(legacy));
+    }
     const excess = altered();
     excess.units[2].queued = capacity;
     throws(() => new Factory(excess));

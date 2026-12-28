@@ -5,6 +5,25 @@ import { grids as bundles, inlineArt, type ArtName } from '../../cocos/assets/sc
 import { texturePages, type SkinAtlas } from '../../cocos/assets/scripts/Decor';
 import { atlas } from '../../cocos/assets/scripts/Paint';
 
+// A crop may be wholly inside its parent (a hopper rim, truck rail, or
+// one plant in a strip). Partial intersections mix unrelated painted pixels.
+export function checkPacking(frames: SkinAtlas) {
+    const pages = new Map<string, [string, number[]][]>();
+    for (const [name, { page, rect }] of Object.entries(frames)) {
+        const [x, y, w, h] = rect;
+        let entries = pages.get(page);
+        if (!entries) pages.set(page, entries = []);
+        for (const [other, [l, t, width, height]] of entries) {
+            const dx = Math.min(x + w, l + width) - Math.max(x, l);
+            const dy = Math.min(y + h, t + height) - Math.max(y, t);
+            if (dx <= 0 || dy <= 0) continue;
+            if (dx * dy !== Math.min(w * h, width * height))
+                throw Error(`Overlapping frames on ${page}: ${name} and ${other} (${dx}x${dy})`);
+        }
+        entries.push([name, rect]);
+    }
+}
+
 export async function loadTextures() {
     const images: Record<string, Image> = {};
     const index: SkinAtlas = {}, frames: SkinAtlas = {};
@@ -39,7 +58,10 @@ export async function loadTextures() {
         if (!image || !(x >= 0 && y >= 0 && w > 0 && h > 0 && x + w <= image.width && y + h <= image.height))
             throw Error('Invalid frame: ' + id + ' in ' + page);
     }
-    return { images, index, grids, frames };
+    checkPacking(frames);
+    const counts = { sprites: 0, labels: 0, clips: 0, masks: 0, backgrounds: 0, dimmers: 0,
+        boxes: {} as Record<string, number>, paths: {} as Record<string, number> };
+    return { images, index, grids, frames, counts };
 }
 
 export type Textures = Awaited<ReturnType<typeof loadTextures>>;

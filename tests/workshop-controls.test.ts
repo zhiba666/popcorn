@@ -6,6 +6,7 @@ import { maxSpeed } from '../cocos/assets/scripts/workshop/Factory';
 import { controlsAt, expansionSeconds, screen, stations, storePlacement } from '../cocos/assets/scripts/workshop/FactoryMap';
 import { FactoryRoom } from '../cocos/assets/scripts/workshop/FactoryRoom';
 import { PackingFeedback } from '../cocos/assets/scripts/workshop/PackingFeedback';
+import { WorkshopMotion } from '../cocos/assets/scripts/workshop/WorkshopMotion';
 import { recorder } from './cocosDrawing';
 import { benchKey, benchTurn, machineModel } from '../cocos/assets/scripts/workshop/WorkshopLayout';
 
@@ -39,6 +40,58 @@ test('panning separates the orchard from the factory while equipment and gauges 
     const [far,near,roomX,benchX,motorX]=draw().map((x,i)=>x-before[i]);
     ok(0<far && far<near && near<roomX);
     for(const dx of [roomX,benchX,motorX])ok(Math.abs(dx-12)<.001);
+});
+
+test('steam follows productive work across frame rates and falls when the outlet blocks', () => {
+    const g = Game.preset('complete'), f = g.factory;
+    const coarse = new WorkshopMotion(), fine = new WorkshopMotion();
+    for (let i = 0; i < 16; ++i) f.state.units[i].job = undefined;
+    coarse.advance(f, .3, 1);
+    fine.advance(f, .3, 1);
+    equal(coarse.boilerPressure, 0);
+    for (let i = 2; i < 14; ++i) f.state.units[i].job = { id: i, rank: 1, progress: .22 };
+    coarse.advance(f, 1, 1);
+    for (let j = 0; j < 60; ++j) fine.advance(f, 1 / 60, 1);
+    ok(Math.abs(coarse.steamPhase - fine.steamPhase) < 1e-10);
+    ok(Math.abs(coarse.boilerPressure - fine.boilerPressure) < 1e-10);
+    const high = coarse.boilerPressure;
+    ok(high > .72 && high < Math.sqrt(12 / 16));
+    for (let i = 2; i < 14; ++i) f.state.units[i].job!.progress = 1;
+    coarse.advance(f, .25, 1);
+    ok(coarse.boilerPressure > high * .6 && coarse.boilerPressure < high);
+    coarse.advance(f, 8, 1);
+    ok(coarse.boilerPressure < .001);
+    fine.clear();
+    equal(fine.boilerPressure, 0);
+    equal(fine.steamPhase, 0);
+});
+
+test('a zoomed roof exposes every flue and keeps the boiler needle pinned to the bezel', () => {
+    const g = Game.preset('complete'), room = new FactoryRoom(), art = recorder();
+    const render = (bottom: number) => {
+        art.clear();
+        room.draw(art.p, g, 0, bottom, new PackingFeedback(), {hit(){}, construct(){}, feedback(){}});
+    };
+    const at = (key: string) => art.sprites.filter(s => s.sprite === 'works/' + key);
+    for (const bottom of [1211, 1677]) {
+        for (const x of [-630, 0, 633]) {
+            const camera = room.camera;
+            const view = camera.view(bottom, 3);
+            camera.zoomAt(bottom, 1.6 / view.scale, screen(view, x, -245), [375, 532]);
+            camera.pan(0, 6000, bottom);
+            render(bottom);
+            const parts = at(x < 0 ? 'flueLip' : x ? 'pressureDial' : 'skyPop');
+            equal(parts.length, x < 0 ? 3 : 1);
+            for (const s of parts) {
+                ok(s.y - s.width / 2 >= view.top && s.y + s.width / 2 < bottom);
+                ok(s.x - s.width / 2 >= 0 && s.x + s.width / 2 < 750);
+            }
+            if (x > 0) {
+                const hand = at('pressureHand')[0], dial = parts[0];
+                ok(Math.abs(Math.hypot(hand.x - dial.x, hand.y - dial.y) - hand.width * .37 / .29) < 1e-5);
+            }
+        }
+    }
 });
 
 function machineTargets(game: Game, room: FactoryRoom) {

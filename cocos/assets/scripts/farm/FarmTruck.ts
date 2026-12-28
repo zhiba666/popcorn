@@ -12,6 +12,10 @@ export const truckArt: SkinAtlas = {
     truckRail: { page, rect: [276, 126, 288, 26] },
 };
 
+for (let i = 0; i < 4; ++i) {
+    truckArt['driver' + i] = { page: 'farm-controls', rect: [419 + i % 2 * 91, 1419 + (i >> 1) * 98, 82, 90] };
+}
+
 const leave = .26, turnaround = .65, route = layout.truck.x + 520;
 export const tripDuration = 1.65;
 
@@ -29,29 +33,60 @@ function dust(p: Brush, x: number, y: number, distance: number, outbound: boolea
     }
 }
 
-export function truck(p: Brush, x: number, y: number, load: readonly number[], phase: number, paidAge: number) {
+export type Parcel = { area: number; at: number; byHand: boolean };
+export const loadingArc = .37;
+
+export function truck(p: Brush, x: number, y: number, load: readonly Parcel[], phase: number, paidAge: number, clock: number) {
     // The empty truck reverses into the same bay after leaving the western camera margin.
     const outbound = phase < turnaround;
     const u = outbound ? Math.max(0, phase - leave) / (turnaround - leave) : (1 - phase) / (1 - turnaround);
     const distance = route * u * u;
     const cx = x - distance, axle = y + 31;
-    const suspension = paidAge < .25 ? 4 * Math.sin(paidAge * 42) * Math.exp(-paidAge * 12) : 0;
+    const strike = paidAge - loadingArc;
+    const suspension = strike >= 0 && strike < .28 ? 6 * Math.sin(strike * 42) * Math.exp(-strike * 12) : 0;
     const bodyY = axle - 50 + suspension;
     sprite(p, shadow, cx, axle + 21, 302, 42, .72);
     if (distance > 0) dust(p, cx, axle + 22, distance, outbound);
     sprite(p, 'truckBody', cx, bodyY, 288, 114);
+    // Turn towards the bay for each sack, then check the road before
+    // the wheels start rolling. The driver's paws stay on the window lip.
+    const driving = phase >= leave - .042;
+    const wave = !driving && paidAge > .055 && paidAge < .38;
+    const blink = paidAge < .055 || clock % 4.75 > 4.6;
+    const pose = driving ? 3 : wave ? 2 : blink ? 1 : 0;
+    const h = (driving ? 28 : wave ? 31 : 29) + .6 * Math.sin(clock * 3.1);
+    sprite(p, 'driver' + pose, cx - (outbound ? 45 : 43), bodyY - 4 - h / 2,
+        wave ? 29 : 27, h, 1, wave ? .065 * Math.sin(paidAge * 29) : 0, !outbound);
+    if (wave) {
+        const t = (paidAge - .055) / .325, d = Math.sin(t * Math.PI) * 18;
+        sprite(p, 'farm37', cx - 29, bodyY - 19 - t * 14, d, d, 1, t);
+    }
     const rotation = distance ? -distance / 22 : 0;
     sprite(p, 'truckWheel', cx - 86.5, axle, 45, 45, 1, rotation);
     sprite(p, 'truckWheel', cx + 95, axle, 45, 45, 1, rotation);
     if (!outbound || !load.length) return;
 
-    // Only the newest paid item pops onto the bed. Dispatch never changes stock.
-    const width = load.length === 1 ? 74 : 57;
+    // The player lifts from the left stack. The hired loader pitches from
+    // the right paw, outside the stock sign. All sacks land before departure.
     for (let i = 0; i < load.length; i++) {
-        const u = i === load.length - 1 ? Math.min(1, paidAge / .18) : 1;
+        const { area, at, byHand } = load[i], age = clock - at;
+        const u = Math.min(1, age / loadingArc), arc = u * (1 - u) * 4;
+        const settle = Math.min(1, Math.max(0, age - loadingArc) / .12);
+        const width = load.length === 1 ? 74 : 57;
         const offset = load.length === 1 || i === 2 ? 64 : i === 0 ? 33 : 95;
-        const cy = bodyY + 5 - width * .43 - (i === 2 ? 45 : 0);
-        packet(p, load[i], cx + offset, cy - 4 * u * (1 - u) * 30, width * (.76 + .24 * u));
+        const tx = cx + offset, ty = bodyY + 5 - width * .43 - (i === 2 ? 45 : 0);
+        const sx = x + layout.dispatch.x - layout.truck.x + (byHand ? -203 : 150);
+        const sy = y + layout.dispatch.y - layout.truck.y - (byHand ? 40 : 105);
+        const drift = byHand ? -1 : 1;
+        const travel = u * u * (3 - 2 * u);
+        const px = sx + (tx - sx) * travel + drift * (byHand ? 30 : 44) * arc;
+        const py = sy + (ty - sy) * u - (byHand ? 241 : 151) * arc - 7 * Math.sin(Math.PI * settle);
+        const w = width + ((byHand ? 72 : 38) - width) * (1 - u) + 10 * arc;
+        packet(p, area, px, py, w, drift * .28 * arc);
+        if (settle > 0 && settle < 1) {
+            const size = 21 * Math.sin(Math.PI * settle);
+            sprite(p, 'farm37', tx + 27, ty - 8 - 26 * settle, size, size, 1, settle);
+        }
     }
     sprite(p, 'truckRail', cx + 64, bodyY + 10.5, 144, 13);
 }

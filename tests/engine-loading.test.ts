@@ -1,5 +1,7 @@
 import { test } from 'node:test';
 import { deepStrictEqual, equal, ok } from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import { recorder } from './cocosDrawing';
 import { runInNewContext } from 'node:vm';
 import { buildSync } from 'esbuild';
 import { saveKey, saveVersion } from '../cocos/assets/scripts/SaveData';
@@ -17,11 +19,42 @@ const entry = buildSync({
 
 function runtime(devices = {}, now = Date.now) {
     const cc = {
-        _decorator: { ccclass: () => () => {} }, Component: class { isValid = true; }, KeyCode: {},
+        _decorator: { ccclass: () => () => {}, property: () => () => {} }, Component: class { isValid = true; }, KeyCode: {},
         sys: { localStorage: { getItem() { return null; }, setItem() {} } }, ...devices,
     };
     return runInNewContext(entry + '\nmodule.exports', { module: {}, Date: { now }, require: () => cc });
 }
+
+test('first load and retry can paint the valley before the shared atlas is ready', () => {
+    const read = (filename: string) => JSON.parse(readFileSync('cocos/assets/' + filename, 'utf8'));
+    const scene = read('scenes/Main.scene');
+    const texture = read('resources/sunrise.jpg.meta').subMetas['6c48a'];
+    const startup = scene.find((item: {dawn?: unknown}) => item.dawn);
+    equal(startup.dawn.__uuid__, texture.uuid);
+    equal(startup.dawn.__expectedType__, 'cc.Texture2D');
+    const { Popcorn } = runtime();
+    const app = new Popcorn(), viewport = new Viewport(), canvas = recorder();
+    let frames = 0;
+    app.stage = { ...canvas.stage, paint: canvas.p, viewport, finish() { ++frames; } };
+    const retry = '画面加载失败，轻触重试';
+    app.loadingText(retry);
+    ok(canvas.labels.has(retry));
+    equal(canvas.images.length, 0);
+    app.dawn = {};
+    for (const label of ['正在打开农庄…', retry]) {
+        canvas.clear();
+        app.loadingText(label);
+        deepStrictEqual(canvas.images, ['sunrise', 'sunrise', 'sunrise']);
+        deepStrictEqual(canvas.labels.get(label), [375, H / 2 - 50]);
+    }
+    canvas.clear();
+    app.art.set('resources', {});
+    app.loadingText('正在恢复进度…');
+    ok(canvas.labels.has('正在恢复进度…'));
+    ok(canvas.images.includes('welcomeWheat'));
+    ok(canvas.images.includes('uiKernel'));
+    equal(frames, 4);
+});
 
 test('the first launch reads only the current key and the next launch resumes the new game', () => {
     const reads: string[] = [], data = new Map<string, string>();
@@ -79,7 +112,7 @@ test('late farm textures are released once on trim, unless the player has return
         equal(app.play.currentPage, 'board');
         app.backgroundArt();
         if (warning) app.onMemoryWarning();
-        else { now += 91000; app.backgroundArt(); }
+        else { now += 60000; app.backgroundArt(); }
         if (back) app.play.selectPage('farm');
         finish();
         await new Promise(resolve => setImmediate(resolve));
@@ -90,6 +123,19 @@ test('late farm textures are released once on trim, unless the player has return
         app.trimArt();
         if (!back) app.play.selectPage('farm');
         await new Promise(resolve => setImmediate(resolve));
+        if (warning && !back) {
+            // The player is still on the first field. The second field must
+            // respect the 30 s cooldown until it enters the active view.
+            equal(loads, 1);
+            equal(refs, 0);
+            ok(app.farm.ready);
+            const farm = app.play.game.farm;
+            Object.assign(farm.player, farm.fields[1].gate);
+            app.farm.tick(.01);
+            ok(!app.farm.ready);
+            await new Promise(resolve => setImmediate(resolve));
+            ok(app.farm.ready);
+        }
         equal(loads, back ? 1 : 2);
         ok(refs > 0);
         app.farm.down(625, H - 60);
@@ -98,6 +144,108 @@ test('late farm textures are released once on trim, unless the player has return
         app.trimArt();
         equal(refs, 0);
     }
+});
+
+test('an inactive page expires even if other tabs keep changing, with shorter retention on limited devices', async () => {
+    for (const limitedDevice of [false, true]) {
+        let now = 100000;
+        const lifetime = limitedDevice ? 15000 : 60000;
+        const { Popcorn } = runtime({}, () => now);
+        const app = new Popcorn();
+        app.stage = { viewport: new Viewport(), fit() {}, limitedDevice, releaseArt() {} };
+        app.audio = { music() {}, effects() {}, cue() {} };
+        app.prepareArt = async (group: string) => app.art.set(group, {index: {}, textures: []});
+        app.startGame();
+        await new Promise(resolve => setImmediate(resolve));
+        ok(app.farm.ready);
+        app.farm.down(375, H - 60);
+        app.farm.up(375, H - 60);
+        app.backgroundArt();
+        app.waitForPage();
+        await new Promise(resolve => setImmediate(resolve));
+        now += 5000;
+        app.play.selectPage('board');
+        app.backgroundArt();
+        app.waitForPage();
+        await new Promise(resolve => setImmediate(resolve));
+        now += lifetime - 5001;
+        app.backgroundArt();
+        ok(app.art.has('farm') && app.art.has('workshop') && app.art.has('board'));
+        ++now;
+        app.backgroundArt();
+        ok(!app.art.has('farm') && app.art.has('workshop'));
+        now += 5000;
+        app.backgroundArt();
+        ok(!app.art.has('workshop') && !app.art.has('ground0') && app.art.has('production'));
+        app.play.selectPage('farm');
+        app.backgroundArt();
+        await new Promise(resolve => setImmediate(resolve));
+        ok(app.farm.ready && app.art.has('farm') && app.art.has('board'));
+        now += lifetime;
+        app.backgroundArt();
+        deepStrictEqual([...app.art.keys()], ['farm']);
+    }
+});
+
+test('overlapping decodes free inactive textures before allocation and return the budget on error', async () => {
+    const { Popcorn } = runtime();
+    const app = new Popcorn();
+    const before: boolean[] = [];
+    const pending: (() => void)[] = [];
+    app.stage = { viewport: new Viewport(), fit() {}, limitedDevice: true, slice() {},
+        bank: {index: {}, textures: {}}, releaseArt() {} };
+    app.audio = { music() {}, effects() {}, cue() {} };
+    app.loadBundle = async (name: string) => ({
+        load(paths: string[], type: unknown, done: Function) {
+            const textures = paths.map((_, i) => ({
+                width: !i && name === 'farm' ? 4096 : 1,
+                height: !i && name === 'farm' ? 4864 : 1,
+                addRef() {}, decRef() {},
+            }));
+            if (name === 'farm') return done(null, textures);
+            before.push(app.art.has('farm'));
+            pending.push(() => done(name === 'collection' ? Error('bad atlas') : null, textures));
+        },
+    });
+    app.startGame();
+    await new Promise(resolve => setImmediate(resolve));
+    ok(app.farm.ready);
+    app.farm.down(625, H - 60);
+    app.farm.up(625, H - 60);
+    // Either new group fits alongside the old 76 MiB. Both together exceed 96.
+    const jobs = Promise.allSettled([app.prepareArt('collection'), app.prepareArt('board-rice')]);
+    await new Promise(resolve => setImmediate(resolve));
+    deepStrictEqual(before, [true, false]);
+    ok(!app.art.has('farm'));
+    pending.forEach(done => done());
+    const results = await jobs;
+    deepStrictEqual(results.map(r => r.status), ['rejected', 'fulfilled']);
+    ok(Math.abs(app.decoding) < .001 && app.art.has('board-rice'));
+});
+
+test('music, effects and active machines request only the matching audio packages', () => {
+    class Node {
+        addChild() {}
+        addComponent() { return {stop() {}, play() {}}; }
+    }
+    const { SoundStage } = runtime({ Node });
+    function requests(music: boolean, sound: boolean, page: string, running = false) {
+        const names = new Set<string>();
+        const audio = new SoundStage(new Node(), (name: string) => { names.add(name); });
+        audio.music(music);
+        audio.effects(sound);
+        audio.update(.1, page, false, running);
+        audio.destroy();
+        return [...names];
+    }
+    for (const page of ['farm', 'factory', 'board']) {
+        deepStrictEqual(requests(false, false, page, true), []);
+        deepStrictEqual(requests(true, false, page), [page === 'farm' ? 'audio' : 'audio-indoor']);
+        deepStrictEqual(requests(false, true, page), ['audio']);
+    }
+    deepStrictEqual(requests(false, true, 'factory', true), ['audio', 'audio-indoor']);
+    deepStrictEqual(requests(true, true, 'board'), ['audio', 'audio-indoor']);
+    deepStrictEqual(requests(true, true, 'farm'), ['audio']);
 });
 
 function effects(missing: Set<string>) {
@@ -115,10 +263,8 @@ function effects(missing: Set<string>) {
             else done(null, { name, addRef() {}, decRef() {}, getDuration: () => .05 });
         },
     };
-    const { SoundStage } = runtime({ Node, assetManager: {
-        loadBundle(name: string, done: Function) { done(null, bundle); },
-    }});
-    const stage = new SoundStage(new Node());
+    const { SoundStage } = runtime({ Node });
+    const stage = new SoundStage(new Node(), () => bundle);
     stage.effects(true);
     const tick = () => stage.update(.1, 'board', false, false);
     tick();

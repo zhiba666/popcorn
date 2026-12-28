@@ -1,4 +1,6 @@
 import { cargoFlightSeconds, flightSeconds, pickupSeconds, type Farm, type Field, type Spot } from './Farm';
+import { updateHandful, type Handful } from './FarmRaccoon';
+import { FarmBirds } from './FarmBirds';
 import { FarmDispatch, dockStack } from './FarmDispatch';
 import type { BuildTimes } from './FarmConstruction';
 import { layout } from './FarmMap';
@@ -18,6 +20,8 @@ class LineMotion implements MachineMotion {
     private previous = { mill: false, open: false, milled: 0, fed: 0 };
     raw = 0;
     goods = 0;
+    gathered = Infinity;
+    packed = Infinity;
 
     sample({ line, open }: Field, dt: number, extraReady: boolean) {
         const prev = this.previous;
@@ -38,6 +42,11 @@ class LineMotion implements MachineMotion {
 export class FarmMotion {
     lines: LineMotion[] = [];
     dispatch = new FarmDispatch();
+    readonly birds = new FarmBirds();
+    idle = 0;
+    filled = Infinity;
+    private full = false;
+    held?: Handful;
     private flights: Flight[] = [];
     private readonly takeoffs = new WeakMap<object, Spot & { bow: number }>();
     private sentAt = -Infinity;
@@ -54,6 +63,11 @@ export class FarmMotion {
             this.sentAt = this.caughtAt = this.droppedAt = -Infinity;
             dt = 0;
         }
+        const full = farm.pack >= farm.capacity;
+        this.filled = !dt || !full ? Infinity : this.full ? this.filled + dt : 0;
+        this.full = full;
+        this.held = dt && extraReady ? updateHandful(farm, this.held) : undefined;
+        this.birds.follow(player, dt);
         // A slow frame may finish several flights. Report just one landing.
         let landed: 'mill' | 'dispatch' | undefined;
         while (this.flights.length && clock - this.flights[0].at >= transferTime) {
@@ -64,6 +78,11 @@ export class FarmMotion {
             const fx = this.lines[area];
             fx.sample(fields[area], dt, area === 0 || extraReady);
             const raw = fx.raw - bags[area], processed = fx.goods - goods[area];
+            // One pulse per handful, even if several units land between frames.
+            if (raw < 0 && fx.gathered >= .25 && dt) fx.gathered = 0;
+            else fx.gathered += dt;
+            if (processed < 0 && fx.packed >= .25 && dt) fx.packed = 0;
+            else fx.packed += dt;
             fx.raw = bags[area];
             fx.goods = goods[area];
             if (!dt || (!raw && !processed)) continue;
@@ -80,6 +99,9 @@ export class FarmMotion {
                 this.droppedAt = clock;
             }
         }
+        const busy = farm.moving || farm.toolTime > 0 || farm.funding || farm.pack ||
+            farm.facing !== 'front' || this.flights.length || this.catchAge(farm) < .3;
+        this.idle = dt && !busy ? this.idle + dt : 0;
         this.dispatch.update(farm, dt);
         return landed;
     }

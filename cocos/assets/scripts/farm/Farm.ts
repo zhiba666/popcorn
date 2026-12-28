@@ -1,5 +1,5 @@
 import { crops } from '../Config';
-import { fields, depth, distance, layout, withinReach, nearPlants, onRoad, plantPosition, walkable } from './FarmMap';
+import { fields, depth, distance, insideInstitute, layout, withinReach, nearPlants, onRoad, plantPosition, walkable } from './FarmMap';
 import type { Machine, Shelf, Spot } from './FarmMap';
 import { construction, harvest, hitPower, newSkills, playerValues, startingCoins, startingCash, spendableCash, trainingOptions,
     workerHitPower, workerSpeed, workerValues, option, loadingValues, loadingPrices } from './FarmGrowth';
@@ -19,9 +19,10 @@ export const harvestKinds = ['corn','milk','cane','berry','rice','nut','wheat','
 // staples move to the first two warehouse slots, followed by the six flavours.
 export const farmToSupply = [0,2,3,4,1,5,6,7];
 export type HarvestKind = typeof harvestKinds[number];
-type Action = typeof layout.fields[number]['stations'][number]['action'] | 'office' | 'worker' | 'loader';
+type Action = typeof layout.fields[number]['stations'][number]['action'] | 'office' | 'worker' | 'loader' | 'research';
 export type FarmStation = Spot & { area:number; action:Action; radius:number };
 export const officeStation:FarmStation={...layout.office,area:0,action:'office',radius:78};
+export const researchStation:FarmStation={...layout.institute,area:0,action:'research',radius:70};
 // Contracts share the office entrance, but deposits belong to the selected team.
 export const loaderStation:FarmStation={...officeStation,action:'loader'};
 export const workerStations:FarmStation[]=fields.map(({area})=>({...officeStation,area,action:'worker'}));
@@ -90,6 +91,7 @@ function createField(plot:Field['plot'],area:number,available:()=>boolean):Field
 }
 
 export function stationVisible(f:Field,action:Action) {
+    if(action==='research')return true;
     if(action==='unlock')return f.canUnlock();
     if(action==='mill' && f.canBuild())return true;
     return f.open && f.line.mill;
@@ -173,6 +175,7 @@ export class Farm {
     get pickupReach() { return harvest.pickup; }
     get bladeAngle() { return this.heading + 1.31 * Math.sin(this.swing); }
     get station() {
+        if(inRing(this.player,researchStation))return researchStation;
         if(stationVisible(this.fields[0],'office')&&inRing(this.player,officeStation))return officeStation;
         for(const field of this.fields)for(const s of field.stations) {
             if(inRing(this.player,s) && stationVisible(field,s.action))return s;
@@ -710,7 +713,7 @@ export class Farm {
             f.gathered=d.gathered;
             f.line=FarmLine.load(d.line,i);
             train(f.training,d.training,workerValues);
-            if((!f.open&&(farm.bags[i]||f.gathered||f.line.input||f.line.output||f.line.priceLevel||f.line.millLevel))||
+            if((!f.open&&(farm.bags[i]||f.gathered||f.line.input||f.line.output||f.line.priceLevel||f.line.millLevel||f.line.researched))||
                 ((!f.open||!f.line.mill)&&(d.workers.length||
                 farm.goods[i]||farm.pending[i]||farm.shipped[i]||(!i&&(farm.loader||farm.loadLevel))))||
                 farm.incoming[farmToSupply[i]]>farm.shipped[i]||
@@ -746,10 +749,13 @@ export class Farm {
                 farm.deposits.set(s,paid);
             }
         }
-        if(!validPoint(state.player)||!farm.canWalk(state.player.x,state.player.y))
+        // Before the institute was built a save could place the player in this grove.
+        const player=Number.isFinite(state.player.x)&&Number.isFinite(state.player.y)&&
+            insideInstitute(state.player.x,state.player.y)?layout.institute:state.player;
+        if(!validPoint(player)||!farm.canWalk(player.x,player.y))
             throw Error('玩家位置异常');
-        farm.player.x=state.player.x;
-        farm.player.y=state.player.y;
+        farm.player.x=player.x;
+        farm.player.y=player.y;
         return farm;
     }
 }

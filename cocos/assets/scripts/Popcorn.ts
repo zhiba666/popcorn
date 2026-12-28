@@ -1,17 +1,22 @@
 import {
     _decorator, assetManager, Camera, Canvas, Color, Component,
     EventKeyboard, EventMouse, EventTouch, game, Game, input, Input, JsonAsset, KeyCode,
-    resources, sys, Texture2D, view,
+    resources, sys, Texture2D, TTFFont, view,
 } from 'cc';
 import type { AssetManager } from 'cc';
+import { DEBUG } from 'cc/env';
 import { saveKey } from './SaveData';
 import type { Host, Sheet } from './Paint';
 import type { GameCue } from './SoundDesign';
 import { SoundStage } from './engine/SoundStage';
+import { BundleQueue, cancelled, type PackageName } from './engine/BundleQueue';
 import { Play } from './Play';
+import { drawLoading, morningValley, type MainPage } from './ui/Navigation';
 import { DebugPanel } from './ui/DebugPanel';
 import { FarmScreen } from './farm/FarmScreen';
-import { bundleOf, grids, groupAtlas, inlineArt, PageArt, type ArtGroup, type ArtName } from './ArtBundles';
+import {
+    ArtTask, bundleOf, decodeMiB, grids, groupAtlas, inlineArt, PageArt, riceDay, type ArtGroup, type ArtName,
+} from './ArtBundles';
 import { texturePages } from './Decor';
 import type { SkinAtlas } from './Decor';
 import { W, H } from './Viewport';
@@ -19,9 +24,15 @@ import { CocosStage } from './engine/CocosStage';
 import type { DouyinDisplay } from './engine/CocosStage';
 import { deviceVibration, type Vibrate, type VibrationDevice } from './engine/Vibration';
 
-const { ccclass } = _decorator;
-// Keep the in-game tools available in optimized Douyin builds during development.
-const gameDebug = true;
+const { ccclass, property } = _decorator;
+const gameDebug = DEBUG;
+
+function forPage(name: PackageName, page: MainPage) {
+    if (name === 'production') return page !== 'farm';
+    if (page === 'farm') return name.startsWith('farm');
+    if (page === 'factory') return name.startsWith('workshop');
+    return name === 'board' || name === 'board-rice' || name === 'collection';
+}
 const directions = new Map([
     [KeyCode.KEY_W, 'w'], [KeyCode.KEY_A, 'a'], [KeyCode.KEY_S, 's'], [KeyCode.KEY_D, 'd'],
     [KeyCode.ARROW_UP, 'up'], [KeyCode.ARROW_DOWN, 'down'], [KeyCode.ARROW_LEFT, 'left'], [KeyCode.ARROW_RIGHT, 'right'],
@@ -36,6 +47,13 @@ declare const tt: Douyin | undefined;
 
 @ccclass('Popcorn')
 export class Popcorn extends Component implements Host {
+    // The scene can paint its first frame even when the main atlas is
+    // still loading or a retry is required. This is the same texture asset.
+    @property(Texture2D)
+    private dawn: Texture2D | null = null;
+    @property(TTFFont)
+    private uiFont: TTFFont | null = null;
+    private recoveryAge = 0;
     private stage!: CocosStage;
     private play: Play | null = null;
     private farm?: FarmScreen;
@@ -46,21 +64,24 @@ export class Popcorn extends Component implements Host {
         bundle: AssetManager.Bundle; index: SkinAtlas; data?: JsonAsset;
     }>>();
     private readonly art = new Map<ArtGroup, {index: SkinAtlas; data?: JsonAsset; textures: Texture2D[]}>();
+    private readonly packages = new BundleQueue<AssetManager.Bundle>(name => this.loadBundle(name));
+    private readonly inactive = new Map<MainPage, number>();
+    private lastPage?: MainPage;
+    private lowMemory = false;
     private warming = false;
-    private sceneRetry = 0;
-    private lowMemoryUntil = 0;
-    private lastPage?: string;
-    private trimAfter = 0;
+    private decoding = 0;
+    private checkTextures = false;
     private interactive = false;
     vibrate?: Vibrate;
     private finger: number | null = null;
     private spread?: { x: number; y: number; length: number };
     private hidden = false;
     private resumedAt?: number;
+    private fps = 'FPS --';
     private fpsStart?: number;
     private fpsFrames = 0;
     private retry = false;
-    private readonly pageArt = new PageArt(name => this.prepareArt(name), () => {
+    private readonly pageArt = new PageArt((...args) => this.prepareArt(...args), () => {
         if (this.isValid && this.play) this.play.dirty = true;
     }, group => this.releaseArt(group));
     private readError = false;
@@ -74,10 +95,16 @@ export class Popcorn extends Component implements Host {
         }
         const camera = this.node.getComponent(Canvas)?.cameraComponent || this.node.getComponentInChildren(Camera);
         if (camera) camera.clearColor = new Color().fromHEX('#352324');
-        this.stage = new CocosStage(this.node, { showFps: gameDebug });
+        this.stage = new CocosStage(this.node, { font: this.uiFont });
+        if (this.dawn) {
+            const { bank } = this.stage;
+            bank.textures.sunrise = this.dawn;
+            bank.index.sunrise = { page: 'sunrise', rect: [0, 0, 750, 1334] };
+            bank.index.backdrop = { page: 'sunrise', rect: [0, 1344, 750, 500] };
+        }
         this.stage.fit(typeof tt !== 'undefined' ? tt : undefined);
         view.on('canvas-resize', this.resize, this);
-        this.audio = new SoundStage(this.node);
+        this.audio = new SoundStage(this.node, name => this.packages.prefetch(name));
         game.on(Game.EVENT_HIDE, this.hide, this);
         game.on(Game.EVENT_SHOW, this.show, this);
         input.on(Input.EventType.TOUCH_START, this.press, this);
@@ -104,10 +131,18 @@ export class Popcorn extends Component implements Host {
         this.cancelInput();
         this.stage.fit(typeof tt !== 'undefined' ? tt : undefined);
         if (this.play) this.play.dirty = true;
+        else this.loadingText(this.retry ? '画面加载失败，轻触重试' : '正在打开农庄…');
     }
 
     private loadingText(text: string): void {
-        this.stage.text(text, W / 2, H / 2, 30, '#fff5da');
+        const { viewport, paint } = this.stage;
+        const height = H + viewport.extra, bleed = viewport.menuRow?.bleed ?? 0;
+        if (this.art.has('resources')) {
+            drawLoading(paint, this.play?.currentPage ?? 'farm', height, bleed, text, false, this.recoveryAge);
+        } else {
+            if (this.dawn) morningValley(paint, height, bleed);
+            this.stage.text(text, W / 2, height / 2 - 50, 30, this.dawn ? '#154942' : '#fff5da');
+        }
         this.stage.finish();
     }
 
@@ -126,21 +161,22 @@ export class Popcorn extends Component implements Host {
         if (this.isValid) this.startGame();
     }
 
-    private loadBundle(name: ArtName): Promise<AssetManager.Bundle> {
+    private loadBundle(name: PackageName): Promise<AssetManager.Bundle> {
         // Creator routes loadBundle through tt.loadSubpackage on Douyin and uses local bundles in preview.
         const options = name === 'farm' && typeof tt !== 'undefined' ? {
+            maxRetryCount: 0,
             onFileProgress: ({progress}: {progress: number}) => {
                 if (this.isValid && this.farm && Number.isFinite(progress))
                     this.farm.progress = Math.round(progress);
             },
-        } : {};
+        } : { maxRetryCount: 0 };
         return new Promise<AssetManager.Bundle>((resolve, reject) => {
             assetManager.loadBundle(name, options, (err, result) => err ? reject(err) : resolve(result));
         });
     }
 
-    private async loadSource(name: ArtName) {
-        const bundle = name === 'resources' ? resources : await this.loadBundle(name);
+    private async loadSource(name: ArtName, background: boolean) {
+        const bundle = name === 'resources' ? resources : await this.packages.request(name, background);
         const index = inlineArt[name];
         if (index) return { bundle, index };
         const data = await new Promise<JsonAsset>((resolve, reject) => {
@@ -150,48 +186,85 @@ export class Popcorn extends Component implements Host {
         return { bundle, index: data.json as SkinAtlas, data };
     }
 
-    private async prepareArt(group: ArtGroup): Promise<void> {
-        const start = Date.now(), name = bundleOf(group);
+    private async prepareArt(group: ArtGroup, background = false, wanted = () => true): Promise<void> {
+        const name = bundleOf(group), originalPage = this.play?.currentPage;
+        const obsolete = () => !this.isValid || !wanted() ||
+            (name !== 'resources' && this.play && this.play.currentPage !== originalPage &&
+                !forPage(name, this.play.currentPage));
         // Concurrent floor and equipment requests share the bundle and atlas load.
         let source = this.sources.get(name);
         if (!source) {
-            source = this.loadSource(name);
+            source = this.loadSource(name, background);
             this.sources.set(name, source);
             const clear = () => this.sources.delete(name);
             source.then(clear, clear);
         }
         const { bundle, index: full, data } = await source;
-        if (!this.isValid) return;
-        const bank = this.stage.bank;
-        const index = groupAtlas(group, full);
-        const grid: readonly Sheet[] = grids[name];
-        const pages = Array.from(texturePages(index, grid));
-        const paths = pages.map(page => page + '/texture');
-        // Install only complete batches so retries never acquire duplicate texture references.
-        const textures = await new Promise<Texture2D[]>((resolve, reject) => {
-            bundle.load(paths, Texture2D, (err, result) => err ? reject(err) : resolve(result));
-        });
-        if (!this.isValid) return;
-        if (textures.length !== paths.length || textures.some(texture => !texture)) {
-            throw new Error('分包贴图不完整 ' + name);
-        }
+        // The index may be shared with a floor that is released during this load.
         data?.addRef();
-        for (const texture of textures) texture.addRef();
-        this.art.set(group, {index, data, textures});
-        if (gameDebug) console.log('[art]', group, Date.now() - start, 'ms', this.textureMiB(), 'MiB RGBA');
-        Object.assign(bank.index, index);
-        pages.forEach((page, i) => bank.textures[page] = textures[i]);
-        for (const sheet of grid) {
-            const region = index[sheet];
-            this.stage.slice(sheet, bank.textures[region?.page ?? sheet], region?.rect);
+        let installed = false;
+        try {
+            if (obsolete()) throw cancelled;
+            const bank = this.stage.bank;
+            const index = groupAtlas(group, full);
+            const grid: readonly Sheet[] = grids[name];
+            const pages = Array.from(texturePages(index, grid));
+            const paths = pages.map(page => page + '/texture');
+            // Two loads may finish in the same frame. Reserve both before
+            // decoding, while the previous page's textures can still be freed.
+            let textures: Texture2D[];
+            this.decoding += decodeMiB[group];
+            try {
+                if (this.play) this.syncPage(this.play.currentPage, Date.now());
+                this.enforceBudget();
+                if (obsolete()) throw cancelled;
+                textures = await new Promise<Texture2D[]>((resolve, reject) => {
+                    bundle.load(paths, Texture2D, (err, result) => err ? reject(err) : resolve(result));
+                });
+            } finally {
+                this.decoding -= decodeMiB[group];
+            }
+            for (const texture of textures) texture?.addRef();
+            try {
+                if (obsolete()) throw cancelled;
+                if (textures.length !== paths.length || textures.some(texture => !texture))
+                    throw new Error('分包贴图不完整 ' + name);
+                Object.assign(bank.index, index);
+                pages.forEach((page, i) => bank.textures[page] = textures[i]);
+                try {
+                    for (const sheet of grid) {
+                        const region = index[sheet];
+                        this.stage.slice(sheet, bank.textures[region?.page ?? sheet], region?.rect);
+                    }
+                } catch (error) {
+                    this.stage.releaseArt(grid, index, textures);
+                    throw error;
+                }
+                this.art.set(group, {index, data, textures});
+                installed = true;
+                this.checkTextures = true;
+            } finally {
+                if (!installed) for (const texture of textures) texture?.decRef();
+            }
+        } finally {
+            if (!installed) data?.decRef();
         }
     }
 
     private textureMiB() {
         let bytes = 0;
         for (const {textures} of this.art.values())
-            for (const t of textures) bytes += t.width * t.height * 4;
-        return (bytes / 1048576).toFixed(1);
+            for (const t of textures) {
+                // Some devices cannot generate mipmaps for an irregular atlas.
+                // Include just the levels that the engine actually allocated.
+                let w = t.width, h = t.height;
+                for (let level = 0; level < (t.mipmapLevel || 1); level++) {
+                    bytes += w * h * 4;
+                    w = Math.max(1, w >> 1);
+                    h = Math.max(1, h >> 1);
+                }
+            }
+        return bytes / 1048576;
     }
 
     private releaseArt(group: ArtGroup) {
@@ -204,44 +277,118 @@ export class Popcorn extends Component implements Host {
     }
 
     private onMemoryWarning = () => {
-        this.lowMemoryUntil = Date.now() + 30000;
+        this.lowMemory = true;
+        this.packages.memoryWarning();
         this.trimArt();
-        this.trimAfter = this.lowMemoryUntil;
+        // The base farm has a complete lower-resolution version of the scenery.
+        if (this.play?.currentPage === 'farm') {
+            this.pageArt.releasePage('farm');
+            this.farm?.trimOptional();
+        }
     };
 
     private trimArt() {
         if (!this.play) return;
-        this.pageArt.releaseInactive(this.play.currentPage);
-        this.farm?.releaseFields();
+        const page = this.play.currentPage;
+        this.pageArt.releaseInactive(page, this.play.game.day >= riceDay);
+        if (page === 'farm') this.pageArt.releaseProduction();
+        this.farm?.releaseInactive();
+        this.inactive.clear();
+        this.play.dirty = true;
+    }
+
+    private evict(page: MainPage) {
+        this.pageArt.releasePage(page);
+        if (page === 'farm') this.farm?.releaseInactive();
+        this.inactive.delete(page);
+        if (this.play?.currentPage === 'farm' && !this.inactive.size) this.pageArt.releaseProduction();
+    }
+
+    private syncPage(page: MainPage, now: number) {
+        if (page !== this.lastPage) {
+            if (this.lastPage) this.inactive.set(this.lastPage, now);
+            this.inactive.delete(page);
+            this.lastPage = page;
+            this.packages.discardWaiting(name => forPage(name, page));
+            this.interactive = false;
+            this.checkTextures = true;
+        }
+    }
+
+    private enforceBudget() {
+        const budget = this.lowMemory || this.stage.limitedDevice ? 96 : 120;
+        for (const name of this.inactive.keys()) {
+            if (this.textureMiB() + this.decoding <= budget) break;
+            this.evict(name);
+        }
     }
 
     private backgroundArt() {
-        const play = this.play!, farm = this.farm!, game = play.game, now = Date.now();
-        if (play.currentPage !== this.lastPage) {
-            this.lastPage = play.currentPage;
-            this.trimAfter = now + 90000;
-            this.interactive = false;
+        const farm = this.farm!, now = Date.now();
+        this.syncPage(this.play!.currentPage, now);
+        // Age each page separately. Bouncing between two tabs must not keep
+        // the third one alive forever.
+        const limited = this.lowMemory || this.stage.limitedDevice;
+        const ttl = limited ? 15000 : 60000;
+        for (const [name, left] of this.inactive) {
+            if (now - left >= ttl) this.evict(name);
         }
-        if (now < this.lowMemoryUntil) return;
-        if (now >= this.trimAfter) {
-            this.trimArt();
-            this.trimAfter = Infinity;
+        if (this.checkTextures) {
+            this.checkTextures = false;
+            this.enforceBudget();
         }
-        if (!this.interactive || this.warming || farm.loadingFields) return;
-        let next: Promise<void> | undefined;
-        if (farm.active && farm.ready) {
-            if (!this.pageArt.sceneReady && now >= this.sceneRetry) {
-                this.sceneRetry = now + 30000;
-                next = this.pageArt.preload('farm-scene', true);
-            } else if (game.farm.fields[0].line.mill) next = this.pageArt.preload('production');
-        } else if (play.currentPage === 'board' && game.settling && game.factory.state.stage === 0 &&
-            game.supply.stageAt(game.day + 1) > 0) {
-            next = this.pageArt.preload('workshop-extra');
+        if (this.interactive && farm.active && farm.ready && this.canWarm)
+            this.trackWarm(farm.warmWork());
+    }
+
+    private get canWarm() {
+        return !this.warming && this.packages.canWarm;
+    }
+
+    private trackWarm(job?: Promise<void>) {
+        if (!job) return;
+        this.warming = true;
+        void job.then(() => { this.warming = false; });
+    }
+
+    // A bundle fetch transfers the subpackage without decoding its textures.
+    // Only install art for the current view and immediately upcoming transitions.
+    private warmAhead() {
+        if (!this.canWarm) return;
+        const play = this.play!, farm = this.farm!, g = play.game;
+        const stage = g.factory.state.stage;
+        if (farm.active) {
+            if (!farm.ready || farm.loadingFields) return;
+            const scenery = this.pageArt.preload('farm-scene');
+            if (scenery) return this.trackWarm(scenery);
+            if (g.farm.fields[0].line.mill) this.packages.prefetch('production');
+            if (g.farm.shipped.some(Boolean)) this.packages.prefetch('workshop');
+        } else if (play.currentPage === 'factory') {
+            if (stage === 2 && g.deepCount === 10 && g.buildReady) {
+                const next = this.pageArt.preload('ground3') ?? this.pageArt.preload('ring');
+                if (next) return this.trackWarm(next);
+            }
+            if (g.factory.totalStock) {
+                this.packages.prefetch('board');
+                this.packages.prefetch('collection');
+            }
+        } else if (g.settling) {
+            const next = g.supply.stageAt(g.day + 1);
+            if (next > stage && (next === 1 || next === 2)) {
+                const floor = this.pageArt.preload(next === 1 ? 'ground1' : 'ground2');
+                if (floor) return this.trackWarm(floor);
+            }
         }
-        if (next) {
-            this.warming = true;
-            void next.then(() => { this.warming = false; });
+        if (g.day === riceDay - 1) {
+            if (play.currentPage === 'board') this.trackWarm(this.pageArt.preload('board-rice'));
+            else this.packages.prefetch('board-rice');
         }
+    }
+
+    private waitForPage() {
+        const play = this.play!, g = play.game;
+        return this.pageArt.waitFor(play.workshopVisible, g.factory.state.stage,
+            play.floor.previousStage(g.factory), g.day >= riceDay);
     }
 
     private startGame(): void {
@@ -265,9 +412,17 @@ export class Popcorn extends Component implements Host {
                 }),
             };
         }
-        this.farm = new FarmScreen(viewport, this.play, () => this.prepareArt('farm'),
-            this.vibrate, () => this.prepareArt('farm-extra'), () => this.releaseArt('farm-extra'));
+        const prepare = (name: ArtName) =>
+            (bg: boolean, wanted: () => boolean) => this.prepareArt(name, bg, wanted);
+        const task = (name: ArtName) => new ArtTask(prepare(name), undefined, () => this.releaseArt(name));
+        this.farm = new FarmScreen(viewport, this.play, prepare('farm'), this.vibrate, {
+            work: task('farm-work'), extra: task('farm-extra'), releaseBase: () => this.releaseArt('farm'),
+            canWarm: () => this.canWarm,
+        });
         this.play.startFarm(() => { void this.farm?.enter(); });
+        this.lastPage = this.play.currentPage;
+        // A pending settlement bypasses farm entirely, even during a long offline catch-up.
+        if (!this.farm.active) this.waitForPage();
         if (this.hidden) this.play.hide();
     }
 
@@ -284,20 +439,24 @@ export class Popcorn extends Component implements Host {
 
     protected update(dt: number): void {
         if (this.hidden) return;
-        const fps = this.stage.fps;
-        if (fps) {
+        if (gameDebug) {
             const now = game.frameStartTime;
             if (this.fpsStart === undefined) this.fpsStart = now;
             else ++this.fpsFrames;
             const elapsed = now - this.fpsStart;
             if (elapsed >= 500) {
-                fps.string = 'FPS ' + Math.round(this.fpsFrames * 1000 / elapsed);
+                const label = 'FPS ' + Math.round(this.fpsFrames * 1000 / elapsed);
+                if (label !== this.fps) {
+                    this.fps = label;
+                    if (this.play) this.play.dirty = true;
+                }
                 this.fpsStart = now;
                 this.fpsFrames = 0;
             }
         }
         if (!this.play) return;
         if (this.play.restoring) {
+            this.recoveryAge += dt;
             this.play.continueRestore();
             if (this.play.restoring) this.loadingText('正在恢复进度…');
             return;
@@ -314,6 +473,7 @@ export class Popcorn extends Component implements Host {
                 ? !!this.farm?.upgradeOpen : !this.play.headerVisible);
             const running = page === 'factory' && this.play.game.factory.state.units.some(u => u.job);
             this.audio.update(dt, page, focused, running);
+            this.warmAhead();
         }
         const paused = this.debug?.opened;
         if (paused && !this.play.dirty) return;
@@ -323,18 +483,17 @@ export class Popcorn extends Component implements Host {
             this.farm.render(this.stage, this.stage.paint);
             this.interactive = this.farm.ready;
             if (this.farm.ready) this.play.drawToast(this.stage.paint, paused ? 0 : dt);
-            this.debug?.render(this.stage, this.farm.ready);
+            this.debug?.render(this.stage, this.farm.ready, this.fps);
             if (paused) this.play.dirty = false;
         } else {
-            const factory = this.play.game.factory;
-            const pending = this.pageArt.waitFor(this.play.workshopVisible, factory.state.stage,
-                this.play.floor.previousStage(factory));
+            const pending = this.waitForPage();
             if (!paused) this.play.tick(dt, !!pending);
             if (!this.play.dirty) return;
             this.play.dirty = false;
-            this.play.render(this.stage.paint, pending);
+            const shop = !pending && this.play.currentPage === 'board';
+            this.play.render(shop ? this.stage.counter : this.stage.paint, pending);
             this.interactive = !pending;
-            this.debug?.render(this.stage, this.play.headerVisible);
+            this.debug?.render(this.stage, this.play.headerVisible, this.fps);
         }
         this.stage.finish();
     }
@@ -417,6 +576,7 @@ export class Popcorn extends Component implements Host {
     private hide(): void {
         if (this.hidden) return;
         this.hidden = true;
+        this.packages.suspend();
         this.audio.suspend();
         this.fpsStart = undefined;
         this.fpsFrames = 0;
@@ -431,6 +591,7 @@ export class Popcorn extends Component implements Host {
     private show(): void {
         if (!this.hidden) return;
         this.hidden = false;
+        this.packages.resume();
         this.audio.resume();
         this.resize();
         this.resumedAt = Date.now();
@@ -451,6 +612,7 @@ export class Popcorn extends Component implements Host {
         game.off(Game.EVENT_HIDE, this.hide, this);
         game.off(Game.EVENT_SHOW, this.show, this);
         if (typeof tt !== 'undefined') tt.offMemoryWarning?.(this.onMemoryWarning);
+        this.packages.destroy();
         this.audio.destroy();
         this.stage.destroy();
         for (const {data, textures} of this.art.values()) {

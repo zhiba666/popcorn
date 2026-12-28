@@ -48,6 +48,7 @@ export function withinReach(p:Spot,box:Footprint) {
 export const layout = {
     width:2640, height:2240, spawn:{x:560,y:995},
     dispatch,truck,office:{x:390,y:1530},officeBuilding:{x:212,y:1485,w:190,h:126},
+    institute:{x:392,y:492},instituteBuilding:{x:212,y:407,w:212,h:118},
     fields:fields.map(({plot},area)=>{
         const dir=area<4?1:-1,x=millColumns[area%4],y=aisleY-dir*320;
         const mill:Machine={x,y,w:220,h:220,area,kind:'mill'};
@@ -115,9 +116,13 @@ function occupied(x:number,y:number,box:Footprint) {
     return Math.abs(x-box.x)<=box.w/2&&Math.abs(y-box.y)<=box.h/2;
 }
 
+export function insideInstitute(x:number,y:number) {
+    return occupied(x,y,layout.instituteBuilding);
+}
+
 export function walkable(x:number,y:number,fields?:readonly Built[]) {
     if(!(x>=40 && x<=layout.width-40 && y>=40 && y<=layout.height-40))return false;
-    if(occupied(x,y,layout.officeBuilding))return false;
+    if(occupied(x,y,layout.officeBuilding)||insideInstitute(x,y))return false;
     if(fields)for(let i=0;i<fields.length;i++){
         const {mill,shelf}=layout.fields[i];
         if(fields[i].line.mill&&(occupied(x,y,mill)||occupied(x,y,shelf)))return false;

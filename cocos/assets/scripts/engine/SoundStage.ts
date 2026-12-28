@@ -1,4 +1,5 @@
-import { assetManager, AudioClip, AudioSource, Node } from 'cc';
+import { AudioClip, AudioSource, Node } from 'cc';
+import type { AudioBundle } from './BundleQueue';
 import type { AssetManager } from 'cc';
 import { cues, themes, type GameCue } from '../SoundDesign';
 import type { MainPage } from '../ui/Navigation';
@@ -34,7 +35,6 @@ export class SoundStage {
     private readonly rotation = new Map<GameCue, number>();
     private readonly retry = new Map<string, number>();
     private loadingSamples = 0;
-    private bundle?: AssetManager.Bundle;
     private disposed = false;
     private hidden = false;
     private musicOn = false;
@@ -45,7 +45,7 @@ export class SoundStage {
     private quietUntil = 0;
     private page?: MainPage;
 
-    constructor(parent: Node) {
+    constructor(parent: Node, private readonly bundle: (name: AudioBundle) => AssetManager.Bundle | undefined) {
         const pair = (name: string) => [0, 1].map(i => ({
             name: '', source: source(parent, name + i, true), level: 0, checkAt: 0,
         }));
@@ -70,16 +70,14 @@ export class SoundStage {
     }
 
     private prepare(theme: string, room: string) {
-        const pack = this.bundle;
-        if (!pack) {
-            this.request('bundle', done => assetManager.loadBundle('audio', (error, bundle) => {
-                if (!error && !this.disposed) this.bundle = bundle;
-                done(error);
-            }));
-            return;
-        }
+        // The action samples are shared. An indoor music-only session never
+        // needs to download the farm score, and muting both skips the queue.
+        const effects = this.effectsOn ? this.bundle('audio') : undefined;
         for (const key of [theme, room]) {
             if (!key || this.loops.has(key)) continue;
+            const pack = key === themes.farm || key === 'breeze'
+                ? effects ?? this.bundle('audio') : this.bundle('audio-indoor');
+            if (!pack) continue;
             this.request(key, done => pack.load('loops/' + key, AudioClip, (error, clip) => {
                 if (!error && !this.disposed) {
                     clip.addRef();
@@ -89,13 +87,13 @@ export class SoundStage {
             }));
         }
         // Keep decoding bounded. A damaged sample must not silence other actions.
-        if (!this.effectsOn || this.foley.size === samples.length) return;
+        if (!effects || this.foley.size === samples.length) return;
         for (const name of samples) {
             if (this.loadingSamples >= 5) break;
             if (this.foley.has(name)) continue;
             this.request(name, done => {
                 this.loadingSamples++;
-                pack.load('foley/' + name, AudioClip, (error, clip) => {
+                effects.load('foley/' + name, AudioClip, (error, clip) => {
                     this.loadingSamples--;
                     if (!error && !this.disposed) {
                         clip.addRef();

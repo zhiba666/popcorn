@@ -130,7 +130,13 @@ const footprints=bounds.map((_,stage)=>{
     const center=stage===3 ? (l+r)/2 : mix((left+right)/2,(l+r)/2,.22);
     const margin=stage===3 ? 98 : 150;
     const width=2*(Math.max(center-left,right-center)+margin);
-    return {l,t,r,b,center,width};
+    // Reserve the tall flues and brass gauge on the curved roof. Earlier
+    // halls have a single gable directly above the back corner.
+    const peak=stage===3 ? 0 : outline[0][0];
+    const roof=t-(stage===3 ? 582 : 344);
+    // Use one overview centre for an expansion and for the end of a pinch.
+    const middle=(t+b)*.5-(stage===3?168:90);
+    return {l,t,r,b,center,middle,width,peak,roof};
 });
 export class FactoryCamera {
     private stage=-1;
@@ -169,10 +175,7 @@ export class FactoryCamera {
         this.frameStage();
     }
     private frameStage() {
-        const {t,b,center:x}=footprints[this.stage];
-        // Give the rafters room above the windows while keeping the receiving
-        // dock clear of the blueprint card on a short screen.
-        const y=(t+b)*.5-(this.stage===3?168:90);
+        const {center:x,middle:y}=footprints[this.stage];
         const start=this.travel;
         const u=start?ease(start.expansion.progress):1;
         this.x=start?mix(start.x,x,u):x;
@@ -192,11 +195,23 @@ export class FactoryCamera {
     }
     view(bottom:number,stage = Math.max(0,this.stage)):View {
         this.configure(stage,bottom);
-        const {l,t,r,b}=footprints[stage];
-        this.scale=limit(this.scale,Math.max(this.fit*.83, (bottom-80)/4850),1.6);
+        const {l,t,r,b,peak,roof,center,middle}=footprints[stage];
+        const far=Math.max(this.fit*.83,(bottom-80)/4850);
+        this.scale=limit(this.scale,far,1.6);
         if (!this.travel) {
-            this.x=limit(this.x,l,r);
-            this.y=limit(this.y,t,b);
+            // After a close-up of a corner the hall could slip half offscreen.
+            // Below the normal fit, gradually return the camera to the whole
+            // floor. A normal pan and the pinch anchor above fit stay unchanged.
+            const span=Math.max(this.fit-far,.1*this.fit);
+            const u=limit((this.scale-far)/span,0,1);
+            const roam=u*u*(3-2*u);
+            this.x=limit(this.x,mix(center,l,roam),mix(center,r,roam));
+            // At high magnification allow the roof to come below the header.
+            // Taper the extra travel off the sides, where only grass remains.
+            const dx=Math.max(0,Math.abs(this.x-peak)-(stage===3?760:0));
+            const crest=roof+dx*(stage===3?.92:1/Math.sqrt(3));
+            const top=crest+((bottom-10)/2-94-78)/this.scale;
+            this.y=limit(this.y,mix(middle,Math.min(t,top),roam),mix(middle,b,roam));
         }
         const view:View={stage,dx:375-this.x*this.scale,dy:(bottom+94-104)/2-this.y*this.scale,scale:this.scale,top:94,bottom};
         if (this.travel) view.expansion=this.travel.expansion;

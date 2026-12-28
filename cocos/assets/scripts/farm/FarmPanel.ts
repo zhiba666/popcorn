@@ -20,8 +20,8 @@ export const panelArt: SkinAtlas = {
 // Each tuple holds the two source insets and the displayed horizontal inset.
 // Cocos uses that ratio for both axes, keeping studs round at all panel heights.
 export const panelSlices: Record<string, [number, number, number]> = {
-    upgradePanel: [58, 58, 39],
-    upgradeTitle: [48, 48, 30],
+    upgradePanel: [88, 90, 50],
+    upgradeTitle: [74, 56, 48],
     upgradeAction: [45, 49, 42],
     upgradePressed: [45, 49, 39],
     upgradeDisabled: [40, 40, 37],

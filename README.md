@@ -1,7 +1,7 @@
 # 爆米花项目美术风格基准
 
 - [出货机与棋盘图集](cocos/assets/board/shopTiles.png)
-- 产品图 · [爆米花](cocos/assets/production/harvest.png)、[米饼](cocos/assets/board/riceCakes.png)
+- 产品图 · [爆米花](cocos/assets/production/harvest.png)、[米饼](cocos/assets/board-rice/riceCakes.png)
 - [动物顾客](cocos/assets/collection/customers.png)
 
 ## 变更规则

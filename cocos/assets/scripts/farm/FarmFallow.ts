@@ -13,7 +13,8 @@ function frame(id: string, rect: Rect) {
 const meadow = frame('fallowMeadow', [8, 8, 340, 472]);
 const straw = frame('fallowStraw', [356, 8, 340, 472]);
 const marsh = frame('fallowMarsh', [8, 488, 688, 272]);
-const lock = frame('fallowLock', [986, 556, 186, 235]);
+const lock = frame('fallowLock', [988, 556, 184, 212]);
+const opened = frame('fallowOpen', [1260, 692, 84, 100]);
 const grass = frame('fallowGrass', [1260, 556, 180, 126]);
 const props = {
     corn: 'fallowRake',
@@ -28,7 +29,7 @@ const props = {
 
 // The meadow is also drawn over a newly planted field during reclamation.
 // Keep all props in the ground layer, so a departing player always stays in front.
-export function fallow(p: Brush, field: Field, ox: number, oy: number, age = 0) {
+export function fallow(p: Brush, field: Field, ox: number, oy: number, age = 0, time = 0) {
     const { kind, width: w, height: h, gap, x, y } = field.plot;
     if (age >= .92) return;
     const cx = x + ox, cy = y + oy, side = field.gate.y > y ? 1 : -1;
@@ -95,17 +96,28 @@ export function fallow(p: Brush, field: Field, ox: number, oy: number, age = 0) 
     if (field.open) {
         if (age >= .38) return;
         const u = age / .38, shine = Math.sin(u * Math.PI);
-        const width = size * (1 + .15 * shine - u ** 3);
-        p.image(lock, cx + dx, cy + dy - 82 * u, width, width * 235 / 186, 1 - u * u, side * u * .4);
-        if (shine > 0) p.image('farm37', cx + dx, cy + dy - 60 * u, size * shine, size * shine, shine);
+        const width = size * (1 + .15 * shine - u ** 3), id = u < .12 ? lock : opened;
+        const [, , sw, sh] = fallowArt[id].rect;
+        p.image(id, cx + dx, cy + dy - 82 * u, width, width * sh / sw, 1 - u * u, side * u * .4);
+        if (shine > 0) {
+            const glint = size * .73 * shine;
+            p.image('farm37', cx + dx + width * .38, cy + dy - 71 * u - width * .21, glint, glint, shine);
+        }
         return;
     }
-    p.image('farm32', cx + dx, cy + dy + size * .6, size * 1.22, size * .27, .54);
-    draw(lock, dx, dy, size, next ? 1 : .8);
-    if (next) {
-        const glow = size * .43;
-        p.image('farm37', cx + dx - size * .4, cy + dy - size * .29, glow, glow);
-        const rim = Math.max(81, (gap + glow) / 2 + 2);
-        p.image('farm37', field.gate.x + ox - side * rim, field.gate.y + oy - 39, glow, glow);
-    }
+    // Only the next purchasable lock beckons. Answer its glint at the
+    // gate a beat later. The remaining plots stay still and less prominent.
+    const phase = (time % 3.4) / 3.4;
+    const wave = (delay: number) => Math.sin(Math.min(1, Math.max(0, (phase - delay) / .21)) * Math.PI) ** 2;
+    const lift = next ? wave(0) : 0;
+    p.image('farm32', cx + dx, cy + dy + size * .6, size * (1.22 - lift * .16), size * .27, .54 - lift * .12);
+    if (!next) return draw(lock, dx, dy, size, .8);
+    const lockY = cy + dy - lift * size * .073;
+    const [, , lw, lh] = fallowArt[lock].rect;
+    p.image(lock, cx + dx, lockY, size, size * lh / lw, 1, .074 * lift * Math.sin(phase * 30));
+    const echo = wave(.14);
+    const glint = size * (.33 + .2 * lift), glow = size * (.32 + .22 * echo);
+    p.image('farm37', cx + dx - size * .4, lockY - size * .29, glint, glint, .68 + lift * .32, lift * .62);
+    const rim = Math.max(81, (gap + size * .54) / 2 + 2);
+    p.image('farm37', field.gate.x + ox - side * rim, field.gate.y + oy - 39, glow, glow, .67 + echo * .33, -echo * .71);
 }

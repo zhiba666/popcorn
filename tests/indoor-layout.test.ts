@@ -72,6 +72,31 @@ test('zoom anchors a gesture and order focus moves the camera to its machine', (
     }
 });
 
+test('pinching out from a roof or distant corner restores all bays at the widest scale', () => {
+    for (const bottom of [1211, 1474, 1677]) {
+        for (let stage = 0; stage < 4; stage++) {
+            for (const side of [-1, 1]) {
+                const camera = new FactoryCamera();
+                const overview = camera.view(bottom, stage);
+                const centralX = (375 - overview.dx) / overview.scale;
+                const midY = ((bottom - 10) / 2 - overview.dy) / overview.scale;
+                camera.zoomAt(bottom, 4.6, [375, 600]);
+                camera.pan(2800 * side, 3100 * side, bottom);
+                const close = camera.view(bottom);
+                ok(Math.abs(screen(close, centralX, midY)[0] - 375) > 220);
+                for (let i = 0; i < 26; ++i) camera.zoomAt(bottom, .93, [375, 610]);
+                const wide = camera.view(bottom);
+                const [x, y] = screen(wide, centralX, midY);
+                ok(Math.abs(x - 375) < .001 && Math.abs(y - (bottom - 10) / 2) < .001);
+                for (const id of [0, 14, 18, 19]) {
+                    const [a, b] = screen(wide, ...stationPoint(stage, id));
+                    ok(a > 34 && a < 716 && b > wide.top + 60 && b < wide.bottom - 64);
+                }
+            }
+        }
+    }
+});
+
 test('square floor cells project to equal 30 degree edges at every depth', () => {
     for(const y of [0,334,781,1050]) {
         const [x0,y0]=projectFloor(-350,y);
@@ -247,7 +272,7 @@ test('workshop textures preserve the Creator atlas names and fit the Douyin imag
     equal(pages.size, 10);
     ok(pages.has('ring'));
     for (const page of pages) {
-        const ext = page === 'horizon' || page === 'meadow' ? '.jpg' : '.png';
+        const ext = page === 'horizon' ? '.jpg' : '.png';
         const dir = Object.values(bundleArt['workshop-extra']).some(e => e.page === page) ? 'workshop-extra' : 'workshop';
         const name = 'cocos/assets/' + dir + '/' + page + ext;
         const meta = JSON.parse(readFileSync(name + '.meta', 'utf8'));

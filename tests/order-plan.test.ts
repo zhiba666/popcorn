@@ -1,9 +1,9 @@
 import { test } from 'node:test';
 import { deepStrictEqual, equal, ok } from 'node:assert/strict';
 import { Game, type Order } from '../cocos/assets/scripts/Game';
-import { farmToSupply, loaderStation, officeStation, workerStations, unloadSeconds, type FarmStation } from '../cocos/assets/scripts/farm/Farm';
+import { farmToSupply, loaderStation, officeStation, researchStation, workerStations, unloadSeconds, type FarmStation } from '../cocos/assets/scripts/farm/Farm';
 import { layout, type Spot } from '../cocos/assets/scripts/farm/FarmMap';
-import { loadingValues } from '../cocos/assets/scripts/farm/FarmGrowth';
+import { loadingValues, researchCost } from '../cocos/assets/scripts/farm/FarmGrowth';
 import { recipe } from '../cocos/assets/scripts/workshop/Factory';
 import { geneCost } from '../cocos/assets/scripts/BoardSupply';
 
@@ -66,7 +66,7 @@ function waitFor(g: Game, ready: () => boolean, step = 60) {
     }
 }
 
-function purchase(g: Game, area: number, action: Exclude<FarmStation['action'], 'office'>) {
+function purchase(g: Game, area: number, action: Exclude<FarmStation['action'], 'office' | 'research'>) {
     const f = g.farm;
     const site = action === 'loader' ? loaderStation : action === 'worker' ? workerStations[area]
         : f.fields[area].stations.find(s => s.action === action)!;
@@ -305,14 +305,22 @@ test('70 days from hand-harvested corn to all twelve products without any resour
             equal(corn.line.priceLevel, 0);
             ok(g.farm.fields[1].open && !g.farm.fields[2].open);
             finishStation(g, corn.stations.find(s => s.action === 'mill')!);
-            const speed = g.supply.rate(2);
-            ok(g.upgrade(2, 'speed'));
-            ok(g.supply.rate(2) < speed);
-        } else if (day > 2) {
-            // Reinvest delivery income to keep up with the extra shots.
-            g.supply.state.open.forEach((open, machine) => {
-                if (open && g.coins >= g.supply.cost(machine, 'speed')) ok(g.upgrade(machine, 'speed'));
-            });
+            ok(!g.researchPrice(0));
+        }
+        // Spend only actual delivery earnings, at the shared research entrance.
+        const pending = g.farm.fields.filter(field => field.open && !field.line.researched);
+        if (pending.length && g.coins >= researchCost) {
+            work(g, researchStation, 1.45);
+            equal(g.farm.control(.05).completed, researchStation);
+            g.advance(.05, true);
+            for (const field of pending) {
+                if (g.coins < researchCost) break;
+                const price = field.line.unitPrice, balance = g.coins;
+                ok(g.researchPrice(field.plot.area));
+                equal(field.line.unitPrice, price * 2);
+                equal(g.coins, balance - researchCost);
+            }
+            work(g, layout.spawn);
         }
         invest(g);
         for (const order of g.current()) {
@@ -334,7 +342,7 @@ test('70 days from hand-harvested corn to all twelve products without any resour
     ok(g.supply.state.genes.every(rank => rank > 1));
     equal(served, 513);
     const fields = g.farm.fields;
-    ok(fields.every((field, area) => field.open && g.farm.shipped[area] > 0));
+    ok(fields.every((field, area) => field.open && field.line.researched && g.farm.shipped[area] > 0));
     // Every ingredient was used and the leftover amount reconciles with
     // loaded items, including the ten starter units of processed milk.
     for (const area of fields.keys()) {

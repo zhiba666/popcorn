@@ -2,6 +2,7 @@ const { buildSync } = require('esbuild');
 const { join, resolve } = require('node:path');
 
 process.chdir(resolve(__dirname, '../..'));
+require('../fonts/subset.cjs').generate();
 const out = resolve('cocos/temp/review');
 const outfile = join(out, 'audit.cjs');
 buildSync({

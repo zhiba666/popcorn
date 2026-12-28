@@ -1,3 +1,5 @@
+import { staffPortrait } from './FarmCrew';
+import { meter } from '../Ui';
 import type { Brush as Drawing } from './FarmSprites';
 import { loaderStation, workerStations, type Farm, type FarmStation } from './Farm';
 import { construction } from './FarmGrowth';
@@ -46,8 +48,7 @@ export function teamPicker(p: Drawing, farm: Farm, top: number, current: FarmSta
         const paid = farm.paid(station), total = paid && farm.cost(station);
         if (total) {
             const left = loader ? x - 24 : x, barY = y + (loader ? 62 : -1);
-            p.box(left, barY, 48, 6, 3, '#5c4128');
-            p.box(left + 1, barY + 1, Math.max(2, 46 * paid / total), 4, 2, '#5ae490');
+            meter(p, left + 1, barY + 1, 46, paid / total, 4);
         }
     }
 }
@@ -68,13 +69,14 @@ export function trainingIcon(p: Drawing, key: string, x: number, y: number) {
     sprite(p, skills[key], x, y - 2, 88);
 }
 
-export function teamRow(p: Drawing, count: number, cy: number) {
+export function teamRow(p: Drawing, count: number, cy: number, time: number, cheer?: number) {
     const limit = construction.worker.length;
     plate(p, 'upgradeInset', 278, cy, 496, 96);
     const gap = 34;
     for (let i = 0; i < limit; i++) {
         const x = 113 + (i - (limit - 1) / 2) * gap;
-        sprite(p, 'farmWorker0', x, cy + (i % 2 ? -7 : 5), 65, 65, i < count ? 1 : .28);
+        staffPortrait(p, x, cy + (i % 2 ? -7 : 5), 65, time + i * .72,
+            i < count && cheer !== undefined ? cheer - i * .053 : undefined, i < count ? 1 : .28);
     }
     p.text('本田工人', 193, cy - 19, 28, '#186447', true, 'left');
     p.text(count + ' / ' + limit + ' 人', 423, cy - 19, 26, '#186447');

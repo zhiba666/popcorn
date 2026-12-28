@@ -1,15 +1,18 @@
 import { Color, Graphics, Label, Mask, Node, Rect, screen, Size, Sprite, SpriteFrame, UITransform, view } from 'cc';
-import type { EventTouch, Texture2D } from 'cc';
+import type { EventTouch, Texture2D, TTFFont } from 'cc';
 import { atlas } from '../Paint';
 import type { Paint, Sheet } from '../Paint';
 import type { Point } from '../workshop/FactoryMap';
-import { decorated } from '../Decor';
+import { counterPaint, decorated } from '../Decor';
 import type { Drawing, SkinAtlas } from '../Decor';
 import { Viewport, W, H } from '../Viewport';
 import type { SafeBounds } from '../Viewport';
 
 export interface DouyinDisplay {
-    getSystemInfoSync(): { windowWidth: number; windowHeight: number; safeArea?: SafeBounds };
+    getSystemInfoSync(): {
+        windowWidth: number; windowHeight: number; safeArea?: SafeBounds;
+        deviceScore?: { memory?: number; overall?: number };
+    };
     getMenuButtonLayout?(): SafeBounds;
 }
 
@@ -71,6 +74,7 @@ interface Group {
 }
 
 class ArtBank {
+    constructor(readonly font: TTFFont | null) {}
     index: SkinAtlas = {};
     textures: Record<string, Texture2D> = {};
     cache = new Map<string, SpriteFrame>();
@@ -81,11 +85,13 @@ export class CocosStage implements Drawing {
     readonly bank: ArtBank;
     private root: Node;
     private shift = 0;
+    private layerAlpha = 1;
     private frame?: Node;
     private backdrop?: Sprite;
-    readonly fps?: Label;
     readonly viewport = new Viewport();
+    limitedDevice = false;
     readonly paint = decorated(this);
+    counter = this.paint;
     private reveals: Pool<{node: Node; pen: Graphics; content: CocosStage}>;
     private images: Pool<{ node: Node; sprite: Sprite; ui: UITransform }>;
     private labels: Pool<Label>;
@@ -97,8 +103,8 @@ export class CocosStage implements Drawing {
     private boxCount = 0;
     private changed = false;
 
-    constructor(canvas: Node, { bank, showFps }: { bank?: ArtBank; showFps?: boolean } = {}) {
-        this.bank = bank ?? new ArtBank();
+    constructor(canvas: Node, { bank, font = null }: { bank?: ArtBank; font?: TTFFont | null } = {}) {
+        this.bank = bank ?? new ArtBank(font);
         if (!bank) {
             const background = child(canvas, 'Backdrop');
             background.addComponent(UITransform);
@@ -111,14 +117,6 @@ export class CocosStage implements Drawing {
         }
         const root = this.root = child(this.frame ?? canvas, 'Stage');
         root.addComponent(UITransform).setContentSize(W, H);
-        if (showFps && this.frame) {
-            const fps = this.fps = child(this.frame, 'FPS').addComponent(Label);
-            fps.fontSize = 22;
-            fps.lineHeight = 26;
-            fps.isBold = true;
-            fps.enableOutline = true;
-            fps.string = 'FPS --';
-        }
         this.images = new Pool(root, 'Art', node => {
             const sprite = node.addComponent(Sprite);
             sprite.sizeMode = Sprite.SizeMode.CUSTOM;
@@ -126,8 +124,8 @@ export class CocosStage implements Drawing {
         });
         this.labels = new Pool(root, 'Text', node => {
             const label = node.addComponent(Label);
-            label.useSystemFont = true;
-            label.fontFamily = 'sans-serif';
+            if (this.bank.font) label.font = this.bank.font;
+            else label.fontFamily = 'sans-serif';
             label.enableWrapText = false;
             label.overflow = Label.Overflow.NONE;
             label.horizontalAlign = Label.HorizontalAlign.CENTER;
@@ -156,11 +154,15 @@ export class CocosStage implements Drawing {
             catch (error) { console.warn('无法读取显示区域', error); }
             try { menu = display.getMenuButtonLayout?.(); }
             catch (error) { console.warn('无法读取菜单位置', error); }
+            const score = info?.deviceScore;
+            if ([score?.overall, score?.memory].some(n => n !== undefined && n > 0 && n < 7.3))
+                this.limitedDevice = true;
             if (info && info.windowWidth > 0 && info.windowHeight > 0) {
                 layout.fitDouyin(info.windowWidth, info.windowHeight, info.safeArea, menu);
             } else layout.fitDouyin(screen.windowSize.width, screen.windowSize.height);
         } else layout.fit(screen.windowSize.width, screen.windowSize.height);
         const {dx, dy, scale, extra} = layout;
+        this.counter = counterPaint(this.paint, scale * view.getScaleX());
         const bleed = layout.menuRow?.bleed ?? 0;
         const width = screen.windowSize.width / view.getScaleX(), height = screen.windowSize.height / view.getScaleY();
         if (this.backdrop && this.bank.index.backdrop && this.bank.textures[this.entry('backdrop').page]) {
@@ -178,7 +180,6 @@ export class CocosStage implements Drawing {
         this.frame!.setPosition(dx, dy + scale * bleed / 2, 0);
         this.frame!.setScale(scale, scale, 1);
         this.root.setPosition(0, (extra - bleed) / 2, 0);
-        this.fps?.node.setPosition(60 - W / 2, 20 - (H + extra + bleed) / 2, 0);
     }
 
     point(e: Pick<EventTouch, 'getUILocation'>) {
@@ -231,7 +232,9 @@ export class CocosStage implements Drawing {
     }
 
     private skinFrame(id: string, slice?: [number, number, number], crop?: [number, number, number, number]) {
-        const key = slice ? id + ':' + slice[0] + ',' + slice[1] : crop ? id + '/' + crop.join(',') : id;
+        // A cutout can itself be sliced. Two capped ends on the same shelf
+        // share insets but sample different texels. Screen scale is per node.
+        const key = id + (crop ? '/' + crop.join(',') : '') + (slice ? ':' + slice[0] + ',' + slice[1] : '');
         let frame = this.bank.cache.get(key);
         if (!frame) {
             const {page, rect: [u, v, a, b]} = this.entry(id);
@@ -263,7 +266,7 @@ export class CocosStage implements Drawing {
         const degrees = -angle * 180 / Math.PI;
         if (node.angle !== degrees) node.angle = degrees;
         if (ui.width !== w/sy || ui.height !== h/sy) ui.setContentSize(w/sy, h/sy);
-        const alpha = Math.round(255 * Math.min(1, opacity));
+        const alpha = Math.round(255 * Math.min(1, opacity) * this.layerAlpha);
         if (sprite.color.a !== alpha) sprite.color = new Color(255, 255, 255, alpha);
     }
 
@@ -288,8 +291,10 @@ export class CocosStage implements Drawing {
         this.place(label.node, x, y);
         if (label.fontSize !== size) label.fontSize = size;
         if (label.lineHeight !== size) label.lineHeight = size;
-        if (label.isBold !== bold) label.isBold = bold;
-        const ink = this.color(color);
+        // The bundled outlines already have weight 700. Only synthesize bold on the fallback.
+        const syntheticBold = !this.bank.font && bold;
+        if (label.isBold !== syntheticBold) label.isBold = syntheticBold;
+        const ink = this.color(this.ink(color));
         if (!label.color.equals(ink)) label.color = ink;
         if (label.string !== s) label.string = s;
     }
@@ -302,8 +307,23 @@ export class CocosStage implements Drawing {
         // Keep the same design coordinates inside the mask. Only the outer stage owns the frames.
         content.root.setPosition(-node.position.x, -node.position.y, 0);
         content.shift = this.shift;
+        content.layerAlpha = this.layerAlpha;
         draw(content.paint);
         content.finish();
+    }
+
+    faded(alpha: number, draw: () => void): void {
+        const before = this.layerAlpha;
+        this.layerAlpha *= Math.max(0, Math.min(1, alpha));
+        try { draw(); } finally { this.layerAlpha = before; }
+    }
+
+    // Encode the effective alpha in the pooled command. A graphics run may
+    // be flushed after the enclosing opacity scope has already ended.
+    private ink(color: string) {
+        if (this.layerAlpha === 1) return color;
+        const opacity = color.length === 9 ? parseInt(color.slice(7), 16) : 255;
+        return color.slice(0, 7) + Math.round(opacity * this.layerAlpha).toString(16).padStart(2, '0');
     }
 
     translated(dy: number, draw: () => void): void {
@@ -329,6 +349,7 @@ export class CocosStage implements Drawing {
             pen.fill();
         }
         content.shift = this.shift;
+        content.layerAlpha = this.layerAlpha;
         draw(content);
         content.finish();
     }
@@ -336,6 +357,7 @@ export class CocosStage implements Drawing {
     box(x: number, y: number, w: number, h: number, r: number, color: string): void {
         if (w <= 0 || h <= 0) return;
         y += this.shift;
+        color = this.ink(color);
         if (!this.group) this.group = this.shapes.take(this.order++);
         const boxes = this.group.boxes;
         const old = boxes[this.boxCount];
@@ -348,6 +370,7 @@ export class CocosStage implements Drawing {
     }
 
     path(points: Point[], color: string, width: number): void {
+        color = this.ink(color);
         if (this.shift) points = points.map(([x, y]) => [x, y + this.shift]);
         if (!this.group) this.group = this.shapes.take(this.order++);
         const shapes = this.group.boxes;

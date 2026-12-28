@@ -2,10 +2,10 @@ import { createCanvas } from '@napi-rs/canvas';
 import { mkdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { columns, maxGoodsLevel, productTitles } from '../../cocos/assets/scripts/Config';
-import { decorated } from '../../cocos/assets/scripts/Decor';
+import { counterPaint, decorated } from '../../cocos/assets/scripts/Decor';
 import { Game } from '../../cocos/assets/scripts/Game';
 import { boardGoodsSize, goodsArt } from '../../cocos/assets/scripts/Paint';
-import { tileSize } from '../../cocos/assets/scripts/board/BoardMotion';
+import { cx, cy, tileSize } from '../../cocos/assets/scripts/board/BoardMotion';
 import { Play } from '../../cocos/assets/scripts/Play';
 import { H, Viewport, W } from '../../cocos/assets/scripts/Viewport';
 import { layout } from '../../cocos/assets/scripts/farm/FarmMap';
@@ -16,6 +16,11 @@ import { createStage, setFarmScale } from './stage';
 import { loadTextures, type Textures } from './textures';
 import { auditFiles } from './audit-files';
 import { hall, renderScenes } from './scenes';
+import { renderFlows, type Recordings } from './flows';
+import { sequences } from './motion';
+import { farmMotion } from './farm-motion';
+import { factoryMotion } from './factory-motion';
+import { shopMotion } from './shop-motion';
 
 const [corn, dairy, , berry, rice, grove] = layout.fields;
 const views = [
@@ -32,7 +37,8 @@ export async function run(root: string) {
     const out = join(root, 'audit');
     mkdirSync(out, { recursive: true });
     const textures = await loadTextures();
-    const shots = await renderScenes(textures, root);
+    const rec: Recordings = {};
+    const shots = await renderScenes(textures, root, rec);
     drawProducts(out, textures);
     const canvas = createCanvas(W, H), ctx = canvas.getContext('2d');
     const seen = new Set<string>(), logs: unknown[] = [];
@@ -40,7 +46,6 @@ export async function run(root: string) {
     const paint = decorated(stage);
     const viewport = new Viewport();
     const host = { save() {}, sound() {}, music() {} };
-    const rec: Record<string, { frames: string[]; logs: unknown[] }> = {};
     function session(game: Game) {
         const play = new Play(host, game.save(), viewport);
         if (play.game.loadFailed) throw Error('Invalid audit save on day ' + game.day);
@@ -89,6 +94,7 @@ export async function run(root: string) {
         if (key === 'middle') {
             for (const modal of ['demand', 'calendar', 'config', 'warehouse'] as const) {
                 play['open'](modal);
+                play.tick(.32);
                 page('dialog-' + modal);
             }
             play.game.sound = false;
@@ -122,12 +128,14 @@ export async function run(root: string) {
             play.floor.focus(play.game, key === 'middle' ? 2 : 8, tabTop(viewport.extra));
             page('card-' + key);
             play.floor.panel = { id: 19 };
+            play.tick(.5);
             page('stock-' + key);
         }
     }
 
     const play = session(Game.preset('complete'));
     const cells = play.game.board;
+    const compact = counterPaint(paint, .68);
     for (let group = 0; group < productTitles.length / 4; group++) {
         cells.fill(null);
         for (let i = 0; i < 4 * maxGoodsLevel; i++) {
@@ -137,6 +145,7 @@ export async function run(root: string) {
             }
         }
         draw('food' + group, () => play.render(paint));
+        draw('menu' + group, () => play.render(compact));
     }
     play['feedback'].reveal([24, 25], -.04, 23);
     play['feedback'].reveal([37, 38], -.25);
@@ -145,6 +154,28 @@ export async function run(root: string) {
     play.tick(.19);
     draw('feedback2', () => play.render(paint));
 
+    {
+        const menu = session(Game.preset('complete')), g = menu.game;
+        const chest = g.warehouseIndex;
+        // Exercise both series and every digit at a small physical resolution.
+        for (const series of [0, 1]) {
+            for (let slot = 0; slot < 6; slot++) {
+                const product = series * 6 + slot;
+                g.board[g.sourceFor(product)] = { kind: 'source', level: 1, product };
+                g.supply.state.stock[product + 2][0] = product + 1;
+            }
+            draw('supplies' + series, () => menu.render(compact));
+        }
+        g.board[9] = { kind: 'goods', level: 1, product: 0 };
+        while (g.warehouse.length < g.capacity - 1) g.warehouse.push({ kind: 'goods', level: 1, product: 1 });
+        menu.down(cx(9), cy(9));
+        menu.move(cx(chest), cy(chest));
+        draw('pantryOpen', () => menu.render(compact));
+        menu.up(cx(chest), cy(chest));
+        menu.tick(.9);
+        draw('pantryFull', () => menu.render(compact));
+        if (g.warehouse.length !== g.capacity) throw Error('Missed last warehouse slot');
+    }
     for (const day of [2, 12, 24, 30]) {
         const factory = session(hall(day));
         factory.selectPage('factory');
@@ -154,10 +185,18 @@ export async function run(root: string) {
             draw('hallMax', () => factory.render(paint));
         }
     }
+    await renderFlows(textures, out, rec);
+    const review = sequences(textures, out, rec);
+    await farmMotion(review);
+    shopMotion(review);
+    factoryMotion(review);
+    writeFileSync(join(out, 'drawing.json'), JSON.stringify(textures.counts, null, 2));
     const audit = await auditFiles(out, textures, rec);
     writeFileSync(join(out, 'frames.json'), JSON.stringify({ frames: textures.frames, rec, productTitles }, null, 2));
-    const scenes = Object.keys(rec);
-    const count = scenes.length + shots.farm.length + shots.workshop.length;
+    const all = Object.keys(rec);
+    const motions = all.filter(id => id.startsWith('motion-'));
+    const scenes = all.filter(id => !id.includes('/') && !id.startsWith('motion-'));
+    const count = all.length;
     const report = join(root, 'index.html');
     const gallery = (title: string, dir: string, files: string[]) => `
         <h2>${title} · ${files.length}</h2><section>${files.map(file =>
@@ -171,12 +210,15 @@ export async function run(root: string) {
         a{color:#185d63;margin-right:1em}section a{margin:0;text-decoration:none}img{width:100%;display:block;border-radius:8px}</style>
         <h1>爆米花美术审查</h1><p>共生成 ${count} 张场景截图。${audit.build}</p>
         <p>图集共 ${audit.frameCount} 帧，综合场景引用 ${audit.used} 帧，空白 ${audit.empty} 帧，低透明度 ${audit.translucent} 帧。</p>
-        <a href="audit/files.json">文件清单</a><a href="audit/frames.json">场景引用</a><a href="audit/metrics.json">逐帧指标</a>
+        <p>源图 ${audit.coverage.textures} 张 · 网格索引 ${audit.coverage.sources.length} · 兼容素材 ${audit.coverage.fallback.length} · 保留帧 ${audit.coverage.reserve.length} · 待检查 ${audit.coverage.unvisited.length}</p>
+        <a href="audit/coverage.json">覆盖清单</a><a href="audit/files.json">文件清单</a><a href="audit/frames.json">场景引用</a><a href="audit/metrics.json">逐帧指标</a><a href="audit/drawing.json">绘制统计</a>
         ${gallery('商品与图集', 'audit', audit.previews)}
+        ${gallery('动画分帧', 'audit', motions.map(png))}
         ${gallery('综合场景', 'audit', scenes.map(png))}
         ${gallery('农庄', 'farm', shots.farm.map(png))}
         ${gallery('工厂', 'workshop', shots.workshop.map(png))}</html>`);
     console.log('Audit:', count, 'screenshots, report:', report);
+    if (audit.empty) throw Error('Empty painted frames: ' + audit.empty);
 }
 
 function drawProducts(out: string, textures: Textures) {

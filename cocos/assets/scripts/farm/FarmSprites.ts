@@ -1,7 +1,10 @@
 import { cropSizes, farmArt, pivots } from './FarmData';
 import type { Drawing } from '../Decor';
 
-export type Brush = Pick<Drawing, 'art' | 'image' | 'text' | 'path' | 'box'>;
+export type Brush = Pick<Drawing, 'art' | 'image' | 'text' | 'path' | 'box'> & {
+    labelOpacity?(x: number, width: number): number;
+    reveal?(points: [number, number][], width: number, draw: (inside: Brush) => void): void;
+};
 export const shadow=32, spark=37;
 
 export function produce(p:Brush,i:number,x:number,y:number,n:number,alpha=1) {

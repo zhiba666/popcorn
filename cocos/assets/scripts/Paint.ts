@@ -20,6 +20,12 @@ export const atlas = {
     warehouse: [3, 1],
     stockPlate: [1, 1],
     stockDigits: [10, 1],
+    menuPopcorn: [maxGoodsLevel, ingredients.length],
+    menuRice: [maxGoodsLevel, ingredients.length],
+    menuDispensers: [ingredients.length, 2],
+    menuChest: [3, 1],
+    menuPlate: [1, 1],
+    menuDigits: [10, 1],
     icons: [4, 2],
     shop: [1, 1],
     tiles: [4, 2],
@@ -37,12 +43,16 @@ export type Surface = 'paper' | 'gold' | 'mint' | 'berry' | 'disabled' | 'ledger
 export type ShopPart = 'ticket' | 'ribbon';
 
 export interface Paint {
-    image?(id: string, x: number, y: number, w: number, h: number): void;
+    // A value in [0, 1] moves the button face without moving its touch target.
+    pressDepth?(x: number, y: number, w: number, h: number): number;
+    image?(id: string, x: number, y: number, w: number, h: number, alpha?: number,
+        angle?: number, flip?: boolean, slice?: [number, number, number], crop?: [number, number, number, number]): void;
     workshop?(scene: Scenery): void;
     workshopArt?(key: string, x: number, y: number, w: number, h: number, contain?: boolean): void;
     path?(points: Point[], color: string, width: number): void;
     mask?(points: Point[], draw: (p: Paint) => void): void;
     translated?(dy: number, draw: () => void): void;
+    faded?(alpha: number, draw: () => void): void;
     // Optional material pass. Creator can draw the same controls using flat shapes.
     surface?(kind: Surface, x: number, y: number, w: number, h: number, r: number): void;
     factorySurface?(kind: Surface, x: number, y: number, w: number, h: number, r: number): void;
@@ -68,8 +78,11 @@ export const customerFrames: readonly number[] = Array.from(
     { length: atlas.customers[0] * atlas.customers[1] }, (_, index) => index,
 );
 
-export function portrait(p: Paint, id: number, x: number, y: number, size: number, opacity = 1) {
-    p.art('customers', customerFrames[id], x, y, size, size, opacity);
+export function portrait(p: Paint, id: number, x: number, y: number, size: number, opacity = 1,
+                         reaction?: 'blink' | 'cheer') {
+    const frame = customerFrames[id];
+    if (reaction && p.image) p.image(reaction + frame, x, y, size, size, opacity);
+    else p.art('customers', frame, x, y, size, size, opacity);
 }
 
 export function machineArt(p: Paint, product: number, x: number, y: number, w: number, h = w) {
@@ -104,6 +117,17 @@ export function factoryGoodsArt(p: Paint, id: number, level: number, x: number, 
     if (id >= 8 && p.workshopArt && opacity === 1 && level <= 6)
         return p.workshopArt(riceCake(id - 8, level), x, y, size, size);
     goodsArt(p, id - 2, level, x, y, size, opacity);
+}
+
+// Only the enamel pin is shared. Each tab must use the food artwork in
+// its own loaded bundles, even when the other tab's textures were trimmed.
+export function productPin(p: Paint, page: 'factory' | 'board', product: number, x: number, y: number,
+                           size: number, angle = 0, opacity = 1) {
+    if (!p.image || size <= 0 || opacity <= 0) return;
+    p.image('uiBeacon', x, y, size, size * 1.22, opacity, angle);
+    const px = x + Math.sin(angle) * size * .087, py = y - Math.cos(angle) * size * .087;
+    if (page === 'factory') factoryGoodsArt(p, product + 2, 1, px, py, size * .84);
+    else goodsArt(p, product, 1, px, py, size * .84, opacity);
 }
 
 export function supplyIcon(p: Paint, id: number, x: number, y: number, size: number) {

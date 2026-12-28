@@ -1,5 +1,6 @@
 // Growth tables are shared by simulation, upgrade quotes and save validation.
 export const startingCoins = 0;
+export const researchCost = 1000;
 export const progression = (base: number, ratio: number, levels: number) =>
     Array.from({ length: levels }, (_, i) => Math.round(base * ratio ** i));
 export const construction = {

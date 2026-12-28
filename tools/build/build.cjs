@@ -1,5 +1,6 @@
 const fs = require('node:fs');
 const path = require('node:path');
+const { createHash } = require('node:crypto');
 const { spawnSync } = require('node:child_process');
 
 const root = path.resolve(__dirname, '../../cocos');
@@ -11,7 +12,8 @@ if (process.argv.length > 3 || (process.argv[2] && process.argv[2] !== 'douyin')
 if (!fs.existsSync(creator)) throw new Error('请用 COCOS_CREATOR 指定 CocosCreator.exe 的完整路径');
 
 const config = path.join(__dirname, platform + '.json');
-const { platform: target, outputName, packages } = require(config);
+const { platform: target, outputName, packages, debug } = require(config);
+if (debug !== false) throw new Error('抖音正式包必须关闭调试模式');
 if (target !== platform || outputName !== 'cocos-douyin') throw new Error('请检查抖音构建配置 ' + config);
 
 const dir = path.join(root, 'build', outputName);
@@ -22,6 +24,7 @@ if (typeof appid !== 'string' || !/^tt[a-z0-9]+$/i.test(appid)) {
     throw new Error('请在抖音构建配置中填写正式小游戏 AppID');
 }
 
+require('../fonts/subset.cjs').generate();
 const build = spawnSync(creator, ['--project', root, '--build', 'platform=' + platform + ';configPath=' + config], {
     cwd: root, windowsHide: true, stdio: 'inherit',
 });
@@ -35,11 +38,15 @@ if (project.appid !== appid) throw new Error('抖音发布包 AppID 与构建配
 // Creator 3.8.8 writes "subpackages" in both manifests. Only Douyin's game.json uses "subPackages".
 const gameFile = path.join(dir, 'game.json');
 const game = JSON.parse(fs.readFileSync(gameFile, 'utf8'));
-const { assets } = JSON.parse(fs.readFileSync(path.join(dir, 'src/settings.json'), 'utf8'));
+const { assets, engine } = JSON.parse(fs.readFileSync(path.join(dir, 'src/settings.json'), 'utf8'));
+if (engine.debug !== false || engine.platform !== platform || !project.setting?.minified) {
+    throw new Error('请检查正式包平台、调试模式和脚本压缩设置');
+}
 const packs = game.subPackages ?? game.subpackages ?? [];
 const budgets = {
-    '主包': 2.50, farm: 2.20, 'farm-scene': 1.60, 'farm-extra': 1.40, production: 1.20,
-    workshop: 2.10, 'workshop-extra': 1.80, board: 1.60, collection: .75, audio: 1.65,
+    '主包': 3.0, farm: 2.5, 'farm-work': .45, 'farm-scene': 1.35, 'farm-extra': 1.40,
+    production: 1.20, workshop: 2.30, 'workshop-extra': 1.95, board: 1.75, 'board-rice': .60,
+    collection: 1.00, audio: .80, 'audio-indoor': .85,
 };
 const expected = Object.keys(budgets).filter(name => name !== '主包');
 function checkNames(file, names) {
@@ -49,12 +56,16 @@ function checkNames(file, names) {
 }
 checkNames('game.json', Array.isArray(packs) && packs.map(pack => pack?.name));
 checkNames('src/settings.json', assets.subpackages);
+if (assets.server || assets.remoteBundles?.length ||
+    assets.preloadBundles.map(p => p.bundle).sort().join(',') !== 'main,resources') {
+    throw new Error('启动时只应加载本地主包和公共资源');
+}
 for (const { name, root: packRoot } of packs) {
     const folder = path.join(dir, 'subpackages', name);
     const manifest = path.join(folder, 'config.json');
-    if (packRoot !== 'subpackages/' + name + '/' || assets.preloadBundles.some(p => p.bundle === name) ||
-        !fs.existsSync(path.join(folder, 'game.js')) || !fs.existsSync(manifest) ||
-        JSON.parse(fs.readFileSync(manifest, 'utf8')).name !== name) {
+    const bundle = JSON.parse(fs.readFileSync(manifest, 'utf8'));
+    if (packRoot !== 'subpackages/' + name + '/' || !fs.existsSync(path.join(folder, 'game.js')) ||
+        bundle.name !== name || bundle.debug !== false || bundle.deps?.length) {
         throw new Error('抖音分包配置或入口异常 ' + name);
     }
 }
@@ -64,6 +75,21 @@ fs.writeFileSync(gameFile, JSON.stringify(game, null, 4) + '\n');
 
 // Raw file sizes, before the Douyin IDE compiles the project.
 const sizes = new Map([['主包', 0], ...packs.map(p => [p.name, 0])]);
+// Compare actual native media, not just the folder names. This also catches
+// stale copies left behind by an incremental Creator build.
+const media = /\.(?:png|jpe?g|mp3|ttf)$/i;
+const digest = file => createHash('sha256').update(fs.readFileSync(file)).digest('hex');
+const pending = new Map();
+for (const bundle of ['resources', ...expected]) {
+    const folder = path.join(root, 'assets', bundle);
+    for (const file of fs.readdirSync(folder, { recursive: true })) {
+        if (!media.test(file)) continue;
+        const hash = digest(path.join(folder, file));
+        if (pending.has(hash)) throw new Error('重复的资源 ' + file);
+        pending.set(hash, { file, name: bundle === 'resources' ? '主包' : bundle });
+    }
+}
+const mediaCount = pending.size;
 let total = 0;
 for (const file of fs.readdirSync(dir, { recursive: true })) {
     const stat = fs.statSync(path.join(dir, file));
@@ -71,9 +97,16 @@ for (const file of fs.readdirSync(dir, { recursive: true })) {
     const relative = file.split(path.sep).join('/');
     if (/\.webp$/i.test(relative)) throw new Error('抖音小游戏包内的 WebP 贴图需转为 PNG 或 JPG：' + relative);
     const name = packs.find(p => relative.startsWith(p.root))?.name ?? '主包';
+    if (media.test(file)) {
+        const hash = digest(path.join(dir, file)), source = pending.get(hash);
+        if (source?.name !== name) throw new Error('构建资源缺失、重复或分包错误 ' + relative);
+        pending.delete(hash);
+    }
     sizes.set(name, sizes.get(name) + stat.size);
     total += stat.size;
 }
+if (pending.size) throw new Error('发布包缺少 ' + Array.from(pending.values(), v => v.file).join(', '));
+console.log('正式构建资源校验通过', mediaCount, '个文件');
 const sum = (...names) => names.reduce((bytes, name) => bytes + sizes.get(name), 0);
 const startup = sum('主包', 'farm');
 const factory = sum('production', 'workshop');
@@ -84,10 +117,13 @@ function report(name, bytes, budget) {
     if (mib > budget) console.warn(name + ' 超出项目预算 ' + budget + ' MiB');
 }
 for (const [name, bytes] of sizes) report(name, bytes, budgets[name]);
-report('新档首次可操作（主包 + farm）', startup, 5);
-report('新档含后台环境及音乐', startup + sum('farm-scene', 'audio'));
+report('新档首次可操作（主包 + farm）', startup, 5.45);
+report('已开地存档（含作业包）', startup + sum('farm-work'));
+report('新档含后台环境及音乐', startup + sum('farm-work', 'farm-scene', 'audio'));
+report('待结算存档直接启动', sum('主包') + board);
+report('米饼解锁后待结算存档直接启动', sum('主包', 'board-rice') + board);
 report('合成首次进入（含共享生产包）', board);
 report('工厂首次进入（含共享生产包）', factory);
 report('扩建工厂首次进入（含共享生产包）', factory + sizes.get('workshop-extra'));
-report('合计', total, 16);
+report('合计', total, 18.75);
 console.log('完成', dir);

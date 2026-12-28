@@ -72,7 +72,7 @@ export class PackingFeedback {
         ++e.amount;
     }
 
-    draw(p: Pick<Paint, 'box' | 'text'>, stage: number, v: View, time: number) {
+    draw(p: Pick<Paint, 'box' | 'text' | 'image'>, stage: number, v: View, time: number) {
         for (const e of this.deliveries) {
             if (time < e.at || time >= e.last + batchDuration) continue;
             const { x, cy: sill, signH, top } = storePlacement(v, stage, e.id);
@@ -83,8 +83,10 @@ export class PackingFeedback {
             const gap = 5 + 4 * bounce + 12 * Math.min(1, age / batchDuration);
             const cy = e.id === 19 ? sill + signH / 2 + gap + r : top - gap - r;
             if (x+38<=0 || x-38>=750 || cy+r<=v.top || cy-r>=v.bottom) continue;
-            p.box(x - 38, cy - r, 76, 2 * r, r, '#674023');
-            p.box(x - 36, cy - r + 2, 72, 2 * r - 4, r - 2, '#10634f');
+            if (p.image) {
+                p.image('jade', x, cy, 80, 2*r+5, 1, 0, false, [34,34,14]);
+                if (bounce > 0) p.image('uiSpark', x+34, cy-11-bounce*9, 24, 24, bounce, age*3);
+            } else p.box(x - 38, cy - r, 76, 2 * r, r, '#10634f');
             p.text('+' + e.amount, x, cy, Math.round(22 + 3 * bounce), '#fff7b6', true, 'center', 67);
         }
     }

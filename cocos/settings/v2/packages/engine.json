@@ -18,7 +18,7 @@
             "_value": false
           },
           "animation": {
-            "_value": true
+            "_value": false
           },
           "skeletal-animation": {
             "_value": false
@@ -36,7 +36,7 @@
             "_value": false
           },
           "rich-text": {
-            "_value": true
+            "_value": false
           },
           "mask": {
             "_value": true
@@ -128,7 +128,7 @@
             "_value": false
           },
           "tween": {
-            "_value": true
+            "_value": false
           },
           "websocket": {
             "_value": false
@@ -193,7 +193,6 @@
         "includeModules": [
           "2d",
           "affine-transform",
-          "animation",
           "audio",
           "base",
           "custom-pipeline",
@@ -202,8 +201,6 @@
           "graphics",
           "intersection-2d",
           "mask",
-          "rich-text",
-          "tween",
           "ui"
         ],
         "noDeprecatedFeatures": {

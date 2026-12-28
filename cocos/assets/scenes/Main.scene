@@ -387,6 +387,14 @@
     },
     "_enabled": true,
     "__prefab": null,
+    "dawn": {
+      "__uuid__": "ae002118-dfb3-47d8-8957-b2b50df9c8ef@6c48a",
+      "__expectedType__": "cc.Texture2D"
+    },
+    "uiFont": {
+      "__uuid__": "919ff0a1-aa5a-4664-8064-38ae8c1a21f1",
+      "__expectedType__": "cc.TTFFont"
+    },
     "_id": "17SjeR1bpJr6J5noeO+cV2"
   }
 ]

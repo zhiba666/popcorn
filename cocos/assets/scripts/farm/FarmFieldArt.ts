@@ -12,11 +12,12 @@ type Field = typeof fields[number];
 type Frame = { id: string; x: number; y: number; w: number; h: number; flip: boolean; crop?: Rect };
 
 // Extra crops load once the first non-corn field opens. All UI icons stay in the base bundle.
-export const extraFarmPages = new Set(['district-land', 'rice-land', 'field-harvest']);
+export const extraFarmPages = new Set(['district-land', 'rice-land', 'field-harvest', 'picking']);
 
 // One ingredient is shared by every flight, worker, basket and
 // inventory indicator. Other screens can load without the farm bundle.
 export const fieldArt: SkinAtlas = {
+  fullPack: { page: 'farm-hud', rect: [4, 4, 112, 116] },
   farmToast: { page: 'farm-hud', rect: [4, 128, 76, 84], corner: 36 },
   ...orchardArt,
   rgTurf:    { page: 'district-land', rect: [0, 0, 384, 512] },
@@ -86,17 +87,8 @@ for (const field of fields) {
   }
 }
 
-// Align the head with the neck joint as the cow nods.
-function cowPart(x: number, y: number, w: number, angle: number, flip: boolean, rect: Rect): Frame {
-  const [u, , width] = rect, scale = w / width, side = flip ? -1 : 1;
-  if (u === 0) return { id: 'cowBody', x: x + side * (160 - width) * scale / 2, y, w: 160 * scale, h: 123 * scale, flip };
-  const dx = -8 * side * scale, dy = 10 * scale, c = Math.cos(angle), s = Math.sin(angle);
-  return { id: 'cowHead', x: x + dx * c - dy * s, y: y + dx * s + dy * c, w: 94 * scale, h: 79 * scale, flip };
-}
-
 export function fieldFrame(id: string, x: number, y: number, w: number, h: number,
                            angle = 0, flip = false, crop?: Rect): Frame | undefined {
-  if (crop && id === 'rgCow') return cowPart(x, y, w, angle, flip, crop);
   const tree = trees.get(id);
   if (tree) {
     const [width, height] = cropSizes[id];
@@ -128,6 +120,13 @@ export function farmBrush(p: Brush, clip?: WorldView): Brush {
   const outside = (x: number, y: number, rx: number, ry: number) =>
     x + rx < 0 || x - rx > right || y + ry < top || y - ry > bottom;
   return {
+    labelOpacity(x, width) {
+      if (!clip) return 1;
+      // Fade the whole sign before any number can be cropped by the viewport.
+      const edge = Math.min(x, right - x) - width / 2;
+      const t = Math.min(1, Math.max(0, (edge * scale + 2) / 18));
+      return t * t * (3 - 2 * t);
+    },
     art(sheet, i, x, y, w, h = w, alpha, flip) {
       if (clip && outside(x, y, w / 2, h / 2)) return;
       const id = sheet === 'harvest' ? 'farmCrop' + (i - 72) : sheet + i;
@@ -172,6 +171,10 @@ export function farmBrush(p: Brush, clip?: WorldView): Brush {
       if (clip && (x + w < 0 || y + h < top || x > right || y > bottom)) return;
       p.box(x * scale, y * scale, w * scale, h * scale, r * scale, color);
     },
+    reveal: p.reveal && ((points, width, draw) => {
+      const polygon: [number, number][] = scale === 1 ? points : points.map(([x, y]) => [x * scale, y * scale]);
+      p.reveal!(polygon, width * scale, inside => draw(farmBrush(inside, clip)));
+    }),
     path(points, color, width) {
       p.path?.(scale === 1 ? points : points.map(([x, y]) => [x * scale, y * scale]), color, width * scale);
     },

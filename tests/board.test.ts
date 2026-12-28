@@ -4,6 +4,9 @@ import { Play } from '../cocos/assets/scripts/Play';
 import { Game } from '../cocos/assets/scripts/Game';
 import { center, productTitles } from '../cocos/assets/scripts/Config';
 import { boardHeight, boardWidth, cellAt, cx, cy, tileLeft, tileSize, tileTop } from '../cocos/assets/scripts/board/BoardMotion';
+import { dayOrders } from '../cocos/assets/scripts/orders/OrderProgress';
+import { demand } from '../cocos/assets/scripts/orders/OrderHints';
+import { drawDemand } from '../cocos/assets/scripts/ui/BoardDialogs';
 import { orderBottom } from '../cocos/assets/scripts/orders/OrderTickets';
 import { atlas, boardGoodsSize } from '../cocos/assets/scripts/Paint';
 import { H, headerY, Viewport } from '../cocos/assets/scripts/Viewport';
@@ -148,17 +151,17 @@ test('the balance notice covers the selection row without discarding or deselect
         }
         draw();
         tap(cx(59), cy(59) + play.boardInset);
-        const discard = labels.get('丢弃'), details = labels.get('i');
+        const discard = labels.get('丢弃'), details = art.sprites.find(s => s.sprite === 'uiInfo');
         ok(discard && details);
         const coin = art.sprites.find(s => s.sprite === 'icons0' && s.y === headerY)!;
         tap(coin.x, coin.y);
         const notice = '123,456,789 金币';
-        const y = details[1];
+        const y = details.y;
         ok(y - 23 >= play.boardInset + orderBottom(play.boardInset, !!view.menuRow));
         ok(y + 26 < tileTop + play.boardInset);
         deepStrictEqual(labels.get(notice), [375, y]);
         ok(!labels.has('丢弃') && !labels.has('基因改造'));
-        tap(...details);
+        tap(details.x, details.y);
         tap(...discard);
         ok(!labels.has('产品链图鉴'));
         ok(!labels.has('确认丢弃'));
@@ -186,27 +189,29 @@ test('the status bar between orders and tiles shows the selected product, action
     function draw() {
         r.clear();
         play.render(r.p);
+        const info = r.sprites.find(s => s.sprite === 'uiInfo');
         ok(!r.labels.has('待补') && !r.labels.has('腾格'));
-        return [...r.labels].filter(([, [, y]]) => y > orderBottom(0, false) && y < tileTop)
-            .map(([name]) => name);
+        return [...(info ? ['uiInfo'] : []), ...[...r.labels].filter(([, [, y]]) => y > orderBottom(0, false) && y < tileTop)
+            .map(([name]) => name)];
     }
     function tap(name: string) {
-        const point = r.labels.get(name);
+        const image = r.sprites.find(s => s.sprite === name);
+        const point = image ? [image.x, image.y] as const : r.labels.get(name);
         ok(point, name);
         play.down(...point);
         play.up(...point);
         draw();
     }
-    const idle = ['i', '未选择产品', '丢弃'];
+    const idle = ['uiInfo', '未选择产品', '丢弃'];
     deepStrictEqual(draw(), idle);
-    tap('i');
+    tap('uiInfo');
     tap('丢弃');
     ok(play.headerVisible);
     play.game.board[24] = { kind: 'goods', product: 0, level: 3 };
     play.down(cx(24), cy(24));
     play.up(cx(24), cy(24));
-    deepStrictEqual(draw(), ['i', '黄油爆米花', '3 级', '丢弃']);
-    const xs = draw().map(name => r.labels.get(name)![0]);
+    deepStrictEqual(draw(), ['uiInfo', '黄油爆米花', '3 级', '丢弃']);
+    const xs = draw().map(name => r.sprites.find(s => s.sprite === name)?.x ?? r.labels.get(name)![0]);
     deepStrictEqual(xs, xs.slice().sort((a, b) => a - b));
     ok(!r.sprites.some(s => s.sprite.startsWith('harvest') && s.y > orderBottom(0, false) && s.y < tileTop));
     play.down(439, 1182);
@@ -218,7 +223,7 @@ test('the status bar between orders and tiles shows the selected product, action
     draw();
     tap('丢弃');
     equal(play.game.board[24], null);
-    deepStrictEqual(draw(), ['i', '黄油爆米花', '3 级', '撤回']);
+    deepStrictEqual(draw(), ['uiInfo', '黄油爆米花', '3 级', '撤回']);
     tap('撤回');
     equal(play.game.board[24]?.level, 3);
     play.down(cx(24), cy(24));
@@ -247,7 +252,7 @@ test('discard and undo save immediately, and checking the catalog does not end u
     ok(!deleted.loadFailed && !deleted.ready(order));
     equal(deleted.board[at], null);
     equal(deleted.undoDiscard(), -1);
-    tap('i');
+    tap('uiInfo');
     ok(art.labels.has('产品链图鉴') && art.labels.has('黄油爆米花发射器'));
     tap('uiClose');
     play.tick(15);
@@ -329,13 +334,13 @@ test('the status info button opens the selected chain and preserves selection on
         drag(62);
         ok(art.labels.has('12 级') && art.labels.has(productTitles[11]));
         const before = g.board.slice(), source = g.sourceFor(11);
-        tap('i');
+        tap('uiInfo');
         ok(art.labels.has('产品链图鉴') && art.labels.has('获取途径'));
         ok(art.labels.has(productTitles[11] + '发射器') && art.labels.has('待切换'));
         ok(art.images.includes('dispensers11'));
         const forms = art.sprites.filter(s => s.sprite.startsWith('riceCakes') && s.width > 100);
         deepStrictEqual(forms.map(s => s.sprite), ['riceCakes63', 'riceCakes71']);
-        ok(art.labels.has('4 级') && art.labels.has('2 级') && art.labels.has('?'));
+        ok(art.labels.has('4 级') && art.labels.has('2 级') && art.images.includes('uiUnknown'));
         drag(source);
         tap('uiClose');
         ok(play.headerVisible && art.labels.has('12 级'));
@@ -402,7 +407,7 @@ test('goods grow with grade and retain locks and stock counters without numeric 
     ok(!art.images.some(name => name.startsWith('badges')));
     ok(art.images.includes('dispensers0') && art.images.includes('stockPlate0'));
     ok(art.images.some(name => name.startsWith('stockDigits')));
-    ok(art.sprites.some(s => s.sprite === 'icons3' && s.x === cx(15) - 33));
+    ok(art.sprites.some(s => s.sprite === 'lockGold' && s.x === cx(15) - 33));
     ok(art.sprites.some(s => s.sprite === 'shadow' && s.width === 68 && s.x === cx(15) && s.y === cy(15) + 25));
     cells.forEach((cell, i) => {
         const sprite = 'harvest' + [0, 8, 9, 11][i];
@@ -732,6 +737,86 @@ test('a settlement locks input but not queued production, then pays only once on
     ok(!next.play.game.confirmDay());
 });
 
+test('a held calendar button follows the sheet offset and releases without changing the underlying order', () => {
+    for (const extra of [0, 466]) {
+        const { art, draw, play, tap } = board(extra, Game.preset('middle').save());
+        const norm = (y: number) => y * H / (H + extra);
+        tap('第 8 天');
+        draw();
+        const [x, y] = art.labels.get('需求汇总')!;
+        const count = play.game.current().length;
+        play.down(x, norm(y));
+        draw();
+        const pressed = art.labels.get('需求汇总')!;
+        ok(pressed[1] > y && pressed[1] < y + 6);
+        play.move(x, norm(y + 82));
+        draw();
+        deepStrictEqual(art.labels.get('需求汇总'), [x, y]);
+        play.move(x, norm(y));
+        draw();
+        deepStrictEqual(art.labels.get('需求汇总'), pressed);
+        play.cancel();
+        draw();
+        deepStrictEqual(art.labels.get('需求汇总'), [x, y]);
+        equal(play.game.current().length, count);
+        tap('需求汇总');
+        ok(art.labels.has('需求等级'));
+    }
+});
+
+test('calendar leaves distinguish today and settle without shifting the tap target', () => {
+    const { play, tap, art, draw } = board(0, Game.preset('middle').save());
+    tap('第 8 天');
+    // Wait for the whole sheet before comparing movement within the page.
+    art.clear();
+    play.tick(.052);
+    play.render(art.p);
+    const leaves = () => art.sprites.filter(s => s.sprite === 'todayLeaf' || s.sprite === 'futureLeaf');
+    const start = leaves(), button = art.labels.get('需求汇总')!;
+    equal(start.length, 6);
+    ok(start.every((s, i) => s.sprite === (i === 0 ? 'todayLeaf' : 'futureLeaf')));
+    draw();
+    draw();
+    const end = leaves();
+    ok(start.at(-1)!.y < end.at(-1)!.y);
+    deepStrictEqual(button, art.labels.get('需求汇总'));
+    draw();
+    deepStrictEqual(leaves(), end);
+    tap('需求汇总');
+    equal(art.sprites.filter(a => a.sprite === 'servicePlate').length, demand(play.game).length);
+    equal(leaves().length, 0);
+});
+
+test('demand counts repeated grades separately and keeps each grade inside its own row', () => {
+    const g = Game.preset('complete'), art = recorder();
+    let secondLine = false;
+    for (const day of [1, 2, 6, 8, 9, 13, 26, 43, 85, 100]) {
+        g.orderList.splice(0, g.orderList.length, ...dayOrders(day));
+        const list = demand(g);
+        for (const age of [0, .13, .27, .51]) {
+            art.clear();
+            const fields: number[][] = [];
+            drawDemand({ p: art.p, hit(x, y, w, h) { fields.push([x, y, w, h]); }, close() {} }, g, () => {}, age);
+            const chips = art.sprites.filter(a => a.sprite === 'levelChip');
+            equal(chips.length, g.current().flatMap(o => o.needs).length);
+            const rows = fields.filter(([, , w]) => w === 578);
+            equal(rows.length, list.length);
+            for (const [i, [, y]] of rows.entries()) {
+                const group = chips.filter(c => c.y - c.width / 2 > y && c.y + c.width / 2 < y + 96);
+                equal(group.length, list[i].levels.length);
+                if (group.length > 4) secondLine = true;
+                for (const [j, c] of group.entries()) {
+                    ok(c.x - c.width / 2 > 330 && c.x + c.width / 2 < 546);
+                    for (const other of group.slice(j + 1)) {
+                        ok(Math.hypot(c.x - other.x, c.y - other.y) > (c.width + other.width) / 2);
+                    }
+                }
+            }
+        }
+    }
+    ok(secondLine);
+});
+
 test('the board keeps its calendar and demand controls but no gene icon or hidden footer targets', () => {
     for (const extra of [0, 466]) {
         const { tap, play, art, draw } = board(extra, Game.preset('middle').save());
@@ -766,7 +851,7 @@ test('order products open their chain in place before construction and when read
     play.up(dish.x, dish.y);
     draw();
     equal(play.currentPage, 'board');
-    ok(art.labels.has('产品链图鉴') && art.labels.has('?'));
+    ok(art.labels.has('产品链图鉴') && art.images.includes('uiUnknown'));
     ok(art.labels.has('黄油爆米花发射器') && art.labels.has('未建造'));
     ok(art.labels.has('1 级') && art.labels.has('12 级'));
     ok(!art.sprites.some(s => s.sprite.startsWith('harvest') && s.width > 100));
@@ -781,6 +866,9 @@ test('order products open their chain in place before construction and when read
     tap('免费建造');
     equal(play.game.sourceFor(0), center);
     equal(play.game.supply.totalStock, 0);
+    ok(!art.labels.has('定位发射器'));
+    play.tick(.75);
+    draw();
     tap('定位发射器');
     equal(play.currentPage, 'board');
     ok(play.game.prepareTicket(play.game.current()[0]));

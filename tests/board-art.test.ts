@@ -2,11 +2,15 @@ import { test } from 'node:test';
 import { deepStrictEqual, equal, ok } from 'node:assert/strict';
 import sharp from 'sharp';
 import { center, maxGoodsLevel, productTitles } from '../cocos/assets/scripts/Config';
+import { decorated } from '../cocos/assets/scripts/Decor';
+import { Viewport, headerY } from '../cocos/assets/scripts/Viewport';
+import { drawSky, headerLayout, tabCenter } from '../cocos/assets/scripts/ui/Navigation';
 import { Game } from '../cocos/assets/scripts/Game';
 import { atlas, baseMachineArt, boardGoodsSize, machineIcon, factoryGoodsArt, fx, goodsArt, type Paint } from '../cocos/assets/scripts/Paint';
 import { Play } from '../cocos/assets/scripts/Play';
 import { BoardFeedback } from '../cocos/assets/scripts/board/BoardFeedback';
 import { cx, cy, held, pose, tileSize } from '../cocos/assets/scripts/board/BoardMotion';
+import { village } from '../cocos/assets/scripts/board/BoardView';
 import { drawBadge, drawPiece } from '../cocos/assets/scripts/board/BoardPiece';
 import { drawProductChain } from '../cocos/assets/scripts/ui/BoardDialogs';
 import { drawWarehouse } from '../cocos/assets/scripts/ui/WarehouseDialog';
@@ -41,15 +45,16 @@ test('the catalog keeps four fixed slots per row and only reveals discovered pro
         for (const known of [[], [3, 5, 12], all]) {
             known.forEach((level, i) => game.board[cells[i]] = { kind: 'goods', product, level });
             const { p, labels, sprites } = recorder();
-            const marks: { x: number; y: number }[] = [], text = p.text;
-            p.text = (...args) => {
-                if (args[0] === '?') marks.push({ x: args[1], y: args[2] });
-                text(...args);
-            };
             drawProductChain({ p, hit() {}, close() {} }, game, product);
+            const marks = sprites.filter(s => s.sprite === 'uiUnknown');
+            equal(sprites.filter(s => s.sprite === 'uiNext').length, 9);
             const forms = sprites.filter(s => /^(harvest|riceCakes)/.test(s.sprite));
             equal(marks.length, maxGoodsLevel - known.length);
             equal(forms.length, known.length);
+            equal(sprites.filter(s => s.sprite === 'caseOak').length, maxGoodsLevel - known.length);
+            equal(sprites.filter(s => s.sprite === 'caseRuby').length, Number(known.includes(maxGoodsLevel)));
+            equal(sprites.filter(s => s.sprite === (product < 6 ? 'caseJade' : 'caseSky')).length,
+                known.filter(level => level < maxGoodsLevel).length);
             const slots = all.map(level => labels.get(level + ' 级')!);
             equal(new Set(slots.map(([x]) => x)).size, 4);
             equal(new Set(slots.map(([, y]) => y)).size, 3);
@@ -75,7 +80,7 @@ test('every rice cake, dispenser, control and effect has visible art and a trans
     deepStrictEqual(atlas.effects, [4, 2]);
     for (const sheet of ['riceCakes', 'dispensers', 'navigation', 'effects'] as const) {
         const [cols, rows] = atlas[sheet];
-        const bundle = sheet === 'navigation' ? 'resources' : 'board';
+        const bundle = sheet === 'navigation' ? 'resources' : sheet === 'riceCakes' ? 'board-rice' : 'board';
         const region = bundleArt[bundle][sheet];
         const source = sharp(`cocos/assets/${bundle}/${region?.page ?? sheet}.png`);
         if (region) {
@@ -101,7 +106,7 @@ test('every rice cake, dispenser, control and effect has visible art and a trans
 
 test('each rice cake grows from a single cracker through the tiered display', async () => {
     const [cols, rows] = atlas.riceCakes;
-    const { data, info } = await sharp('cocos/assets/board/riceCakes.png').extractChannel('alpha')
+    const { data, info } = await sharp('cocos/assets/board-rice/riceCakes.png').extractChannel('alpha')
         .raw().toBuffer({ resolveWithObject: true });
     const side = info.width / cols;
     equal(info.height, side * rows);
@@ -157,7 +162,7 @@ test('every board product grows in visible area with or without its customer pin
     const { page, rect: [left, top, width, height] } = bundleArt.production.harvest;
     const grids = {
         harvest: sharp('cocos/assets/production/' + page + '.png').extract({ left, top, width, height }),
-        riceCakes: sharp('cocos/assets/board/riceCakes.png'),
+        riceCakes: sharp('cocos/assets/board-rice/riceCakes.png'),
     };
     for (const sheet of ['harvest', 'riceCakes'] as const) {
         const [cols, rows] = atlas[sheet];
@@ -169,8 +174,6 @@ test('every board product grows in visible area with or without its customer pin
             let previous = 0, previousMarked = 0, previousWidth = 78;
             for (let level = 1; level <= 12; level++) {
                 art.clear();
-                const boxes: number[][] = [];
-                art.p.box = (x, y, w, h, r) => { boxes.push([x, y, w, h, r]); };
                 const item = { kind: 'goods' as const, product, level };
                 drawPiece(view, item, pose(100, 100));
                 drawBadge(view, item, 100, 100, 'R1');
@@ -180,7 +183,9 @@ test('every board product grows in visible area with or without its customer pin
                 equal(piece.x, 100);
                 equal(piece.y, 100);
                 equal(art.labels.size, 0);
-                const [x, y, w, h, radius] = boxes[0];
+                const pin = art.sprites.find(s => s.sprite === 'uiPearl');
+                ok(pin);
+                const w = pin.width, h = w, radius = w / 2, x = pin.x - radius, y = pin.y - radius;
                 const u = frame % cols * side, v = Math.floor(frame / cols) * side;
                 // Project the alpha of each source texel at the size actually drawn.
                 const scale = piece.width / side;
@@ -362,6 +367,63 @@ test('leaving during the last sale restores a settled day without replaying the 
     }
 });
 
+test('claiming a recovered day pays once and sends only the bonus rows to their live destinations', () => {
+    const game = new Game();
+    for (const field of game.farm.fields) field.open = true;
+    while (game.day <= 9) {
+        while (game.blueprint !== undefined) ok(game.build(game.blueprint));
+        for (const order of game.current()) ok(game.prepareTicket(order) && game.deliver(order));
+        if (game.day === 9) break;
+        ok(game.confirmDay());
+    }
+    const snapshot = game.save(), { gold, genes, storage } = game.reward();
+    ok(game.settling && gold > 0 && genes > 0 && storage && game.reward().blueprint !== null);
+    for (const extra of [0, 475]) for (const exit of ['rest', 'hide', 'switch']) {
+        const play = new Play({ save() {}, sound() {}, music() {} }, snapshot);
+        play.openFarm = () => {};
+        play.extraHeight = () => extra;
+        const art = recorder();
+        const draw = () => { art.clear(); play.render(art.p); };
+        const sprites = (id: string) => art.sprites.filter(s => s.sprite === id);
+        draw();
+        const [x, row] = art.labels.get('领取并进入第 10 天')!, y = row * 1334 / (1334 + extra);
+        const start = sprites('uiCoins')[0];
+        for (let n = 0; n < 2; ++n) { play.down(x, y); play.up(x, y); }
+        draw();
+        ok(sprites('icons0').some(s => s.x === start.x && s.y === start.y));
+        play.tick(.29);
+        draw();
+        equal(sprites('uiCoins').length, 0);
+        equal(sprites('uiChest').length, 1);
+        equal(sprites('uiBlueprint').length, 1);
+        equal(sprites('navigation1').length, 1);
+        const cell = play.game.warehouseIndex;
+        if (exit === 'hide') { play.hide(); play.show(); }
+        if (exit === 'switch') { play.selectPage('factory'); play.selectPage('board'); }
+        draw();
+        if (exit === 'rest') {
+            play.tick(.36);
+            draw();
+            const glows = sprites('effects' + fx.glow);
+            const at = (x: number, y: number) => glows.some(sprite => sprite.x === x && sprite.y === y);
+            ok(at(headerLayout(undefined).coinX, headerY));
+            ok(at(cx(cell), cy(cell) + play.boardInset));
+            for (const page of ['farm', 'factory'] as const) {
+                const hit = tabCenter(page, true, extra);
+                ok(at(hit.x, hit.y));
+            }
+            play.tick(.2);
+            draw();
+        }
+        equal(sprites('uiChest').length + sprites('uiBlueprint').length + sprites('navigation1').length, 0);
+        equal(play.game.day, 10);
+        equal(play.game.coins, game.coins + gold);
+        equal(play.game.genes, game.genes + genes);
+        equal(play.game.capacity, game.capacity + storage);
+        ok(!play.game.confirmDay());
+    }
+});
+
 test('sealed, flying and lifted pieces keep their level-specific size without corner grades', () => {
     const art = recorder(), view = pieceView(art.p);
     for (const product of [0, 11]) for (const level of [1, 9, 10, 12]) {
@@ -374,7 +436,7 @@ test('sealed, flying and lifted pieces keep their level-specific size without co
             equal(food?.y, at.y);
             if (!at.lift) {
                 drawBadge(view, item, at.x, at.y);
-                ok(art.images.includes('icons3'));
+                ok(art.images.includes('lockGold'));
             }
             equal(art.labels.size, 0);
         }
@@ -402,16 +464,13 @@ test('switch appears only for a paired product and stock follows the selected ou
         const item = { kind: 'source' as const, product: id, level: 1 };
         view.products[id].open = true;
         view.products[(id + 5) % 12].open = true;
-        let switchShown = false;
-        art.p.box = (x, y, w, h) => {
-            if (x + w / 2 === 129 && y + h / 2 === 72 && w >= 34) switchShown = true;
-        };
         drawPiece(view, item, pose(100, 100));
-        ok(!switchShown);
+        ok(!art.images.includes('uiSwap'));
         art.clear();
         view.products[(id + 6) % 12].open = true;
         drawPiece(view, item, pose(100, 100));
-        ok(switchShown);
+        const button = art.sprites.find(s => s.sprite === 'uiSwap');
+        ok(button && button.x === 129 && button.y === 72 && button.width >= 34);
         deepStrictEqual(art.images.filter(a => a.startsWith('dispensers')), ['dispensers' + id]);
         deepStrictEqual(art.images.filter(a => a.startsWith('stockDigits')),
             [...String(view.products[id].stock)].map(d => 'stockDigits' + d));
@@ -470,12 +529,8 @@ test('a stopped hold clears its meter and the empty dispenser settles while the 
     const art = recorder(), play = started();
     play.game.supply.state.stock[2][0] = 1;
     const x = cx(center), y = cy(center);
-    let meter = false;
-    art.p.box = (left, top, width) => {
-        if (left === x - 15 && top === y - 45 && width === 30) meter = true;
-    };
+    const meter = () => art.sprites.find(s => s.sprite === 'cocoa' && s.x === x && s.y === y - 40);
     const draw = (dt: number) => {
-        meter = false;
         art.clear();
         play.tick(dt);
         play.render(art.p);
@@ -483,19 +538,103 @@ test('a stopped hold clears its meter and the empty dispenser settles while the 
     };
     play.down(x, y);
     draw(.25);
-    ok(meter);
+    ok(meter());
+    ok(art.sprites.some(s => s.sprite === 'uiKernel' && s.y === y - 40));
     draw(.08);
-    ok(!meter && art.labels.has('库存不足'));
+    ok(!meter() && art.labels.has('库存不足'));
     ok(draw(.035).x !== x);
     equal(draw(.25).x, x);
-    ok(!meter);
+    ok(!meter());
     play.up(x, y);
     equal(play.game.supply.totalStock, 0);
+});
+
+test('the shop skyline keeps both landmarks, a fixed axle and rising steam with top bleed', () => {
+    for (const [horizon, bleed] of [[151, 0], [305, 29], [504, 68]]) {
+        const { p } = recorder();
+        const details: Parameters<NonNullable<Paint['image']>>[] = [];
+        p.image = (...args) => details.push(args);
+        const capture = (second: number) => {
+            details.length = 0;
+            village(p, horizon, bleed, second);
+            const sails = details.find(a => a[0] === 'millSails')!;
+            const steam = details.filter(a => a[0] === 'villageSteam');
+            equal(steam.length, 3);
+            // The rotor clears the first customer on short and tall phones,
+            // even while its square is turned through 45 degrees.
+            ok(sails[1] > sails[3] / Math.SQRT2);
+            ok(sails[1] + sails[3] / Math.SQRT2 < (horizon <= 151 ? 79 : 72));
+            for (const [, x, y, w, h, opacity] of [sails, ...steam]) {
+                ok(x > w / 2 && x < 750 - w / 2 && y + h / 2 < horizon);
+                ok(opacity! >= 0 && opacity! <= 1);
+            }
+            const sky = details.find(a => a[0] === 'skyBand');
+            if (horizon + bleed > 280) ok(sky && sky[2] - sky[4] / 2 <= -bleed);
+            return { sails, steam };
+        };
+        const first = capture(0), later = capture(.31);
+        deepStrictEqual(first.sails.slice(1, 5), later.sails.slice(1, 5));
+        ok(first.sails[6]! < later.sails[6]!);
+        ok(first.steam[0][2] > later.steam[0][2]);
+    }
+});
+
+test('the walnut counter stops behind the receipt rail and the inlay fits below the tray', () => {
+    for (const height of [667, 736, 800, 900, 982]) for (const capsule of [false, true]) {
+        const v = new Viewport();
+        if (capsule) v.fitDouyin(375, height, {left:0, right:375, top:24, bottom:height-12},
+            {left:275, right:367, top:30, bottom:56});
+        else v.fit(375, height);
+        const art = recorder(), play = new Play({save() {}, music() {}, sound() {}}, undefined, v);
+        const edges = new Map<string, {top: number; bottom: number}>();
+        const original = art.stage.image.bind(art.stage);
+        art.stage.image = (...args) => {
+            const [key, , y, , h] = args;
+            edges.set(key, {top: y + art.offset - h/2, bottom: y + art.offset + h/2});
+            original(...args);
+        };
+        play.render(decorated(art.stage));
+        const counter = edges.get('counter')!, tray = edges.get('tray')!;
+        const rail = edges.get('wood4')!, dock = edges.get('mainRail')!;
+        ok(rail.top <= counter.top && counter.top < rail.bottom);
+        ok(counter.bottom >= dock.top && edges.get('millSails')!.bottom < rail.top);
+        const gold = edges.get('marquetry');
+        if (gold) ok(gold.top > tray.bottom && gold.bottom < dock.top);
+        else ok(dock.top - tray.bottom <= 25);
+    }
+});
+
+test('swallows bank around the mail balloon inside the clear sky on both screens', () => {
+    const { p } = recorder();
+    const stack: Parameters<NonNullable<Paint['image']>>[] = [];
+    p.image = (...args) => stack.push(args);
+    for (const loading of [false, true]) for (const room of [44, 62, 93, 173, 273, 446]) {
+        let crossed = false;
+        for (let i = 0; i <= 480; ++i) {
+            stack.length = 0;
+            drawSky(p, 94 + room, i / 24, loading);
+            const birds = stack.filter(([id]) => id.startsWith('swallow'));
+            const post = stack.find(([id]) => id === 'skyPost');
+            equal(birds.length, room < 45 ? 0 : 2);
+            equal(!!post, room > 92);
+            for (const bird of birds) {
+                const [, x, y, w, h] = bird;
+                ok(y - h/2 > 94 && y + h/2 < 94 + room);
+                if (!post) continue;
+                ok(stack.indexOf(bird) < stack.indexOf(post));
+                if (Math.abs(x - post[1]) > (w + post[3]) / 2) continue;
+                crossed = true;
+                if (room > 250) ok(Math.abs(y - post[2]) > (h + post[4]) / 2);
+            }
+        }
+        equal(crossed, room > 92);
+    }
 });
 
 test('warehouse plate reflects an expanded capacity', () => {
     const art = recorder();
     drawPiece(pieceView(art.p), { kind: 'warehouse', level: 1, product: 0 }, pose(400, 710));
+    ok(art.images.includes('stockSlash'));
     deepStrictEqual(art.images.filter(a => a.startsWith('stockDigits')), ['stockDigits8', 'stockDigits1', 'stockDigits0']);
 });
 

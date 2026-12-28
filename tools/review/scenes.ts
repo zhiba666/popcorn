@@ -12,6 +12,7 @@ import { defaultFarmScale } from '../../cocos/assets/scripts/farm/FarmView';
 import { tabTop } from '../../cocos/assets/scripts/ui/Navigation';
 import { maxSpeed } from '../../cocos/assets/scripts/workshop/Factory';
 import { createStage, setFarmScale } from './stage';
+import type { Recordings } from './flows';
 import type { Textures } from './textures';
 
 const farmViews = [
@@ -45,7 +46,7 @@ export function hall(day: number) {
     }
 }
 
-export async function renderScenes(textures: Textures, root: string) {
+export async function renderScenes(textures: Textures, root: string, rec?: Recordings) {
     const farm = join(root, 'farm'), workshop = join(root, 'workshop');
     mkdirSync(farm, { recursive: true });
     mkdirSync(workshop, { recursive: true });
@@ -66,7 +67,9 @@ export async function renderScenes(textures: Textures, root: string) {
         render();
         if (!seen.size) throw Error('No art drawn in ' + name);
         writeFileSync(join(dir, name + '.png'), canvas.toBuffer('image/png'));
-        shots[dir === farm ? 'farm' : 'workshop'].push(name);
+        const group = dir === farm ? 'farm' : 'workshop';
+        if (rec) rec[group + '/' + name] = { frames: [...seen], logs: [] };
+        shots[group].push(name);
     }
 
     for (const [name, position, scale, open, ready] of farmViews) {

@@ -10,6 +10,7 @@ import { recipe } from '../cocos/assets/scripts/farm/FarmLine';
 import { cropSizes, sceneSlots } from '../cocos/assets/scripts/farm/FarmData';
 import type { FarmStation, Field } from '../cocos/assets/scripts/farm/Farm';
 import { Game, offlineLimit } from '../cocos/assets/scripts/Game';
+import { ArtTask, workFarmPages } from '../cocos/assets/scripts/ArtBundles';
 import { FarmScreen } from '../cocos/assets/scripts/farm/FarmScreen';
 import { crops, harvestEffects } from '../cocos/assets/scripts/farm/FarmHarvest';
 import type { Brush } from '../cocos/assets/scripts/farm/FarmSprites';
@@ -195,6 +196,7 @@ test('crop reactions use bounded atlas parts and distinct paths from the plant t
                 ok(u>=0 && v>=0 && a>0 && b>0 && u+a<=width && v+b<=height,id);
                 if(angle)parts.add(id);
             }
+            if(id==='cowBody'||(id==='cowSmile'&&angle))parts.add(id);
             if(id==='farm50'||id==='farm55'||(id==='caneChip'&&angle))parts.add(id);
         },
         art(sheet,i,x,y,w){flights.push({x,y,w})},
@@ -216,7 +218,7 @@ test('crop reactions use bounded atlas parts and distinct paths from the plant t
         };
         const start=at(0),motion=at(.11);
         if(kind==='milk'){
-            ok(parts.has('rgCow'));
+            ok(parts.has('cowBody') && parts.has('cowSmile'));
             ok(motion[0].y<start[0].y && motion[0].w>start[0].w);
         }else if(kind==='berry'){
             equal(start.length,1);equal(motion.length,1);
@@ -1424,11 +1426,95 @@ test('fast loading groups dock vibrations without delaying individual payments',
     equal(f.waiting,0);
 });
 
+test('a failed work preload keeps the new farm playable and the first field waits for its art', async t => {
+    t.mock.method(console, 'warn', () => {});
+    const v = new Viewport(), play = gameScreen(v), f = play.game.farm;
+    let finish!: () => void;
+    const gate = new Promise<void>(resolve => { finish = resolve; });
+    const attempts: boolean[] = [];
+    const work = new ArtTask(async background => {
+        attempts.push(background);
+        if (background) throw Error('offline');
+        await gate;
+    });
+    const demo = new FarmScreen(v, play, async () => {}, undefined, {work});
+    await demo.enter();
+    ok(demo.ready);
+    deepStrictEqual(attempts, []);
+    await demo.warmWork();
+    ok(demo.ready);
+    equal(demo.warmWork(), undefined);
+    buy(f, 0, 'mill');
+    const cash = f.cash;
+    stand(f, 0, 'unlock');
+    demo.tick(3);
+    ok(!demo.ready && !f.fields[0].open);
+    equal(f.cash, cash);
+    ok(!drawFarm(demo).labels.includes('重新加载'));
+    deepStrictEqual(attempts, [true, false]);
+    finish();
+    await new Promise(resolve => setImmediate(resolve));
+    ok(demo.ready && !f.fields[0].open);
+    demo.tick(.02);
+    ok(!f.fields[0].open);
+    demo.tick(1.5);
+    ok(f.fields[0].open && demo.ready);
+    deepStrictEqual(attempts, [true, false]);
+});
+
+test('a returning player can retry both required farm bundles with a single tap', async t => {
+    t.mock.method(console, 'warn', () => {});
+    const play = gameScreen(new Viewport());
+    openCorn(play.game.farm);
+    let base = 0, work = 0;
+    const screen = new FarmScreen(new Viewport(), play, async () => {
+        if (++base === 1) throw Error('offline');
+    }, undefined, {work: new ArtTask(async () => {
+        if (++work === 1) throw Error('offline');
+    })});
+    await screen.enter();
+    ok(!screen.ready && drawFarm(screen).labels.includes('重新加载'));
+    screen.down(W / 2, H / 2 + 53);
+    screen.up(W / 2, H / 2 + 53);
+    await new Promise(resolve => setImmediate(resolve));
+    ok(screen.ready);
+    deepStrictEqual([base, work], [2, 2]);
+});
+
+test('a warning can drop speculative work and distant fields but cannot erase visible crops', async () => {
+    const viewport = new Viewport(), play = gameScreen(viewport), farm = play.game.farm;
+    const work = new ArtTask(async () => {}), extra = new ArtTask(async () => {});
+    const screen = new FarmScreen(viewport, play, async () => {}, undefined, {work, extra});
+    await screen.enter();
+    await screen.warmWork();
+    screen.trimOptional();
+    equal(work.state, 'idle');
+    ok(screen.ready);
+    play.game.cash += construction.mill + construction.unlock[1];
+    openCorn(farm);
+    buy(farm, 1, 'mill');
+    buy(farm, 1, 'unlock');
+    Object.assign(farm.player, layout.spawn);
+    await screen.enter();
+    await extra.load();
+    screen.view.relocate(farm);
+    ok(drawFarm(screen).images.has('rgTurf'));
+    ok(!screen.view.needsExtraArt(farm));
+    screen.trimOptional();
+    equal(extra.state, 'ready');
+    Object.assign(farm.player, farm.fields[4].gate);
+    screen.view.relocate(farm);
+    ok(!drawFarm(screen).images.has('rgTurf'));
+    screen.trimOptional();
+    equal(extra.state, 'idle');
+    ok(screen.ready && work.state === 'ready');
+});
+
 test('pasture art preloads on unlock and never blocks the distant corn field or navigation',async()=>{
     const v=new Viewport(),play=gameScreen(v),f=play.game.farm;
     let finish!:()=>void, loads=0;
     const loading=new Promise<void>(resolve=>{finish=resolve});
-    const demo=new FarmScreen(v,play,async()=>{},undefined,()=>{++loads;return loading});
+    const demo=new FarmScreen(v,play,async()=>{},undefined,{extra:new ArtTask(()=>{++loads;return loading})});
     await demo.enter();
     equal(loads,0);
     play.game.cash+=construction.unlock[1]+2*construction.mill;
@@ -1467,7 +1553,7 @@ test('a slow field download preserves the first unlock animation without delayin
     const play=gameScreen(new Viewport()),f=play.game.farm;
     let finish!:()=>void;
     const loading=new Promise<void>(resolve=>{finish=resolve});
-    const demo=new FarmScreen(new Viewport(),play,async()=>{},undefined,()=>loading);
+    const demo=new FarmScreen(new Viewport(),play,async()=>{},undefined,{extra:new ArtTask(()=>loading)});
     await demo.enter();
     play.game.cash+=construction.unlock[1]+2*construction.mill;
     openCorn(f);
@@ -1490,9 +1576,9 @@ test('failed pasture download allows retry and can be left via the workshop tab'
     const v=new Viewport(),play=gameScreen(v),f=play.game.farm;
     let calls=0;
     t.mock.method(console,'warn',()=>{});
-    const demo=new FarmScreen(v,play,async()=>{},undefined,async()=>{
+    const demo=new FarmScreen(v,play,async()=>{},undefined,{extra:new ArtTask(async()=>{
         if(++calls===1)throw Error('missing pasture');
-    });
+    })});
     play.game.cash+=construction.unlock[1]+2*construction.mill;
     openCorn(f);
     buy(f,1,'mill');
@@ -1560,11 +1646,12 @@ test('the right edge accepts movement and the farm shares board time and saves a
 
 test('farm pages fit the real texture bounds, with an exit available even on load failure', async t=>{
     const dimensions = new Map<string, number[]>();
-    for (const dir of ['farm', 'farm-extra', 'farm-scene']) for (const name of readdirSync('cocos/assets/'+dir)) {
+    for (const dir of ['farm', 'farm-work', 'farm-extra', 'farm-scene']) for (const name of readdirSync('cocos/assets/'+dir)) {
         if (!/\.(png|jpg|webp)$/.test(name)) continue;
         const path = 'cocos/assets/'+dir+'/'+name;
         const page = name.split('.')[0];
-        equal(dir, extraFarmPages.has(page) ? 'farm-extra' : sceneSlots[page] ? 'farm-scene' : 'farm', name);
+        equal(dir, extraFarmPages.has(page) ? 'farm-extra' : sceneSlots[page] ? 'farm-scene' :
+            workFarmPages.has(page) ? 'farm-work' : 'farm', name);
         const meta = JSON.parse(readFileSync(path+'.meta','utf8'));
         const {width,height}=await sharp(path).metadata();
         equal(meta.subMetas['6c48a'].importer,'texture');
@@ -1578,11 +1665,11 @@ test('farm pages fit the real texture bounds, with an exit available even on loa
     }
     deepStrictEqual(new Set(dimensions.keys()), new Set(Object.values(farmArt).map(frame => frame.page)));
     deepStrictEqual(dimensions.get('ring-land'), [530, 530]);
-    deepStrictEqual(dimensions.get('ring-ground'), [671, 419]);
-    deepStrictEqual(dimensions.get('bear-crew'), [672, 504]);
-    deepStrictEqual(dimensions.get('ring-houses'), [316, 100]);
-    deepStrictEqual(dimensions.get('production-line'), [868, 758]);
-    deepStrictEqual(dimensions.get('raccoon'), [800, 1000]);
+    deepStrictEqual(dimensions.get('ring-ground'), [400, 400]);
+    deepStrictEqual(dimensions.get('bear-crew'), [672, 1176]);
+    deepStrictEqual(dimensions.get('ring-houses'), [316, 208]);
+    deepStrictEqual(dimensions.get('production-line'), [1032, 1080]);
+    deepStrictEqual(dimensions.get('raccoon'), [800, 1200]);
     deepStrictEqual(dimensions.get('duck-pond'), [386, 142]);
     deepStrictEqual(dimensions.get('scene-preview'), [1220, 492]);
     for(const [id,{page,rect:[x,y,w,h]}] of Object.entries(farmArt)){
@@ -1592,7 +1679,7 @@ test('farm pages fit the real texture bounds, with an exit available even on loa
     const painted=new Set<string>(), labels=new Set<string>();
     const draw={art(){},box(){},path(){},text(label:string){labels.add(label)},
         image(id:string,x:number,y:number,w:number,h:number){
-            ok(farmArt[id] && Number.isFinite(x+y+w+h) && w>0 && h>0);
+            ok((farmArt[id] || resourcesArt[id]) && Number.isFinite(x+y+w+h) && w>0 && h>0, id);
             painted.add(id);
         }} as unknown as Drawing;
     let fail=true;
@@ -1605,6 +1692,8 @@ test('farm pages fit the real texture bounds, with an exit available even on loa
     await demo.enter();
     demo.render(draw);
     equal(warning.mock.calls.length,1);
+    ok(painted.has('sunrise'));
+    for (const id of painted) ok(resourcesArt[id], 'Retry cannot depend on the farm bundle: ' + id);
     ok(labels.has('重新加载') && labels.has('合 成') && labels.has('工 厂') && labels.has('农 庄'));
     ok(!labels.has('返回'));
     fail=false;

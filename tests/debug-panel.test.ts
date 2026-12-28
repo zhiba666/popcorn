@@ -7,25 +7,32 @@ import { startingCoins } from '../cocos/assets/scripts/farm/FarmGrowth';
 import { Play } from '../cocos/assets/scripts/Play';
 import { DebugPanel } from '../cocos/assets/scripts/ui/DebugPanel';
 import { H, Viewport, W } from '../cocos/assets/scripts/Viewport';
-import { recorder } from './cocosDrawing';
+import { recorder, resourcesArt } from './cocosDrawing';
 
-test('all three pages offer independent debug panels with Cocos DEBUG disabled', () => {
+test('only development builds expose the three independent debug panels', () => {
     // Run the real game entry point with just the engine and asset loading stubbed.
     const [entry] = buildSync({
         entryPoints: ['cocos/assets/scripts/Popcorn.ts'], bundle: true, write: false,
         platform: 'node', external: ['cc'], tsconfigRaw: { compilerOptions: { experimentalDecorators: true } },
     }).outputFiles;
     const cc = {
-        _decorator: { ccclass: () => () => {} }, Component: class {}, KeyCode: {},
+        _decorator: { ccclass: () => () => {}, property: () => () => {} }, Component: class {}, KeyCode: {},
         sys: { localStorage: { getItem() { return null; } } },
     };
-    const app = runInNewContext(entry.text + '\nnew module.exports.Popcorn()', {
-        module: {}, require: (name: string) => name === 'cc/env' ? { DEBUG: false } : cc,
-    });
-    app.stage = { fit() {}, viewport: new Viewport() };
-    app.audio = { music() {}, effects() {}, cue() {} };
-    app.prepareArt = async () => {};
-    app.startGame();
+    function launch(debug: boolean) {
+        const app = runInNewContext(entry.text + '\nnew module.exports.Popcorn()', {
+            module: {}, require: (name: string) => name === 'cc/env' ? { DEBUG: debug } : cc,
+        });
+        app.stage = { fit() {}, viewport: new Viewport() };
+        app.audio = { music() {}, effects() {}, cue() {} };
+        app.prepareArt = async () => {};
+        app.startGame();
+        return app;
+    }
+    const release = launch(false);
+    equal(release.panels, undefined);
+    equal(release.debug, undefined);
+    const app = launch(true);
     for (const [page, title] of Object.entries({ farm: '农庄调试', board: '棋盘调试', factory: '工厂调试' })) {
         app.play.selectPage(page);
         const panel: DebugPanel = app.debug;
@@ -49,7 +56,9 @@ function screen(extra: number) {
     function draw(visible = true) {
         r.clear();
         panel.render(r.stage, visible);
-        deepStrictEqual(r.images, panel.opened ? ['uiClose'] : [], 'Only the shared close icon is needed');
+        for (const key of r.images) ok(resourcesArt[key], 'Unexpected page dependency: ' + key);
+        equal(r.images.filter(key => key === 'uiClose').length, panel.opened ? 1 : 0);
+        if (!panel.opened) deepStrictEqual(r.images, visible ? ['jade'] : []);
     }
     function point(label: string) {
         const sprite = r.sprites.find(s => s.sprite === label);
@@ -67,6 +76,48 @@ function screen(extra: number) {
     return { panel, play, saves, draw, tap, point, labels: r.labels };
 }
 
+test('the frame-rate readout stays in the header without masking a balance or a page tab', () => {
+    for (const extra of [0, 466]) {
+        const v = new Viewport(), r = recorder();
+        if (extra) v.fitDouyin(W, H + extra);
+        const play = new Play({ save() {}, music() {}, sound() {} }, undefined, v);
+        const panel = new DebugPanel(play, v);
+        const norm = (y: number) => y * H / (H + extra);
+        panel.render(r.stage, true, 'FPS 60');
+        const [x, y] = r.labels.get('FPS 60')!;
+        equal(y, r.labels.get('调试')![1]);
+        ok(y < 86 && x < 145);
+        ok(!panel.down(116, norm(53)) && !panel.down(60, norm(H + extra - 24)));
+        ok(panel.down(x, norm(y)));
+        panel.up(x, norm(y));
+        ok(panel.opened);
+        r.clear();
+        panel.render(r.stage, true, 'FPS 59');
+        ok(r.labels.has('FPS 59'));
+    }
+});
+
+test('diagnostics clear the balance, platform cutout and first customer even on a short board', () => {
+    for (const margin of [24, 31, 37, 41, 45, 54]) {
+        const viewport = new Viewport(), canvas = recorder();
+        viewport.fitDouyin(W, H, { left: 0, top: 30, right: W, bottom: H },
+            { left: 570, top: 30 + margin - 22, right: 730, bottom: 30 + margin + 22 });
+        const play = new Play({ save() {}, music() {}, sound() {} }, undefined, viewport);
+        play.selectPage('board');
+        const panel = new DebugPanel(play, viewport);
+        panel.render(canvas.p, true, 'FPS 60');
+        const [x, y] = canvas.labels.get('FPS 60')!;
+        const safe = viewport.menuRow!.hitTop;
+        ok(y - 10 >= safe && (y <= 18 || (y >= 68 && y + 10 < 79)));
+        ok(!panel.down(x, 45));
+        ok(!panel.down(x, 96));
+        ok(!panel.down(x, safe - 1));
+        ok(panel.down(x, y));
+        panel.up(x, y);
+        ok(panel.opened);
+    }
+});
+
 test('debug entry respects the header, consumes modal touches and cancels drags on tall screens', () => {
     const { panel, play, draw, tap, point, saves } = screen(466);
     const entry = point('调试');
@@ -74,6 +125,7 @@ test('debug entry respects the header, consumes modal touches and cancels drags 
     equal(panel.down(...entry), false);
     draw();
     equal(panel.down(150, entry[1]), false, 'tapping the balance still reaches the game');
+    equal(panel.down(entry[0], 42 * H / (H + 466)), false, 'tapping the coin is not a debug tap');
     tap('调试');
     ok(panel.opened && panel.down(375, 1280));
     panel.up(375, 1280);

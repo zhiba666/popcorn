@@ -1,3 +1,4 @@
+import { meter } from '../Ui';
 import { clamp, depth, flightSeconds, harvestKinds, pickupSeconds } from './Farm';
 import type { Farm, Field, Reward, Spot } from './Farm';
 import { cropSizes, pivots } from './FarmData';
@@ -6,13 +7,13 @@ import { fieldArt, milkOffset, stripId } from './FarmFieldArt';
 import { anchored, produce, riceHeight, riceStalk, riceStrip, shadow, spark, sprite } from './FarmSprites';
 import type { Brush } from './FarmSprites';
 import { W } from '../Viewport';
+import { reachHeight, type Handful } from './FarmRaccoon';
 
 const scythe=48, slash=49, straw=50, leaf=55;
 
 // Fixed source rectangles let Creator reuse the same few frames. Rotate each
 // moving part around a joint in atlas pixels, leaving feet and roots planted.
 type Rect = [number,number,number,number];
-const cowBody:Rect=[0,0,84,123], cowHead:Rect=[80,0,80,66];
 const hazelTrunk:Rect=[58,120,50,40], hazelCrown:Rect=[0,0,158,126];
 const cocoaTrunk:Rect=[58,115,50,40], cocoaCrown:Rect=[0,0,160,121];
 // Attachment points on the ripe artwork, in the same coordinates as the crown.
@@ -51,17 +52,43 @@ function part(p:Brush,id:string,x:number,y:number,size:number,alpha:number,flip:
     p.image(id,x+sign*scale*cx,y+scale*cy,a*scale,b*scale,alpha,angle*sign,flip,undefined,rect);
 }
 
+// Use the same hoof anchor as rgCow. Each expression is a complete head
+// rotating around (103, 57) on the body, nine pixels left of the face centre.
+function calf(p: Brush, x: number, y: number, size: number, alpha: number, flip: boolean,
+              head: 'cowHead' | 'cowSleep' | 'cowGraze' | 'cowSmile', turn: number) {
+    const scale = size / 160, side = flip ? -1 : 1;
+    const cy = y - 123 * (pivots.rgCow[1] - .5) * scale;
+    const angle = turn * side, c = Math.cos(angle), s = Math.sin(angle);
+    sprite(p, 'cowBody', x, cy, size, 123 * scale, alpha, 0, flip);
+    sprite(p, head, x + (23 * side + 9 * side * c + 14 * s) * scale,
+        cy + (-4.5 + 9 * side * s - 14 * c) * scale, 94 * scale, 79 * scale, alpha, angle, flip);
+}
+
 function cowReaction(p:Brush,x:number,y:number,size:number,alpha:number,flip:boolean,age:number) {
     const u=age/.5, nod=Math.sin(3*Math.PI*u)*(1-u);
     const turn=.29*nod-.11*Math.sin(Math.PI*u);
     // Both layers scale about the hooves. The head follows a second joint at the neck.
     const body=size*(1-.048*nod);
-    part(p,'rgCow',x,y,body,alpha,flip,cowBody);
-    part(p,'rgCow',x,y,body,alpha,flip,cowHead,turn,103,57);
+    calf(p, x, y, body, alpha, flip, u > .17 && u < .84 ? 'cowSmile' : 'cowHead', turn);
     if(u<.75) {
         const side=flip?-1:1, glint=Math.sin(Math.PI*u/.75);
         sprite(p,spark,x+side*size*(.37+.12*u),y-size*(.57+.31*u),19,24,glint,3*u);
     }
+}
+
+// Work from both ends of the milk timer. Returning to this field, or loading
+// a save, resumes the right pose without scheduling a separate animation.
+function restCalf(p: Brush, x: number, y: number, size: number, alpha: number, flip: boolean,
+                  elapsed: number, left: number, rhythm: number) {
+    const age = Math.min(elapsed - .5, left);
+    const chew = rhythm > 4.9 && rhythm < 7.15;
+    const id = age < .16 ? 'cowKneel' : age < .39 ? 'cowSit' : chew ? 'cowNibble' : 'cowNap';
+    const [, , w, h] = fieldArt[id].rect;
+    const settle = clamp(age / .39, 0, 1);
+    const breath = Math.sin(rhythm * Math.PI * 2 / 2.9);
+    const width = size * (id === 'cowSit' ? .93 : .97);
+    const height = width * h / w * (1 + .021 * breath - .06 * Math.sin(Math.PI * settle));
+    sprite(p, id, x, y - .49 * height, width, height, alpha, 0, flip);
 }
 
 function crownAngle(hazel:boolean,age:number) {
@@ -149,15 +176,22 @@ export function crops(p:Brush,farm:Farm,field:Field,area:number,ox:number,oy:num
             const mix=variation(row,col);
             const cow=plot.kind==='milk';
             const px=x+(cow?Math.sin(row*43+col*7)*11:0);
-            const py=y+(cow?Math.sin(col*71+row*4)*7+Math.sin(clock*2+j)*2:0);
+            const py=y+(cow?Math.sin(col*71+row*4)*7:0);
             const size=crop.width*(1+mix*(cow ? .1 : .052));
             const covers=player.y<a.y && a.y-player.y<size && Math.abs(player.x-a.x)<size*.52;
             const recovery=clamp(1-left/(a.cycle*.5),0,1);
-            const alpha=covers ? .44 : left ? crop.cutOpacity+(1-crop.cutOpacity)*recovery : 1;
+            const alpha=covers ? .44 : 1;
             sprite(p,shadow,px,py,size*1.15,size*.28);
+            const rhythm = (farm.visualClock + j * 2.19) % 8.7;
+            const blink = rhythm > 2.37 && rhythm < 2.52;
+            const chew = rhythm > 5.12 && rhythm < 6.56;
             if(cow && elapsed<.5) {
-                const fade=clamp((elapsed-.36)/.14,0,1);
-                cowReaction(p,px,py,size,covers?alpha:1-(1-alpha)*fade,mix<0,elapsed);
+                cowReaction(p,px,py,size,alpha,mix<0,elapsed);
+            } else if (cow && left) {
+                restCalf(p, px, py, size, alpha, mix < 0, elapsed, left, rhythm);
+            } else if (cow && (blink || chew) && !a.damage) {
+                const dip = blink ? .08 : .19 + .08 * Math.sin((rhythm - 5.12) * 16);
+                calf(p, px, py, size, alpha, mix < 0, blink ? 'cowSleep' : 'cowGraze', dip);
             } else if(!cow && elapsed<flightSeconds) treeReaction(p,crop.cut,px,py,size,alpha,mix<0,elapsed);
             else anchored(p,left?crop.cut:crop.ripe,px,py,size,alpha,recoil*(cow ? .034 : .067),mix<0);
             if(!cow && left && recovery>0)
@@ -212,8 +246,7 @@ export function crops(p:Brush,farm:Farm,field:Field,area:number,ox:number,oy:num
         const health=farm.durability(plant);
         if(health<=0 || health>=1)continue;
         const y=plant.y+oy-(sparse ? crop.width*.9 : crop.width*.77);
-        p.box(x-bar/2-2,y-2,bar+4,10,5,'#573829');
-        p.box(x-bar/2,y,bar*health,6,3,health<.34?'#ff9951':'#ffea69');
+        meter(p,x-bar/2,y,bar,health,6,health<.34?'Coral':'Gold');
     }
 }
 
@@ -297,10 +330,11 @@ function scatter(p:Brush,area:number,row:number,col:number,x:number,y:number,age
         if(rice) {
             const w=28+64*u;
             p.image('pondRipple',x,y,w,w*.32,1-u*u);
+            if(u<.55)p.image('pondSplash',x,y-6,39+w*.4,23,1-u/.55);
             for(let s=-1;s<=1;s+=2) {
                 if(s*seed>.4)continue;
                 const d=(7+seed*s)*(1-u*u);
-                p.box(x+s*(9+29*u)-d/2,y-(26+seed*s*10)*arc-d,d,d*1.36,d/2,'#c5fff5');
+                p.image('dewDrop',x+s*(9+29*u),y-(26+seed*s*10)*arc-d*.4,d*1.4,d*2,1-u*u,s*(u-.5));
             }
         }else sprite(p,spark,x-dx*.6,py+13,10,19,1-u,seed+u*2);
     }else if(cane) {
@@ -309,6 +343,21 @@ function scatter(p:Brush,area:number,row:number,col:number,x:number,y:number,age
         sprite(p,leaf,x+dir*10+dx,py,27,32,1-u*u,dir*u*5+seed);
         if(seed>0)sprite(p,leaf,x-dir*10-dx*.84,y-18-21*arc+11*u,20,16,1-u,-dir*(u*4+.5),true);
     }
+}
+
+function treeAttachment(area: number, row: number, col: number, age: number) {
+    const nut = harvestKinds[area] === 'nut', { crop } = fields[area];
+    const release = nut ? 0 : .085;
+    const mix = variation(row, col), side = mix < 0 ? -1 : 1;
+    const [width, h] = cropSizes[crop.ripe], scale = crop.width * (1 + mix * .052) / width;
+    const [cx, cy] = (nut ? nutClusters : cocoaPods)[(row + col) % 3];
+    const joint = nut ? 123 : 118, angle = crownAngle(nut, Math.min(age, release));
+    const a = Math.cos(angle), b = Math.sin(angle);
+    return {
+        x: side * scale * ((cx - 80) * a - (cy - joint) * b),
+        y: scale * (joint + (cx - 80) * b + (cy - joint) * a - h * pivots[crop.ripe][1]),
+        release,
+    };
 }
 
 // Both destinations share the same release, arc and first contact with the soil.
@@ -326,16 +375,9 @@ function drop(p:Brush,area:number,row:number,col:number,x:number,y:number,age:nu
     if(kind==='milk') {
         release=.18; fall=.17; fromX=14; height=145; rise=0; drift=0; lift=32; bend=-23;
     }else if(kind==='nut'||kind==='cocoa') {
-        const nut=kind==='nut', {crop}=fields[area];
-        release=nut ? 0 : .085; fall=nut ? .19 : .21;
-        const mix=variation(row,col), side=mix<0?-1:1;
-        const [width,h]=cropSizes[crop.ripe], scale=crop.width*(1+mix*.052)/width;
-        const [cx,cy]=(nut?nutClusters:cocoaPods)[(row+col)%3];
-        // Follow the real rotating attachment point until the fruit detaches.
-        const joint=nut?123:118, angle=crownAngle(nut,Math.min(age,release));
-        const a=Math.cos(angle), b=Math.sin(angle);
-        fromX=side*scale*((cx-80)*a-(cy-joint)*b);
-        height=(h*pivots[crop.ripe][1]-joint-(cx-80)*b-(cy-joint)*a)*scale;
+        const nut = kind === 'nut', pos = treeAttachment(area, row, col, age);
+        release = pos.release; fall = nut ? .19 : .21;
+        fromX = pos.x; height = -pos.y;
         drift=Math.sign(fromX)*(nut?12:7); rise=nut?0:3; lift=nut?42:30; bend=drift*1.8;
     }else if(kind==='berry') {
         height=30; rise=36+7*seed; fall=.17; lift=66+seed*14;
@@ -373,12 +415,48 @@ function drop(p:Brush,area:number,row:number,col:number,x:number,y:number,age:nu
     else produce(p,area,px,py,span);
 }
 
-export function harvestEffects(p:Brush,farm:Farm,ox:number,oy:number,bag:Spot,height:number,width=W) {
+// Painted hands already contain the strawberry. Tree fruit travels from
+// the swaying branch into the raised paw and follows the catch on landing.
+export function carryFruit(p: Brush, held: Handful, ox: number, oy: number, bag: Spot) {
+    const { crop, side, release } = held, { area, age } = crop;
+    const t = Math.min(age, release);
+    const berry = harvestKinds[area] === 'berry';
+    let x = held.x + ox, y = held.y + oy;
+    let size = 19;
+    if (berry) {
+        if (age < release) return;
+        x += side * (t < .168 ? 22 : 16);
+        y -= t < .168 ? 10 : 32;
+    } else {
+        const { row, col } = gridIndex(area, crop.x, crop.y);
+        const branch = treeAttachment(area, row, col, t);
+        const reach = clamp((t - branch.release) / (.142 - branch.release), 0, 1);
+        const land = clamp((t - .177) / .088, 0, 1);
+        const catchX = x + side * (33 - 22 * land);
+        const catchY = y - 54 - reachHeight(t) + 22 * land;
+        x = (crop.x + ox + branch.x) * (1 - reach) + catchX * reach;
+        y = (crop.y + oy + branch.y) * (1 - reach) + catchY * reach - 36 * reach * (1 - reach);
+        size += 10 * (1 - reach);
+    }
+    // Clear the brim and meet the moving basket at the normal pickup time.
+    const u = clamp((age - release) / (flightSeconds - release), 0, 1), arc = 4 * u * (1 - u);
+    const lateral = side * (47 - 21 * u) * Math.sin(2 * Math.PI * u);
+    const travel = u * u * (3 - 2 * u);
+    produce(p, area, x + (bag.x - x) * travel + lateral,
+        y + (bag.y - y) * u - 66 * arc, size + 10 * arc + 5 * u);
+}
+
+export function harvestEffects(p:Brush,farm:Farm,ox:number,oy:number,bag:Spot,height:number,width=W,held?:Handful) {
     for(const r of farm.rewards) {
         if(r.age>=(r.pickupOnly?pickupSeconds:flightSeconds))continue;
         const x=r.x+ox,y=r.y+oy;
         if(x < -170 || x>width+170 || y < -180 || y>height+190)continue;
         const {row,col}=gridIndex(r.area,r.x,r.y);
+        if (r === held?.crop) {
+            const dir = Math.cos(r.angle) >= 0 ? 1 : -1;
+            scatter(p, r.area, row, col, x, y, r.age, dir, Math.sin(row * 37 + col * 71 + 11));
+            continue;
+        }
         const size=dropSize(r.area,r.pile);
         if(r.pickupOnly) {
             const field=farm.fields[r.area], plant=field.plants[row*field.plot.cols+col];

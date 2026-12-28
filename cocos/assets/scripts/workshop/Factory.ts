@@ -1,6 +1,5 @@
 import { flavour, lineLayout, seriesOf } from './WorkshopLayout';
 
-export type Upgrade = 'speed' | 'click';
 export type Job = { id: number; rank: number; progress: number };
 export type Unit = { speed: number; click: number; queued: number; job?: Job };
 export type Parcel = { id: number; rank: number; distance: number };
@@ -36,7 +35,7 @@ const belt = 16;
 const devices = 18;
 const flavours = 6;
 const seriesIds = [0, 1];
-// Price tiers in machine-id order. The second base machine unlocks
+// Timing tiers in machine-id order. The second base machine unlocks
 // between the third popcorn flavour and the first rice cake.
 const openingOrder = [0, 2.5, 0, 1, 2, 4, 7, 10, 3, 5, 6, 8, 9, 11, 0, 3, 0, 3];
 
@@ -160,9 +159,14 @@ export class Factory {
         return sent;
     }
 
+    // A full or empty hopper can still open for inspection or a refund.
+    canFill(id: number) {
+        return count(id, machines - 1) && id >= 2 && this.state.open[id];
+    }
+
     maxFill(id: number) {
         const s = this.state;
-        if (!count(id, machines - 1) || id < 2 || !s.open[id]) return 0;
+        if (!this.canFill(id)) return 0;
         const unit = s.units[id];
         const space = capacity - unit.queued - Number(!!unit.job);
         return Math.min(space, ...recipe(id).map(i => s.supplies[i]));
@@ -178,42 +182,28 @@ export class Factory {
 
     refund(id: number, n: number) {
         const s = this.state;
-        if (!count(id, machines - 1) || id < 2 || !s.open[id] || !count(n, s.units[id].queued) || !n) return false;
+        if (!this.canFill(id) || !count(n, s.units[id].queued) || !n) return false;
         for (const i of recipe(id)) s.supplies[i] += n;
         s.units[id].queued -= n;
         return true;
     }
 
     // Seconds per job, except belt speed in world units per second.
-    // Upgrades preserve both a job's completed fraction and a parcel's position.
-    rate(id: number, plus = 0) {
-        const factor = 1.25 ** Math.min(maxSpeed, this.state.units[id].speed + plus);
+    // Keep previously purchased motor and tap levels on existing saves.
+    rate(id: number) {
+        const factor = 1.25 ** this.state.units[id].speed;
         if (id >= belt) return 90 * factor;
         const period = id >= pack ? 1.2 : id < 2 ? 1.5 + .3 * id : 5 + .5 * openingOrder[id];
         return period / factor;
     }
 
-    clickRate(id: number, plus = 0) {
-        if (id >= belt) return 0;
-        return (10 + 5 * Math.min(maxClick, this.state.units[id].click + plus)) / 100;
-    }
-
-    cost(id: number, k: Upgrade) {
-        if (!count(id, devices - 1) || k !== 'speed' && k !== 'click' || id >= belt && k === 'click')
-            return Infinity;
-        const level = this.state.units[id][k];
-        if (level >= (k === 'speed' ? maxSpeed : maxClick)) return Infinity;
-        const base = 100 + openingOrder[id] * 30;
-        return Math.round(base * 1.3 ** level * 1.08 ** (level * (level - 1) / 2) / 10) * 10;
-    }
-
-    apply(id: number, k: Upgrade) {
-        if (!this.state.open[id] || !Number.isFinite(this.cost(id, k))) return false;
-        ++this.state.units[id][k];
-        return true;
+    clickRate(id: number) {
+        if (!count(id, belt - 1)) return 0;
+        return (10 + 5 * this.state.units[id].click) / 100;
     }
 
     boost(id: number, events?: FactoryEvents) {
+        if (!count(id, belt - 1) || !this.state.open[id]) return false;
         const job = this.state.units[id]?.job;
         if (!job || job.progress >= 1) return false;
         job.progress += this.clickRate(id);

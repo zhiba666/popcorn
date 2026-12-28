@@ -1,20 +1,25 @@
+import { meter } from '../Ui';
 import type { SkinAtlas } from '../Decor';
-import type { Field } from './Farm';
+import type { Field, Worker } from './Farm';
 import { layout, type Spot } from './FarmMap';
-import { assemble, type BuildTimes } from './FarmConstruction';
+import { assemble, millHeight, millSkins, millWidth, type BuildTimes } from './FarmConstruction';
 import { sign } from './FarmControls';
 import { balanceText } from '../Paint';
 import { recipe } from './FarmLine';
-import { produce, shadow, sprite } from './FarmSprites';
+import { produce, shadow, spark, sprite } from './FarmSprites';
 import type { Brush } from './FarmSprites';
 
 const page = 'production-line';
 export const machineArt: SkinAtlas = {
-    cropMill: { page, rect: [84, 15, 468, 489] },
-    linenBag: { page, rect: [630, 510, 234, 243] },
-    // Fixed cuts keep the sprite cache bounded at every production speed.
-    hopperRim: { page, rect: [193, 74, 254, 73] },
+    linenBag: { page, rect: [692, 724, 234, 243] },
+    millLight: { page, rect: [785, 55, 92, 9] },
 };
+millSkins.forEach(({id, lip}, i) => {
+    const x = 4 + i % 3 * (millWidth + 8), y = 4 + Math.floor(i / 3) * (millHeight + 8);
+    machineArt[id] = { page, rect: [x, y, millWidth, millHeight] };
+    // Cut the near lip from the exact hopper the player is looking at.
+    machineArt[lip] = { page, rect: [x + 72, y + 46, 192, 49] };
+});
 
 export type MachineMotion = { milled: number; fed: number };
 const still: MachineMotion = { milled: Infinity, fed: Infinity };
@@ -25,35 +30,68 @@ function ease(t: number, start: number, end: number) {
 }
 
 // Carried goods, dock cargo and machine stock use the same ingredient as the original pickup.
-export function packet(p: Brush, i: number, x: number, y: number, w: number) {
-    sprite(p, 'linenBag', x, y, w, w * 1.04);
-    produce(p, i, x, y + w * .21, w * .5);
+export function packet(p: Brush, i: number, x: number, y: number, w: number, angle = 0) {
+    sprite(p, 'linenBag', x, y, w, w * 1.04, 1, angle);
+    produce(p, i, x - w * .21 * Math.sin(angle), y + w * .21 * Math.cos(angle), w * .5);
 }
 
 // Keep the round badge centred on the enamel body at both HUD and world sizes.
 function millBody(p: Brush, i: number, x: number, y: number, w: number, h: number, alpha = 1) {
-    sprite(p, 'cropMill', x, y, w, h, alpha);
-    produce(p, i, x - w * .006, y + h * .026, w * .226, alpha);
+    const { id, badgeX, badgeY } = millSkins[i];
+    sprite(p, id, x, y, w, h, alpha);
+    produce(p, i, x + w * badgeX, y + h * badgeY, w * .226, alpha);
 }
 
 export function machineIcon(p: Brush, i: number, kind: 'mill', x: number, y: number, size: number) {
     if (kind === 'mill') millBody(p, i, x, y, size, size);
 }
 
-// Keep the amount readable when a farmer is standing in front of the label.
-function freeSide(pad: Spot, player?: Spot) {
-    if (!player || player.y < pad.y - 31 || player.y > pad.y + 110 || Math.abs(player.x - pad.x) > 116) return 0;
-    return player.x > pad.x ? -1 : 1;
+// The workers' rendered positions trail the simulation slightly. Check their
+// current silhouettes and the player's before placing the abbreviated amount.
+type Crew = Pick<WeakMap<Worker, Spot>, 'get'>;
+function freeSide(pad: Spot, field: Field, player?: Spot, crew?: Crew) {
+    let left = Infinity, right = Infinity;
+    let farLeft = Infinity, farRight = Infinity;
+    function account(person: Spot, radius: number) {
+        const dx = person.x - pad.x, dy = person.y - pad.y;
+        if (dy < -31 || dy > 110) return;
+        farLeft = Math.min(farLeft, Math.abs(dx + 169) - radius);
+        farRight = Math.min(farRight, Math.abs(dx - 169) - radius);
+        if (Math.abs(dx) > 116) return;
+        left = Math.min(left, Math.abs(dx + 68) - radius);
+        right = Math.min(right, Math.abs(dx - 68) - radius);
+    }
+    if (player) account(player, 43);
+    for (const worker of field.workers) account(crew?.get(worker) ?? worker, 34);
+    if (left === Infinity) return 0;
+    if (Math.max(left, right) < 28) return farLeft >= farRight ? -169 : 169;
+    return left > right ? -68 : 68;
+}
+
+function numberColor(ink: string, alpha: number) {
+    return alpha === 1 ? ink : ink + Math.round(alpha * 255).toString(16).padStart(2, '0');
 }
 
 function intake(p: Brush, x: number, y: number, {line}: Field, side: number) {
-    const n = balanceText(line.input, side ? 64 : 93);
+    // A full crew can occupy both ends at once. Keep material and
+    // production progress together on the clear shoulder of the mill.
+    const narrow = Math.abs(side) > 100, cx = narrow ? x + side : x;
+    const width = narrow ? 134 : 222;
+    const alpha = p.labelOpacity?.(cx, width) ?? 1;
+    if (!alpha) return;
+    sign(p, 'signTimber', cx, y, width, 64, alpha);
+    const ink = numberColor('#fff6d9', alpha);
+    if (narrow) {
+        produce(p, line.area, cx - 35, y - 6, 34, alpha);
+        const amount = balanceText(line.input, 60) + (line.input < line.raw ? '/' + line.raw : '');
+        p.text(amount, cx + 17, y - 6, 24, ink, true, 'center', 63);
+        meter(p, cx - 46, y + 11, 92, line.millProgress, 8, 'Jade', alpha);
+        return;
+    }
+    const n = balanceText(line.input, side ? 60 : 93);
     const label = (side ? '' : '原料 ') + n + (line.input < line.raw ? '/' + line.raw : '');
-    sign(p, 'signTimber', x, y, 222, 64);
-    p.text(label, x + side * 64, y - 6, 24, '#fff6d9', true, 'center', side ? 59 : 169);
-    p.box(x - 84, y + 10, 168, 10, 5, '#361d0c');
-    const w = 166 * line.millProgress;
-    if (w > 0) p.box(x - 83, y + 11, w, 8, Math.min(4, w / 2), '#8bec82');
+    p.text(label, x + side, y - 6, 24, ink, true, 'center', side ? 59 : 169);
+    meter(p, x - 83, y + 11, 166, line.millProgress, 8, 'Jade', alpha);
 }
 
 // The first few bags appear individually. Thereafter each third of the rack
@@ -76,22 +114,25 @@ function bounce(age: number, seconds: number) {
 }
 
 export function topPacket({line}: Field, age: number) {
-    const pile = shelfStack(line.output);
-    const [dx,dy] = pile[pile.length - 1];
-    return { x: dx, y: dy - 15 * bounce(age, line.millSeconds) };
+    const pile = shelfStack(Math.max(1, line.output));
+    const [dx, dy] = pile[pile.length - 1];
+    const {mill, shelf} = layout.fields[line.area];
+    const duration = Math.min(.32, line.millSeconds * .72);
+    const u = Math.max(0, Math.min(1, age / duration));
+    const arc = u * (1 - u);
+    const pop = age < duration ? 0 : bounce(age - duration, line.millSeconds - duration);
+    // The bag leaves the slot, crosses the gap and settles on this exact
+    // shelf. An immediate pickup can intercept it anywhere along the arc.
+    return { x: dx + (mill.x - shelf.x - dx) * (1 - u),
+        y: dy + (mill.y + 79 - shelf.y - dy) * (1 - u) - 288 * arc - 12 * pop, pop, scale: .74 + .26 * u + arc * .35 };
 }
 
-function display(p: Brush, x: number, y: number, i: number, {line,open}: Field, age: number, covered: boolean) {
-    // Use only the uninterrupted grain of the truck's top rail for the boards.
-    sprite(p, shadow, x, y + 50, 175, 36, .73);
-    for (const dx of [-52, 52]) {
-        p.box(x + dx - 11, y + 6, 22, 51, 6, '#6e2a0b');
-        p.box(x + dx - 8, y + 9, 15, 45, 4, '#ba6120');
-    }
-    p.box(x - 70, y - 41, 140, 77, 12, '#6e2a0b');
-    p.box(x - 68, y - 39, 136, 53, 10, '#ffcd59');
-    for (let row = 0; row < 3; row++)
-        p.image('truckRail', x, y - 29 + 16 * row, 128, 16, 1, 0, row === 1, undefined, [16,0,130,26]);
+function display(p: Brush, x: number, y: number, i: number, field: Field, age: number, covered: boolean) {
+    const {line, open} = field;
+    const landing = topPacket(field, age);
+    const settle = line.output ? landing.pop : 0;
+    sprite(p, shadow, x, y + 47, 171, 33, .71);
+    sprite(p, 'produceStand', x, y + 2 + 2 * settle, 161, 92 - 2 * settle);
     if (!open) return;
     const n = line.output, full = n >= recipe.capacity;
     if (n) {
@@ -99,15 +140,20 @@ function display(p: Brush, x: number, y: number, i: number, {line,open}: Field, 
         sprite(p, shadow, x, y + 2, n > 1 ? 141 : 69, 23, .69);
         for (let j = 0; j < pile.length; j++) {
             const [dx,dy] = pile[j];
-            const pop = j === pile.length - 1 ? bounce(age, line.millSeconds) : 0;
-            packet(p, i, x + dx, y + dy - 15 * pop, size + 7 * pop);
+            if (j === pile.length - 1) {
+                packet(p, i, x + landing.x, y + landing.y, size * landing.scale + 7 * settle);
+                if (settle > 0) sprite(p, spark, x + landing.x + 22, y + landing.y - 18,
+                    29 * settle, 29 * settle, settle, -.3 + settle * .7);
+            } else packet(p, i, x + dx, y + dy, size);
         }
     }
     const cy = y + (covered ? -153 : 30);
-    sign(p, n ? 'signTeal' : 'signFaded', x, cy, 153, 47);
+    const alpha = p.labelOpacity?.(x, 153) ?? 1;
+    if (!alpha) return;
+    sign(p, n ? 'signTeal' : 'signFaded', x, cy, 153, 47, alpha);
     const prefix = !n ? '成品 ' : full ? '满 ' : '';
     p.text(prefix + n + '/' + recipe.capacity, x, cy, n ? 26 : 23,
-        full ? '#ffdc6c' : '#fff8dc', true, 'center', 113);
+        numberColor(full ? '#ffdc6c' : '#fff8dc', alpha), true, 'center', 113);
 }
 
 function hopper(p: Brush, x: number, y: number, i: number, {line}: Field, fed: number) {
@@ -128,7 +174,8 @@ function hopper(p: Brush, x: number, y: number, i: number, {line}: Field, fed: n
         const cy = y - 83 - n % 2 * 3 + 28 * drop - 12 * (1 - entry);
         produce(p, i, x + dx * (1 - drop * .34), cy, (31 + 11 * entry) * (1 - .42 * drop), entry);
     }
-    sprite(p, 'hopperRim', x + 1, y - 55, 135, 33.3);
+    sprite(p, millSkins[i].lip, x, y + 13 + (70.5 / millHeight - .5) * 223,
+        249 * 192 / millWidth, 223 * 49 / millHeight);
 }
 
 function mill(p: Brush, x: number, y: number, i: number, field: Field, t: number,
@@ -146,11 +193,14 @@ function mill(p: Brush, x: number, y: number, i: number, field: Field, t: number
             if (heat <= 0) continue;
             const width = 9 + heat * 13;
             for (const side of [-1, 1])
-                p.box(x - 1 + side * 57 - width / 2, y + 23 + n * 8.7 + lift,
-                    width, 4, 2, heat > .65 ? '#fff69e' : '#e38c35');
+                sprite(p, 'millLight', x + side * 57, y + 21 + n * 8.4 + lift, width, 4, heat * .94);
         }
-        const q = t * 1.6 % 1;
-        sprite(p, 44, x - 102 - 11 * q, y - 54 - 44 * q, 21 + 18 * q, 26 + 18 * q, 1 - q);
+        for (let plume = 0; plume < 2; ++plume) {
+            const q = (t * 1.3 + i * .71 + plume * .5) % 1;
+            const drift = Math.sin(q * 5 + i) * 5;
+            sprite(p, 44, x - 102 - 11 * q + drift, y - 63 - 53 * q + lift, 15 + 25 * q, 17 + 23 * q,
+                Math.min(1, q * 9) * (1 - q), q * .8 - .3, plume === 1);
+        }
     }
     hopper(p, x, y + lift, i, field, motion.fed);
 }
@@ -163,12 +213,12 @@ function ghost(p: Brush, area: number, x: number, y: number) {
 }
 
 export function machines(p: Brush, field: Field, i: number, ox: number, oy: number, t: number,
-                         motion: MachineMotion = still, build?: BuildTimes, player?: Spot) {
+                         motion: MachineMotion = still, build?: BuildTimes, player?: Spot, crew?: Crew) {
     const {mill: m, intake: entry, shelf} = layout.fields[i];
     if (!field.line.mill) return ghost(p, i, m.x + ox, m.y + oy);
     if (assemble(p, 'mill', i, ox, oy, build)) return;
     mill(p, m.x + ox, m.y + oy, i, field, t, motion);
-    if (field.open) intake(p, entry.x + ox, entry.y + oy, field, freeSide(entry, player));
+    if (field.open) intake(p, entry.x + ox, entry.y + oy, field, freeSide(entry, field, player, crew));
     const covered = !!player && player.y > shelf.y && player.y < shelf.y + 145 && Math.abs(player.x - shelf.x) < 100;
     display(p, shelf.x + ox, shelf.y + oy, i, field, motion.milled, covered);
 }

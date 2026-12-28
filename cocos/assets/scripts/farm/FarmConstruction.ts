@@ -7,9 +7,14 @@ export const buildSeconds = .78;
 
 // Cut only on the existing housing seams. All crops are fixed so Creator can
 // cache the same handful of frames throughout the animation.
-const parts = {
-    mill: { id: 'cropMill', width: 249, height: 223, sw: 468, seams: [0, 112, 324, 489] },
-};
+export const millWidth = 336, millHeight = 352;
+const width = 249, height = 223, seams = [0, 101, 235, millHeight];
+export const millSkins = layout.fields.map((_, i) => ({
+    id: 'cropMill' + i, lip: 'hopperRim' + i,
+    // Centres of the ivory badges on the eight painted housings.
+    badgeX: i === 0 || i >= 5 ? .002 : 0,
+    badgeY: i === 0 || i >= 5 ? .023 : .017,
+}));
 
 function landing(age: number, delay: number) {
     const t = (age - delay) / .32;
@@ -34,7 +39,7 @@ export function assemble(p: Brush, kind: keyof BuildTimes, area: number, ox: num
     const age = times?.[kind] ?? Infinity;
     if (age >= buildSeconds || age < 0) return false;
     const { mill: origin } = layout.fields[area];
-    const { id, width, height, sw, seams } = parts[kind];
+    const { id, badgeX, badgeY } = millSkins[area];
     const x = origin.x + ox, y = origin.y + oy + 13;
     sprite(p, shadow, x, y + 101, width * 1.06, 45, .4 + .32 * Math.min(1, age * 3));
     for (let j = 2; j >= 0; j--) {
@@ -44,14 +49,14 @@ export function assemble(p: Brush, kind: keyof BuildTimes, area: number, ox: num
         const sy = seams[j], sh = seams[j + 1] - sy;
         const alpha = clamp(elapsed / .115, 0, 1);
         const cy = y - height / 2 + height * (sy + sh / 2) / seams[3] - dy;
-        p.image(id, x, cy, width, height * sh / seams[3] + .35, alpha, 0, false, undefined, [0, sy, sw, sh]);
+        p.image(id, x, cy, width, height * sh / seams[3] + .35, alpha, 0, false, undefined, [0, sy, millWidth, sh]);
         if (j === 1)
-            produce(p, area, x - width * .006, y + height * .026 - dy, width * .226, alpha);
+            produce(p, area, x + width * badgeX, y + height * badgeY - dy, width * .226, alpha);
     }
     const dust = (age - .32) / .35;
     if (dust > 0 && dust < 1) {
         for (const dir of [-1, 1])
-            sprite(p, 44, x + dir * (72 + dust * 62), y + 98 - dust * 25, 51 + dust * 24, 37, .68 * (1 - dust));
+            sprite(p, 'soilDust', x + dir * (72 + dust * 62), y + 98 - dust * 25, 51 + dust * 24, 37, .68 * (1 - dust));
     }
     glints(p, x, y + 45, 203, (age - .45) / .33);
     return true;

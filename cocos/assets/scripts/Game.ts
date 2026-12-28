@@ -4,9 +4,9 @@ import type { Item, Order } from './Config';
 import { capacityOn, dayOrders, dayReward } from './orders/OrderProgress';
 import { emptyNear, previewDrag, visible } from './board/BoardRules';
 import type { DragAction } from './board/BoardRules';
-import type { FactoryEvents, Upgrade } from './workshop/Factory';
+import type { FactoryEvents } from './workshop/Factory';
 import { Farm } from './farm/Farm';
-import { startingCash, startingCoins } from './farm/FarmGrowth';
+import { researchCost, startingCash, startingCoins } from './farm/FarmGrowth';
 
 export { offlineLimit };
 import { readSave, saveVersion, type Save } from './SaveData';
@@ -215,10 +215,12 @@ export class Game {
         this.supply.expand(this.supply.stageAt(this.day));
         return true;
     }
-    upgrade(id: number, type: Upgrade) {
-        const cost = this.supply.cost(id, type);
-        if (this.settling || !Number.isSafeInteger(cost) || cost > this.coins || !this.supply.apply(id, type)) return false;
-        this.coins -= cost;
+    researchPrice(area: number) {
+        if (this.settling || !Number.isInteger(area) || !Number.isSafeInteger(this.coins) || this.coins < researchCost) return false;
+        const field = this.farm.fields[area];
+        if (!field?.open || !field.line.mill || field.line.researched) return false;
+        this.coins -= researchCost;
+        field.line.researched = true;
         return true;
     }
     modify(flavour: number) {

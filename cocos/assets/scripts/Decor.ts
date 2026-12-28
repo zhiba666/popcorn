@@ -1,4 +1,5 @@
-import type { Paint, Sheet, ShopPart, Surface } from './Paint';
+import { ingredientStart, type Paint, type Sheet, type ShopPart, type Surface } from './Paint';
+import { enamel } from './Ui';
 import type { Point } from './workshop/FactoryMap';
 import { drawWorkshop } from './workshop/WorkshopView';
 
@@ -38,22 +39,20 @@ function button(p: Drawing, id: string, x: number, y: number, w: number, h: numb
     p.image(id, x + w / 2, y + h / 2, w, h, 1, 0, false, [cap, 0, edge]);
 }
 
-const buttonId = { mint: 0, gold: 1, berry: 2, disabled: 3 };
 function market(p: Drawing, kind: Surface, x: number, y: number, w: number, h: number, r: number) {
     switch (kind) {
         case 'shadow': return art(p, kind, x, y, w, h);
-        case 'counter': return art(p, 'counter', x, y - 190, w, h + 190);
+        case 'gold': return enamel(p, 'honey', x + w/2, y + h/2, w + 4, h + 4, 1, r);
+        case 'disabled': return enamel(p, 'stone', x + w/2, y + h/2, w + 4, h + 4, 1, r);
+        case 'mint': return enamel(p, 'jade', x + w/2, y + h/2, w + 4, h + 4);
+        case 'berry': return enamel(p, 'ruby', x + w/2, y + h/2, w + 4, h + 4);
+        case 'counter': return art(p, 'counter', x, y, w, h);
         case 'frame': return panel(p, 'tray', x - 6, y - 9, w + 12, h + 17, 210, 81);
-        case 'paper': return panel(p, 'shop7', x - 4, y - 5, w + 8, h + 15, 34, 35);
+        case 'paper': return panel(p, 'ledgerPage', x - 12, y - 12, w + 24, h + 24, 72, 62);
         case 'ledger': return w <= h * 1.22 ? art(p, 'round', x, y, w, h) :
             button(p, 'shop6', x - 2, y - 3, w + 4, h + 6, 51);
         case 'rail': return button(p, 'wood4', x - 7, y - 1, w + 14, h + 5, 48);
         case 'slot': return panel(p, 'wood5', x, y, w, h, 39, Math.min(26, h * .32));
-        default: {
-            const corner = Math.min(r, h * .43);
-            p.box(x + 1, y + 4, w - 2, h, corner, '#65300f65');
-            panel(p, 'wood' + buttonId[kind], x - 2, y - 2, w + 4, h + 5, 56, corner);
-        }
     }
 }
 
@@ -69,21 +68,14 @@ function sprite(p: Drawing, key: string, x: number, y: number, w: number, h: num
     } else p.image(id, x, y, w, h);
 }
 
-// Reuse the workshop's own controls, including inside clipped layers.
-const controls: Partial<Record<Surface, string>> = {
-    paper: 'card', ledger: 'card', gold: 'gold', mint: 'green',
-    rail: 'wooden', slot: 'socket',
-};
-
+// Workshop cards keep their scene-specific trim. The actions and wallet
+// use the same enamel as the market, including under a mask.
 function hardware(p: Drawing, kind: Surface, x: number, y: number, w: number, h: number, r: number) {
-    const key = controls[kind];
-    if (!key) {
-        p.box(x - 2, y - 1, w + 4, h + 4, r + 2, '#703314');
-        p.box(x, y, w, h, r, '#ffda86');
-        p.box(x + 2, y + 2, w - 4, h - 4, r, '#ac442a');
-        return;
-    }
-    sprite(p, key, x + w / 2, y + h / 2, w, h);
+    if (kind === 'paper') return enamel(p, 'custard', x+w/2, y+h/2, w, h, 1, 32);
+    if (kind === 'gold') return enamel(p, 'honey', x+w/2, y+h/2, w, h);
+    if (kind === 'disabled') return enamel(p, 'stone', x+w/2, y+h/2, w, h);
+    if (kind === 'slot') return enamel(p, 'cocoa', x+w/2, y+h/2, w, h);
+    market(p, kind, x, y, w, h, r);
 }
 
 function part(p: Drawing, k: ShopPart, x: number, y: number, w: number, h: number) {
@@ -93,20 +85,11 @@ function part(p: Drawing, k: ShopPart, x: number, y: number, w: number, h: numbe
     }
 }
 
-function star(p: Drawing, x: number, y: number, size: number, color: string) {
-    const points: Point[] = [];
-    for (let i = 0; i < 8; i++) {
-        const a = i * Math.PI / 4, r = size * (i % 2 ? .15 : .5);
-        points.push([x + Math.cos(a) * .72 * r, y + Math.sin(a) * r]);
-    }
-    p.path!(points, color, 0);
-}
-
 // The same complete painter is installed on the root and every masked subtree.
 // Use bound functions so Play can switch the surface style inside the workshop.
 export function decorated(p: Drawing): Paint {
     return {
-        image: p.image.bind(p),
+        image: p.image.bind(p), faded: p.faded?.bind(p),
         box: p.box.bind(p), path: p.path!.bind(p), clip: p.clip.bind(p), translated: p.translated!.bind(p),
         mask: (points, draw) => p.reveal(points, 0, inner => draw(decorated(inner))),
         art(sheet, i, x, y, w, h = w, opacity = 1) {
@@ -114,9 +97,8 @@ export function decorated(p: Drawing): Paint {
             p.art(sheet, i, x, y, w, h, opacity);
         },
         text(s, x, y, size, color, bold, align, maxWidth) {
-            if (s === '✦') return star(p, x, y, size, color);
-            if (s === '✓') return p.path!([[x - size * .32, y], [x - size * .09, y + size * .23],
-                [x + size * .32, y - size * .26]], color, size * .22);
+            if (s === '✦') return p.image('uiSpark', x, y, size, size);
+            if (s === '✓') return p.image('uiDone', x, y, size, size);
             p.text(s, x, y, size, color, bold, align, maxWidth);
         },
         shop: (...args) => part(p, ...args),
@@ -124,6 +106,32 @@ export function decorated(p: Drawing): Paint {
         factorySurface: (...args) => hardware(p, ...args),
         workshop: scene => drawWorkshop(p, scene),
         workshopArt: (key, x, y, w, h, contain) => sprite(p, key, x, y, w, h, contain),
+    };
+}
+
+// Downsized directly from each master, before the atlas was packed. The
+// 60 px products fit a ticket, while large products and the factory retain
+// the originals. In particular, the last eight harvest slots are supplies.
+function menuSheet(sheet: Sheet, index: number, width: number): Sheet {
+    switch (sheet) {
+        case 'harvest': return index < ingredientStart && width <= 68 ? 'menuPopcorn' : sheet;
+        case 'riceCakes': return width <= 68 ? 'menuRice' : sheet;
+        case 'dispensers': return index < 12 && width <= 120 ? 'menuDispensers' : sheet;
+        case 'warehouse': return width <= 120 ? 'menuChest' : sheet;
+        case 'stockPlate': return width <= 156 ? 'menuPlate' : sheet;
+        case 'stockDigits': return width <= 30 ? 'menuDigits' : sheet;
+        default: return sheet;
+    }
+}
+
+export function counterPaint(p: Paint, pixels: number): Paint {
+    return {
+        ...p,
+        art(sheet, index, x, y, w, h, opacity) {
+            p.art(menuSheet(sheet, index, w * pixels), index, x, y, w, h, opacity);
+        },
+        clip: (x, y, w, h, draw) => p.clip(x, y, w, h, inner => draw(counterPaint(inner, pixels))),
+        mask: p.mask && ((points, draw) => p.mask!(points, inner => draw(counterPaint(inner, pixels)))),
     };
 }
 
