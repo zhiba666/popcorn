@@ -180,6 +180,11 @@ export async function run(root: string) {
         const factory = session(hall(day));
         factory.selectPage('factory');
         draw('hall' + day, () => factory.render(paint));
+        if (day === 2) {
+            // A pan reveals the decoration outside the entrance view.
+            factory.floor.camera.pan(310, 0, tabTop(viewport.extra, viewport.menuRow));
+            draw('hallWest', () => factory.render(paint));
+        }
         if (day === 30) {
             for (const unit of factory.game.factory.state.units) unit.speed = maxSpeed;
             draw('hallMax', () => factory.render(paint));

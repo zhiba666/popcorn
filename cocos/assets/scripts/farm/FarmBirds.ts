@@ -61,8 +61,8 @@ class GardenBird {
 
 export class FarmBirds {
     private readonly birds = [
-        new GardenBird({ x: layout.fields[0].gate.x - 155, y: 554 }, { x: 352, y: 326 }, 0),
-        new GardenBird({ x: layout.fields[3].gate.x + 157, y: 593 }, { x: layout.width - 105, y: 188 }, 1.33),
+        new GardenBird({ x: layout.fields[0].gate.x - 155, y: layout.fields[0].gate.y }, { x: 414, y: 246 }, 0),
+        new GardenBird({ x: layout.fields[3].gate.x + 157, y: layout.fields[3].gate.y + 8 }, { x: layout.width - 105, y: 188 }, 1.33),
     ];
 
     follow(player: Spot, dt: number) {

@@ -110,7 +110,7 @@ export function fieldFrame(id: string, x: number, y: number, w: number, h: numbe
 }
 
 // The camera affects the world only. Controls stay in screen coordinates.
-export const defaultFarmScale = .64;
+export const defaultFarmScale = .768;
 type WorldView = { scale: number; ox: number; oy: number; height: number; bleed: number; previews?: ReadonlySet<string> };
 export function farmBrush(p: Brush, clip?: WorldView): Brush {
   const scale = clip?.scale ?? 1;

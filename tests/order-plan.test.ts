@@ -79,14 +79,13 @@ function purchase(g: Game, area: number, action: Exclude<FarmStation['action'], 
         g.advance(.05, true);
     };
     // Only the selected team can be charged after entering the shared office.
-    if (action === 'worker' || action === 'loader') {
-        hold(officeStation);
-        equal(f.price(site), price);
-        ok(f.startFunding(site));
-    }
-    hold(site);
-    equal(f.price(site), 0);
+    const hire = action === 'worker' || action === 'loader';
+    hold(hire ? officeStation : site);
+    equal(f.funding, undefined);
+    equal(f.price(site), hire ? price : 0);
+    const before = g.cash;
     ok(f.purchase(site), 'Failed to buy ' + area + ' ' + action);
+    equal(g.cash, before - (hire ? price : 0));
     work(g, layout.spawn);
 }
 

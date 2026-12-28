@@ -13,8 +13,8 @@ export const dockStack = { x: layout.dispatch.x - 203, y: layout.dispatch.y - 40
 // A staffed counter below the dock, with a separate, walkable entrance.
 function office(p: Brush, x: number, y: number, farm: Farm, hired: number) {
     const t = farm.visualClock, open = farm.fields[0].open;
-    const near = Math.hypot(farm.player.x - layout.office.x, farm.player.y - layout.office.y) < 158;
-    const waving = near && !farm.funding, celebrating = hired >= 0 && hired < 1.28;
+    const waving = Math.hypot(farm.player.x - layout.office.x, farm.player.y - layout.office.y) < 158;
+    const celebrating = hired >= 0 && hired < 1.28;
     // The hatch and the lip are cuts of the same painting. The clerk stays behind the counter.
     sprite(p, shadow, x, y + 63, 275, 54, .75);
     sprite(p, 'staffKiosk', x, y - 30, 248, 190);

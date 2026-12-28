@@ -715,6 +715,43 @@ test('holding a machine with a compact warning opens every missing input and its
     ok(h.labels.has('缺玉米 · 到货自动加工'));
 });
 
+test('entering each hall restores a close view and keeps each earned build action reachable', () => {
+    const game = dayStart(1, 8), seen = new Set<number>();
+    for (let day = 1; day <= 30; ++day) {
+        while (game.blueprint !== undefined) {
+            const id = game.blueprint;
+            seen.add(id);
+            for (const pad of [0, 466]) {
+                const h = screen(game, pad);
+                h.tap('工 厂');
+                const entry = h.view();
+                h.play.pinch(375, 600, .1);
+                const far = h.view().scale;
+                const expected = entry.stage === 0 ? 1.2 : 1.28;
+                ok(Math.abs(entry.scale * .97 / far - expected) < .0001);
+                h.play.toBoard();
+                h.play.selectPage('factory');
+                h.draw();
+                deepStrictEqual(h.view(), entry);
+                // The round hall is expanded from the blueprint card, before its bay exists.
+                const action = id === 7 ? '使用蓝图' : '建造';
+                const [x, y] = h.labels.get(action)!;
+                ok(x >= 60 && x <= 690 && y >= 125 && y < 1211 + pad, 'day ' + day);
+                h.tap(action);
+                equal(h.play.floor.panel?.id, id, 'day ' + day);
+            }
+            ok(game.build(id));
+        }
+        if (day === 30) break;
+        for (const order of game.current()) {
+            ok(game.prepareTicket(order));
+            ok(game.deliver(order));
+        }
+        ok(game.confirmDay());
+    }
+    equal(seen.size, 14);
+});
+
 test('only holding a fillable housing or tapping a store opens a panel in all four halls on short and tall screens', () => {
     for (const [stage, day] of [3, 12, 24, 30].entries()) {
         const g = dayStart(day, 8);
@@ -725,6 +762,10 @@ test('only holding a fillable housing or tapping a store opens a panel in all fo
             ok(h.images.includes('works/ground' + stage));
             ok(!h.images.includes('works/settings') && !h.images.includes('works/settingsSmall'));
             equal(h.f.state.stage, stage);
+            const entry = h.view().scale;
+            h.play.pinch(375, 600, .1);
+            h.draw();
+            ok(entry > h.view().scale * 1.2);
             for (const { id } of stations(h.f)) {
                 const body = id >= 18 ? h.geometry(id) :
                     h.sprites.find(s => s.sprite === 'works/' + machineModel(id, h.f.state.units[id].speed));
@@ -980,6 +1021,7 @@ test('all motor levels use their own equipment and show base products before fir
     const h = screen(Game.preset('complete'));
     h.tap('工 厂');
     ok(h.f.fill(2, 1) && h.f.fill(8, 1));
+    h.play.pinch(375, 600, .1);
     for (let speed = 0; speed <= 10; ++speed) {
         for (const unit of h.f.state.units) unit.speed = speed;
         h.draw();

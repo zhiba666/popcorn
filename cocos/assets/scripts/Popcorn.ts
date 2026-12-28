@@ -25,7 +25,9 @@ import type { DouyinDisplay } from './engine/CocosStage';
 import { deviceVibration, type Vibrate, type VibrationDevice } from './engine/Vibration';
 
 const { ccclass, property } = _decorator;
-const gameDebug = DEBUG;
+// Keep in-game tools available in this minified Douyin build as well as in the editor.
+const releaseGameDebug = true;
+const gameDebug = DEBUG || releaseGameDebug;
 
 function forPage(name: PackageName, page: MainPage) {
     if (name === 'production') return page !== 'farm';

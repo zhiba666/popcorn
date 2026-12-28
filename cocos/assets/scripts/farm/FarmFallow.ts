@@ -30,7 +30,7 @@ const props = {
 // The meadow is also drawn over a newly planted field during reclamation.
 // Keep all props in the ground layer, so a departing player always stays in front.
 export function fallow(p: Brush, field: Field, ox: number, oy: number, age = 0, time = 0) {
-    const { kind, width: w, height: h, gap, x, y } = field.plot;
+    const { kind, width: w, height: h, x, y } = field.plot;
     if (age >= .92) return;
     const cx = x + ox, cy = y + oy, side = field.gate.y > y ? 1 : -1;
     const next = !field.open && field.canUnlock();
@@ -72,27 +72,15 @@ export function fallow(p: Brush, field: Field, ox: number, oy: number, age = 0, 
             side * lift * .008, flip);
     };
 
-    // Keep the central path of both staple fields passable before planting.
-    if (gap) {
-        const bed = (w - gap) / 2;
-        for (const dir of [-1, 1]) {
-            const offset = dir * (bed + gap) / 2;
-            surface(kind==='rice'?marsh:ground, offset, bed, dir > 0);
-            draw(grass, offset + bed * .16, -dir * h * .33, bed * .5, .86, dir < 0);
-            draw(grass, offset - bed * .15, dir * h * .31, bed * .4, .79, dir > 0);
-        }
-        draw(prop, (bed + gap) / 2, 0, bed * .81, .92);
-    } else {
-        surface(ground, 0, w + 26, side < 0);
-        draw(grass, -side * w * .29, -h * .31, Math.min(94, w * .25), .85);
-        draw(grass, side * w * .31, h * .28, Math.min(85, w * .2), .84, true);
-        const width = Math.min(172, w * .42, h * .6), dx = -side * w * .19, dy = h * .075;
-        const [, , sw, sh] = fallowArt[prop].rect;
-        p.image('farm32', cx + dx, cy + dy + width * sh / sw * .37, width, width * .23, .58 * fade(.55));
-        draw(prop, dx, dy, width, next ? 1 : .86);
-    }
+    surface(kind === 'rice' ? marsh : ground, 0, w + 26, side < 0);
+    draw(grass, -side * w * .29, -h * .31, Math.min(94, w * .25), .85);
+    draw(grass, side * w * .31, h * .28, Math.min(85, w * .2), .84, true);
+    const propW = Math.min(172, w * .42, h * .6), propX = -side * w * .19, propY = h * .075;
+    const [, , sw, sh] = fallowArt[prop].rect;
+    p.image('farm32', cx + propX, cy + propY + propW * sh / sw * .37, propW, propW * .23, .58 * fade(.55));
+    draw(prop, propX, propY, propW, next ? 1 : .86);
     const size = Math.min(next || field.open ? 107 : 86, w * .34, h * .42);
-    const dx = gap ? -(w + gap) / 4 : side * w * .21, dy = gap ? 0 : -h * .065;
+    const dx = side * w * .21, dy = -h * .065;
     if (field.open) {
         if (age >= .38) return;
         const u = age / .38, shine = Math.sin(u * Math.PI);
@@ -118,6 +106,6 @@ export function fallow(p: Brush, field: Field, ox: number, oy: number, age = 0, 
     const echo = wave(.14);
     const glint = size * (.33 + .2 * lift), glow = size * (.32 + .22 * echo);
     p.image('farm37', cx + dx - size * .4, lockY - size * .29, glint, glint, .68 + lift * .32, lift * .62);
-    const rim = Math.max(81, (gap + size * .54) / 2 + 2);
+    const rim = 81;
     p.image('farm37', field.gate.x + ox - side * rim, field.gate.y + oy - 39, glow, glow, .67 + echo * .33, -echo * .71);
 }

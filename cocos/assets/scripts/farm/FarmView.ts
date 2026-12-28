@@ -147,17 +147,13 @@ function stationRing(p:Brush,game:Game,s:FarmStation,x:number,y:number,inside:bo
             }else sprite(p,id,x,y,57,54,.78);
         }
     }
-    const contract=a==='office'?(inside?farm.funding?.station:undefined):s;
-    if(!contract)return;
-    const paid=farm.paid(contract),cost=farm.cost(contract);
+    const paid=farm.paid(s),cost=paid && farm.cost(s);
     if(paid && cost)progressRing(p,s.radius,x,y,paid/cost,true);
 }
 
 function stationSign(p:Brush,farm:Farm,s:FarmStation,x:number,y:number) {
-    const site=s.action==='office'?farm.funding?.station:s;
-    if(!site||(s.action==='office'&&farm.station!==s))return;
-    const a=site.action,remaining=farm.price(site);
-    const title=a==='worker'?farm.fields[site.area].plot.name:actions[a];
+    const a=s.action,remaining=farm.price(s);
+    const title=actions[a];
     const text=title.length*22;
     const price=remaining===undefined?0:remaining===0?54:38+String(remaining).length*13;
     const w=text+price+44;
@@ -165,7 +161,7 @@ function stationSign(p:Brush,farm:Farm,s:FarmStation,x:number,y:number) {
     const distance=Math.hypot(farm.player.x-s.x,(farm.player.y-s.y)/ringDepth);
     const near=clamp(1-(distance-s.radius)/64,0,1);
     const clearance=near*(Math.max(0,s.y-farm.player.y)+4*Math.ceil(maxLayers*farm.pack/farm.capacity));
-    const below=s.action==='office'||(a==='unlock'&&s.area>=4);
+    const below=a==='unlock'&&s.area>=4;
     if(a==='mill')x+=s.radius+w/2+17;
     const cy=a==='mill'?y:y+(below?101:-106-clearance);
     sign(p, remaining===undefined?'signTeal':'signTimber', x, cy, w, 46);
@@ -362,6 +358,7 @@ export class FarmView {
     private owner?: Farm;
     private camera = { x: 0, y: 0 };
     private walkBlend = 0;
+    private look = { x: 0, y: 0 };
     private objects: Prop[] = [];
     private dust: (Spot & { at: number })[] = [];
     private step = 0;
@@ -388,6 +385,10 @@ export class FarmView {
         this.camera.x += (player.x-this.camera.x)*k;
         this.camera.y += (player.y-this.camera.y)*k;
         this.walkBlend = dt>0 ? clamp(this.walkBlend + dt/(farm.moving ? .30 : -.36), 0, 1) : 0;
+        // Smooth the actual walking direction, including sliding along a wall.
+        const turn=dt>0 ? 1-Math.exp(-12*dt) : 1;
+        this.look.x += (Math.cos(farm.heading)-this.look.x)*turn;
+        this.look.y += (Math.sin(farm.heading)-this.look.y)*turn;
         this.positions.follow(farm,dt);
         if (farm.moving && farm.steps-this.step>=27) {
             this.step = farm.steps;
@@ -413,12 +414,19 @@ export class FarmView {
 
     private framing(farm: Farm, height: number, bleed: number, drawer?: UpgradeView) {
         const t=this.walkBlend;
-        let scale=defaultFarmScale + .06*defaultFarmScale*t*t*(3-2*t);
-        // Leave room for the next machine below the player on the northern lines.
-        const focusY=clamp(stickY(height)-112-395*scale,height*.4,height*.52);
+        const walk=t*t*(3-2*t);
+        let scale=defaultFarmScale*(1-.06*walk);
+        const cx=this.camera.x+92*walk*this.look.x,cy=this.camera.y+82*walk*this.look.y;
+        // At a gate, keep the furthest crop row and the mill pad above the joystick.
+        const fieldY=clamp(stickY(height)-104-458*defaultFarmScale,height*.4,height*.52);
+        // On short screens show both the institute roof and the staff counter at spawn.
+        // Ease back to field framing before reaching either row of plots.
+        const homeY=160+(layout.spawn.y-layout.instituteBuilding.y+instituteRoof)*defaultFarmScale;
+        const u=clamp(1-Math.abs(this.camera.y-layout.spawn.y)/(layout.spawn.y-layout.fields[0].gate.y),0,1);
+        const focusY=fieldY+Math.max(0,homeY-fieldY)*u*u*(3-2*u);
         const right=layout.width+sideMargin, bottom=layout.height+verticalMargin;
-        let x=clamp(W/2-this.camera.x*scale,W-right*scale,sideMargin*scale);
-        let y=clamp(focusY-this.camera.y*scale,height-bottom*scale,Math.max(180,verticalMargin*scale-bleed));
+        let x=clamp(W/2-cx*scale,W-right*scale,sideMargin*scale);
+        let y=clamp(focusY-cy*scale,height-bottom*scale,Math.max(180,verticalMargin*scale-bleed));
         if(drawer) {
             // Blend in screen space so the farmer stays above the sliding drawer.
             const room = height - drawer.size;
@@ -485,7 +493,7 @@ export class FarmView {
             const x=s.x+ox,y=s.y+oy;
             stationRing(p,game,s,x,y,station===s);
             // A new build retains its remaining cost. Installed mills only have a ring.
-            if(s.action!=='research'&&(s.action!=='mill'||!fields[s.area].line.mill)){
+            if(s.action==='unlock'||(s.action==='mill'&&!fields[s.area].line.mill)){
                 const below=s.action==='unlock'&&s.area>=4;
                 objects.push({x:s.x,y:s.y,sign:s,depth:s.y+(below?125:0)});
             }

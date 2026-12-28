@@ -255,7 +255,7 @@ test('all factory rice cake grades match the same flavours and levels on the boa
 });
 
 test('the first farm stays playable at the same scale before and after scenery loads', async () => {
-    equal(defaultFarmScale, .64);
+    equal(defaultFarmScale, .768);
     const host = { game: new Game(), cue() {}, persist() {}, selectPage() {} };
     const screen = new FarmScreen(new Viewport(), host, async () => {});
     screen.sceneReady = false;
@@ -1060,18 +1060,19 @@ test('the farm and factory keep producing across tabs without replaying warehous
         hold(9);
         ok(g.farm.goods[0] > 0 && g.farm.goods[0] < 10);
         equal(line.output + g.farm.goods[0], 10);
-        hold(3);
+        hold(13); // Ten individual bags have landed by 1.1 s.
         equal(g.farm.goods[0], 10);
         equal(g.cash, 500000);
         Object.assign(g.farm.player, farmMap.dispatch);
         hold(9);
         ok(g.farm.waiting > 0 && g.farm.waiting < 10);
         equal(g.farm.waiting + g.farm.goods[0], 10);
-        hold(3);
+        hold(13);
         equal(g.farm.goods[0], 0);
-        equal(g.farm.waiting, 9);
-        equal(g.farm.shipped[0], 1);
-        equal(g.cash, 500004);
+        // Loading starts when the first bag touches down at .4 s.
+        equal(g.farm.waiting, 7);
+        equal(g.farm.shipped[0], 3);
+        equal(g.cash, 500012);
         farm.tick(30);
         draw();
         equal(g.farm.shipped[0], 10);
@@ -1079,11 +1080,11 @@ test('the farm and factory keep producing across tabs without replaying warehous
         equal(g.supplies[0], 0);
         equal(g.supplies[8], 10);
         equal(g.cash, 500040);
-        ok(r.labels.has('+36'));
+        ok(r.labels.has('+28'));
         tap('工 厂');
         draw();
         ok(!farm.active && play.inWorkshop && !play.floor.panel);
-        ok(!r.labels.has('+2') && !r.labels.has('+36'));
+        ok(!r.labels.has('+2') && !r.labels.has('+28'));
         const restored = new Game(saved);
         ok(!restored.loadFailed);
         equal(restored.factory.totalStock, 2);

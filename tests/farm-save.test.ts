@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import { deepStrictEqual, equal, ok } from 'node:assert/strict';
 import { Game } from '../cocos/assets/scripts/Game';
-import { officeStation, workerStations, loaderStation, unloadSeconds } from '../cocos/assets/scripts/farm/Farm';
+import { workerStations, loaderStation, unloadSeconds } from '../cocos/assets/scripts/farm/Farm';
 import { construction, loadingValues, startingCash, startingCoins } from '../cocos/assets/scripts/farm/FarmGrowth';
 import { layout } from '../cocos/assets/scripts/farm/FarmMap';
 
@@ -18,6 +18,42 @@ test('invalid farm data cannot release stock or credit either balance', () => {
     equal(game.coins, startingCoins);
     equal(game.supplies[0], 0);
     deepStrictEqual(game.farm.incoming, Array(8).fill(0));
+});
+
+test('old corn and rice paths relocate safely, preserving workers, cargo and plant progress exactly once', t => {
+    t.mock.method(Date, 'now', () => 100000);
+    for (const [area, oldY] of [[0,330], [4,1910]]) {
+        const data = JSON.parse(new Game().save());
+        delete data.farm.layoutVersion;
+        data.farm.player = { x:740, y:oldY };
+        const closed = new Game(JSON.stringify(data));
+        ok(!closed.loadFailed);
+        const f = closed.farm;
+        ok(f.canWalk(f.player.x, f.player.y));
+        ok(f.player.x < layout.fields[area].plot.left && !f.station);
+        equal(closed.cash, startingCash);
+
+        for (const field of data.farm.fields.slice(0, area + 1)) field.line.mill = field.open = true;
+        const field = data.farm.fields[area];
+        field.workers.push({x:900, y:oldY, cursor:6, bag:1, returning:true, right:false, actionTime:0});
+        field.line.output = 3;
+        field.ground[6] = 1;
+        data.farm.goods[area] = 2;
+        data.farm.bags[area] = 1;
+        const loaded = new Game(JSON.stringify(data));
+        ok(!loaded.loadFailed);
+        const migrated = loaded.farm;
+        const plot = layout.fields[area].plot;
+        deepStrictEqual(migrated.player, { x:plot.x, y:plot.y });
+        const worker = migrated.fields[area].workers[0];
+        deepStrictEqual([worker.x, worker.y, worker.cursor, worker.bag], [plot.x + 100, plot.y, 6, 1]);
+        equal(migrated.fields[area].plants[6].ground, 1);
+        equal(migrated.fields[area].line.output, 3);
+        equal(migrated.pack, 3);
+        const again = new Game(loaded.save());
+        ok(!again.loadFailed);
+        deepStrictEqual(again.farm.snapshot(), migrated.snapshot());
+    }
 });
 
 test('loaded goods restore once in factory order with no second cash payout', t => {
@@ -156,7 +192,7 @@ test('corrupt dock state and retired versions cannot pay out', () => {
     }
 });
 
-test('separate partial payments survive travel and reload, then charge only the balance', t => {
+test('legacy hire credits survive reloads and are applied once, independently of construction payments', t => {
     t.mock.method(Date, 'now', () => 100000);
     const game = new Game(), f = game.farm;
     game.cash = 300;
@@ -164,23 +200,27 @@ test('separate partial payments survive travel and reload, then charge only the 
     const worker = workerStations[0];
     const mill = f.fields[1].stations.find(s => s.action === 'mill')!;
     const cost = construction.worker[0] + construction.mill + construction.loader;
-    for (const s of [worker, mill, loaderStation]) {
-        Object.assign(f.player, { x: s.x, y: s.y });
-        if (s !== mill) {
-            equal(f.control(1.5).completed, officeStation);
-            ok(f.startFunding(s));
-        }
-        f.control(.2);
-        equal(f.paid(s), 0);
-        equal(f.control(.7).completed, undefined);
-        equal(f.paid(s), f.cost(s)! / 2);
+    Object.assign(f.player, { x: mill.x, y: mill.y });
+    f.control(.2);
+    equal(f.paid(mill), 0);
+    equal(f.control(.7).completed, undefined);
+    equal(f.paid(mill), construction.mill / 2);
+
+    // A previous version also allowed partial payment for a hire at the office.
+    const data = JSON.parse(game.save());
+    for (const s of [worker, loaderStation]) {
+        const paid = f.cost(s)! / 2;
+        data.farm.deposits.push({ area: s.area, action: s.action, paid });
+        data.cash -= paid;
     }
-    equal(game.cash, 300 - cost / 2);
-    const restored = new Game(game.save()), farm = restored.farm;
+    const initial = new Game(JSON.stringify(data));
+    ok(!initial.loadFailed);
+    equal(initial.cash, 300 - cost / 2);
+    const restored = new Game(initial.save()), farm = restored.farm;
     ok(!restored.loadFailed);
     equal(farm.funding, undefined);
     equal(farm.snapshot().deposits?.length, 3);
-    equal(restored.cash, game.cash);
+    equal(restored.cash, initial.cash);
     for (const source of [loaderStation, worker, mill]) {
         const s = source !== mill ? source :
             farm.fields[source.area].stations.find(a => a.action === source.action)!;
@@ -188,9 +228,17 @@ test('separate partial payments survive travel and reload, then charge only the 
         const due = farm.cost(s)! / 2, balance = restored.cash;
         equal(farm.paid(s), due);
         equal(farm.price(s), due);
-        if (source !== mill) ok(farm.startFunding(s));
-        equal(farm.control(1.5).completed, s);
-        equal(farm.price(s), 0);
+        if (source === mill) {
+            equal(farm.control(1.5).completed, s);
+            equal(farm.price(s), 0);
+        } else {
+            equal(farm.funding, undefined);
+            restored.cash = due - 1;
+            ok(!farm.purchase(s));
+            equal(restored.cash, due - 1);
+            equal(farm.paid(s), due);
+            restored.cash = balance;
+        }
         ok(farm.purchase(s));
         equal(farm.paid(s), 0);
         equal(restored.cash, balance - due);
@@ -200,6 +248,7 @@ test('separate partial payments survive travel and reload, then charge only the 
     equal(final.cash, 300 - cost);
     equal(final.farm.snapshot().deposits, undefined);
     equal(final.farm.fields[0].workers.length, 1);
+    equal(final.farm.price(worker), construction.worker[1]);
     ok(final.farm.fields[1].line.mill && final.farm.loader);
 });
 
@@ -221,9 +270,11 @@ test('invalid, duplicate, unavailable and fully paid deposits invalidate the ent
     }
 });
 
-test('leaving or saving mid-flight transfers only landed parcels, with no duplicate payout', t => {
+test('walking away, changing pages or reloading completes launched items once and cancels the rest', t => {
     t.mock.method(Date, 'now', () => 100000);
-    for (const reload of [false, true]) for (const elapsed of [.2, .45]) {
+    for (const leave of ['walk', 'reload', 'page']) for (const [elapsed, launched] of [
+        [.04, 0], [.1, 1], [.2, 2], [.35, 3], [.45, 5],
+    ]) {
         let g = new Game();
         const pickup = layout.fields[0].pickup, before = g.supplies.slice();
         for (const field of g.farm.fields.slice(0, 2)) field.open = field.line.mill = true;
@@ -233,9 +284,12 @@ test('leaving or saving mid-flight transfers only landed parcels, with no duplic
         function interrupt() {
             g.farm.control(elapsed);
             ok(g.farm.cargo);
-            if (reload) {
+            if (leave === 'reload') {
                 g = new Game(g.save());
                 ok(!g.loadFailed);
+                equal(g.farm.cargo, undefined);
+            } else if (leave === 'page') {
+                g.farm.interruptDwell();
                 equal(g.farm.cargo, undefined);
             }
             Object.assign(g.farm.player, layout.spawn);
@@ -244,7 +298,7 @@ test('leaving or saving mid-flight transfers only landed parcels, with no duplic
         }
         Object.assign(g.farm.player, pickup);
         interrupt();
-        const taken = elapsed < .4 ? 0 : 2;
+        const taken = launched;
         equal(g.farm.fields[0].line.output, 6 - taken);
         equal(g.farm.goods[0], taken);
         Object.assign(g.farm.player, pickup);
@@ -253,7 +307,7 @@ test('leaving or saving mid-flight transfers only landed parcels, with no duplic
         equal(g.farm.goods[0], 6);
         Object.assign(g.farm.player, layout.dispatch);
         interrupt();
-        const f = g.farm, landed = elapsed < .4 ? 0 : 3;
+        const f = g.farm, landed = launched;
         equal(f.waiting, landed);
         equal(f.goods[0], 6 - landed);
         equal(f.goods[1], 2);
@@ -268,7 +322,35 @@ test('leaving or saving mid-flight transfers only landed parcels, with no duplic
         equal(g.cash, startingCash + 6 * f.fields[0].line.unitPrice + 2 * f.fields[1].line.unitPrice);
         deepStrictEqual(f.shipped.slice(0, 2), [6, 2]);
         deepStrictEqual(g.supplies.slice(0, 3), [before[0] + 6, before[1], before[2] + 2]);
+
+        Object.assign(f.player, layout.fields[0].intake);
+        interrupt();
+        equal(g.farm.bags[0], 4 - Math.min(4, launched));
+        equal(g.farm.fields[0].line.input, Math.min(4, launched));
+        const again = new Game(g.save());
+        ok(!again.loadFailed);
+        equal(again.farm.bags[0] + again.farm.fields[0].line.input, 4);
+        equal(again.cash, g.cash);
     }
+});
+
+test('invalid flight records cannot mint stock, exceed the bag or feed another mill', () => {
+    const g = new Game();
+    const f = g.farm;
+    f.fields[0].line.mill = f.fields[0].open = true;
+    f.fields[0].line.output = 3;
+    f.bags[0] = 2;
+    for (const transit of [null, {}, {kind:'mill',areas:[0,0,0]}, {kind:'mill',areas:[0,1]},
+        {kind:'shelf',areas:[5]}, {kind:'shelf',areas:[0,0,0,0]}, {kind:'dispatch',areas:[0]},
+        {kind:'shelf',areas:[]}, {kind:'mill',areas:'0'}, {kind:'worker',areas:[0]}]) {
+        const data = JSON.parse(g.save());
+        data.farm.transit = transit;
+        ok(new Game(JSON.stringify(data)).loadFailed, JSON.stringify(transit));
+    }
+    const data = JSON.parse(g.save());
+    data.farm.bags[0] = f.capacity;
+    data.farm.transit = {kind:'shelf',areas:[0]};
+    ok(new Game(JSON.stringify(data)).loadFailed);
 });
 
 test('each crop resumes its remaining seconds within the current growth cycle', t => {

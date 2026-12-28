@@ -9,7 +9,7 @@ import { DebugPanel } from '../cocos/assets/scripts/ui/DebugPanel';
 import { H, Viewport, W } from '../cocos/assets/scripts/Viewport';
 import { recorder, resourcesArt } from './cocosDrawing';
 
-test('only development builds expose the three independent debug panels', () => {
+test('release and development builds expose the three independent game panels and frame rate', () => {
     // Run the real game entry point with just the engine and asset loading stubbed.
     const [entry] = buildSync({
         entryPoints: ['cocos/assets/scripts/Popcorn.ts'], bundle: true, write: false,
@@ -29,22 +29,24 @@ test('only development builds expose the three independent debug panels', () => 
         app.startGame();
         return app;
     }
-    const release = launch(false);
-    equal(release.panels, undefined);
-    equal(release.debug, undefined);
-    const app = launch(true);
-    for (const [page, title] of Object.entries({ farm: '农庄调试', board: '棋盘调试', factory: '工厂调试' })) {
-        app.play.selectPage(page);
-        const panel: DebugPanel = app.debug;
-        ok(panel, page);
-        equal(panel.opened, false);
-        const r = recorder();
-        panel.render(r.stage, true);
-        const entryPoint = r.labels.get('调试');
-        ok(entryPoint && panel.down(...entryPoint), page);
-        panel.up(...entryPoint);
-        panel.render(r.stage, true);
-        ok(r.labels.has(title), page);
+    for (const app of [launch(false), launch(true)]) {
+        const panels = new Set<DebugPanel>();
+        for (const [page, title] of Object.entries({ farm: '农庄调试', board: '棋盘调试', factory: '工厂调试' })) {
+            app.play.selectPage(page);
+            const panel: DebugPanel = app.debug;
+            ok(panel, page);
+            panels.add(panel);
+            equal(panel.opened, false);
+            const r = recorder();
+            panel.render(r.stage, true, app.fps);
+            ok(r.labels.has('FPS --'));
+            const entryPoint = r.labels.get('调试');
+            ok(entryPoint && panel.down(...entryPoint), page);
+            panel.up(...entryPoint);
+            panel.render(r.stage, true, 'FPS 60');
+            ok(r.labels.has(title) && r.labels.has('FPS 60'), page);
+        }
+        equal(panels.size, 3);
     }
 });
 

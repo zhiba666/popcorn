@@ -172,7 +172,7 @@ export class Play {
             return;
         }
         this.g = next;
-        this.floor.enter(this.floorBottom);
+        this.floor.enter(this.floorBottom,this.g);
         this.lastStock = [];
         this.located = undefined;
         this.strip = new OrderStrip();
@@ -716,7 +716,7 @@ export class Play {
         if (this.page !== 'factory') this.dock.enter(this.time);
         this.page = 'factory';
         this.selected = -1;
-        this.floor.enter(this.floorBottom);
+        this.floor.enter(this.floorBottom,this.g);
         this.open('');
     }
     private machine(id: number) {

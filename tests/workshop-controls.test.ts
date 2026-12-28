@@ -116,7 +116,7 @@ test('machine centres, stores and their signs remain distinct finger targets at 
         f.expand(stage);
         for (const id of machineRoute.slice(0, count)) if (!f.state.open[id]) ok(f.build(id));
         for (const factor of [.5, 1, 1.3, 2, 5]) {
-            camera.enter();
+            camera.reset();
             camera.view(1211, stage);
             camera.zoomAt(1211, factor, [375, 605]);
             const v = camera.view(1211, stage);
@@ -252,7 +252,7 @@ test('a shared input keeps one visible label when its source is offscreen or sta
     const visible=draw();
     equal(visible.length,1);
     ok(visible[0].x+visible[0].width/2<=750);
-    camera.enter();
+    camera.reset();
     units[0].job={id:0,rank:1,progress:.25};
     equal(draw().length,1);
     supplies[8]=1;

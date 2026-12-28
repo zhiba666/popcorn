@@ -1,5 +1,5 @@
 import { crops } from '../Config';
-import { fields, depth, distance, insideInstitute, layout, withinReach, nearPlants, onRoad, plantPosition, walkable } from './FarmMap';
+import { fields, clamp, compactPosition, depth, distance, insideInstitute, layout, withinReach, nearPlants, onRoad, plantPosition, walkable } from './FarmMap';
 import type { Machine, Shelf, Spot } from './FarmMap';
 import { construction, harvest, hitPower, newSkills, playerValues, startingCoins, startingCash, spendableCash, trainingOptions,
     workerHitPower, workerSpeed, workerValues, option, loadingValues, loadingPrices } from './FarmGrowth';
@@ -23,7 +23,7 @@ type Action = typeof layout.fields[number]['stations'][number]['action'] | 'offi
 export type FarmStation = Spot & { area:number; action:Action; radius:number };
 export const officeStation:FarmStation={...layout.office,area:0,action:'office',radius:78};
 export const researchStation:FarmStation={...layout.institute,area:0,action:'research',radius:70};
-// Contracts share the office entrance, but deposits belong to the selected team.
+// One office serves every team. Stable keys also preserve credit from older saves.
 export const loaderStation:FarmStation={...officeStation,action:'loader'};
 export const workerStations:FarmStation[]=fields.map(({area})=>({...officeStation,area,action:'worker'}));
 function entrance(s:FarmStation) {
@@ -37,32 +37,39 @@ export type Wallet={coins:number; cash:number};
 type Snapshot=ReturnType<Farm['snapshot']>;
 type Dwell={station:FarmStation;elapsed:number;seconds:number};
 type Funding=Dwell & {amount:number;paid:number;bundle:number};
-type Delivery={machine:Machine;elapsed:number;seconds:number;amount:number;sent:number};
-type Parcel={area:number;amount:number;arrival:number};
-type Cargo={target:Shelf|typeof dock;elapsed:number;next:number;parcels:Parcel[]};
+type Parcel={area:number;arrival:number};
+type CargoTarget=Machine|Shelf|typeof dock;
+type Cargo={target:CargoTarget;elapsed:number;next:number;parcels:Parcel[]};
 type BeforeLanding=(remaining:number)=>void;
 
+// Start with distinct beats, then speed up long runs without bundling items.
+// The same arrival time drives the arc, stock counters and production clock.
+function arrival(index:number) {
+    return .4+Math.min(index,3)/10+clamp(index-3,0,12)/15+
+        clamp(index-15,0,44)/20+Math.max(0,index-59)/30;
+}
 export function unloadSeconds(amount:number) {
-    return amount<=10 ? .6 : amount<=30 ? .6+(amount-10)/50 :
-        amount<=60?1+(amount-30)/60:Math.min(2,1.5+(amount-60)/80);
+    return amount<=1?.45:arrival(amount-1);
 }
 
-// A parcel changes owner on landing. Large loads share a bounded number of
-// arcs, with a separate parcel at every product boundary to preserve FIFO.
-function cargoPlan(target:Cargo['target'],goods:number[],space:number,output:number):Cargo|undefined {
-    const pickup=target.kind==='shelf';
-    const total=pickup?Math.min(space,output):goods.reduce((a,b)=>a+b,0);
-    if(!total)return;
-    const seconds=total===1?.45:unloadSeconds(total);
-    const size=Math.ceil(total/(1+Math.floor((seconds-.4)/.1+1e-8)));
+function cargoPlan(target:CargoTarget,farm:Farm):Cargo|undefined {
     const parcels:Parcel[]=[];
     const add=(area:number,n:number)=>{
-        for(;n>0;n-=size)parcels.push({area,amount:Math.min(n,size),arrival:0});
+        for(let i=0;i<n;i++)parcels.push({area,arrival:arrival(parcels.length)});
     };
-    if(pickup)add(target.area,total);
-    else goods.forEach((qty,i)=>add(i,qty));
-    parcels.forEach((parcel,i)=>parcel.arrival=parcels.length===1?seconds:.4+(seconds-.4)*i/(parcels.length-1));
+    if(target.kind==='shelf')add(target.area,Math.min(farm.capacity-farm.pack,farm.fields[target.area].line.output));
+    else if(target.kind==='mill')add(target.area,farm.bags[target.area]);
+    else farm.goods.forEach((qty,i)=>add(i,qty));
+    if(!parcels.length)return;
+    if(parcels.length===1)parcels[0].arrival=unloadSeconds(1);
     return {target,elapsed:0,next:0,parcels};
+}
+
+// A visit can end between launch and landing. Only the visible parcels finish.
+function launchedEnd(visit:Cargo) {
+    let end=visit.next;
+    while(end<visit.parcels.length&&visit.parcels[end].arrival<=visit.elapsed+cargoFlightSeconds+1e-8)end++;
+    return end;
 }
 
 export const plots=fields.map(({area,plot,name,units})=>({
@@ -98,7 +105,6 @@ export function stationVisible(f:Field,action:Action) {
 }
 
 export function insidePlot(plot:Field['plot'],x:number,y:number) {
-    if(plot.gap && Math.abs(x-plot.x)<=plot.gap/2)return false;
     return x>=plot.left && x<=plot.left+plot.width && y>=plot.top && y<=plot.top+plot.height;
 }
 
@@ -166,7 +172,6 @@ export class Farm {
     cargo?: Cargo;
     private readonly deposits=new Map<FarmStation,number>();
     private finished?:FarmStation;
-    private delivery?: Delivery;
     get pack(){return this.bags.reduce((a,b,i)=>a+b+this.goods[i],0)}
     get capacity() {return playerValues.bag[this.skills.bag]}
     private toolArea=0;
@@ -243,10 +248,10 @@ export class Farm {
         return true;
     }
 
-    // Menu hires start only after the player selects Hire. Walking up to the
-    // speed or training drawer must never commit money to another employee.
-    startFunding(s:FarmStation) {
-        if(this.station!==entrance(s)||this.funding)return false;
+    // Only construction pads take partial payments. The office uses purchase() directly.
+    private startFunding(s:FarmStation) {
+        if(s.action!=='mill'&&s.action!=='unlock')return false;
+        if(this.station!==s||this.funding)return false;
         const total=this.cost(s);
         if(!total)return false;
         const amount=Math.min(total-this.paid(s),spendableCash(this.cash,this.fields[0].line,s));
@@ -279,7 +284,6 @@ export class Farm {
         if(v.paid===v.amount||!amount){
             this.funding=undefined;
             if(this.price(s)===0)return s;
-            if(entrance(s)===officeStation)this.finished=officeStation;
         }
     }
     upgrade(s:FarmStation,key:string) {
@@ -323,8 +327,9 @@ export class Farm {
     }
 
     interruptDwell() {
-        this.delivery=undefined;
-        this.cargo=undefined;
+        // Page changes have no farm animation clock. Settle only what already took off.
+        this.stopLaunching();
+        this.advanceCargo(cargoFlightSeconds);
         this.funding=undefined;
         if(this.dwell && this.dwell.elapsed<this.dwell.seconds)this.dwell=undefined;
     }
@@ -334,81 +339,64 @@ export class Farm {
         this.packArea=Math.max(0,(this.packProcessed?this.goods:this.bags).findIndex(Boolean));
     }
 
-    private feedMill(machine:Machine,dt:number) {
-        const {area}=machine, line=this.fields[area].line;
-        const cargo=this.bags;
-        if(cargo[area]){
-            const amount=cargo[area];
-            const visit=this.delivery ??= {machine,elapsed:0,seconds:unloadSeconds(amount),amount,sent:0};
-            visit.elapsed+=dt;
-            const done=visit.elapsed+1e-8>=visit.seconds;
-            const sent=done?visit.amount:Math.floor(visit.amount*visit.elapsed/visit.seconds);
-            const n=sent-visit.sent;
-            if(n>0){
-                cargo[area]-=n;
-                visit.sent=sent;
-                line.feed(n);
-                this.refreshBag();
-            }
-            if(!done)return;
-            this.delivery=undefined;
-        }
+    private stopLaunching() {
+        const visit=this.cargo;
+        if(!visit)return;
+        visit.parcels.length=launchedEnd(visit);
+        if(visit.next===visit.parcels.length)this.cargo=undefined;
     }
 
-    private transfer(target:Cargo['target'],dt:number,beforeLanding?:BeforeLanding) {
-        if(!this.cargo){
-            const output=target.kind==='shelf'?this.fields[target.area].line.output:0;
-            this.cargo=cargoPlan(target,this.goods,this.capacity-this.pack,output);
+    private land(kind:CargoTarget['kind'],area:number) {
+        const line=this.fields[area].line;
+        if(kind==='shelf'){
+            if(!line.output||this.pack>=this.capacity)return false;
+            line.output--;
+            this.goods[area]++;
+            this.packProcessed=true;
+            this.packArea=area;
+        }else{
+            if(kind==='mill'){
+                if(!this.bags[area])return false;
+                this.bags[area]--;
+                line.feed(1);
+            }else{
+                if(!this.goods[area])return false;
+                const last=this.queue[this.queue.length-1];
+                if(last?.area===area)last.qty++;
+                else this.queue.push({area,qty:1});
+                this.pending[area]++;
+                this.goods[area]--;
+            }
+            this.refreshBag();
         }
+        return true;
+    }
+
+    private advanceCargo(dt:number,beforeLanding?:BeforeLanding) {
         const visit=this.cargo;
         if(!visit)return;
         visit.elapsed+=dt;
         while(visit.next<visit.parcels.length){
-            const {area,amount,arrival}=visit.parcels[visit.next];
+            const {area,arrival}=visit.parcels[visit.next];
             if(visit.elapsed+1e-8<arrival)break;
-            visit.next++;
-            // Advance both machines and loaders up to this landing before
-            // freeing shelf space or making the new stock available to ship.
+            // Advance both machines and loaders to the instant of this landing.
             beforeLanding?.(Math.max(0,visit.elapsed-arrival));
-            if(target.kind==='shelf'){
-                const line=this.fields[area].line;
-                const n=Math.min(amount,line.output,this.capacity-this.pack);
-                if(!n)continue;
-                line.output-=n;
-                this.goods[area]+=n;
-                this.packProcessed=true;
-                this.packArea=area;
-            }else{
-                const qty=Math.min(amount,this.goods[area]);
-                if(!qty)continue;
-                const last=this.queue[this.queue.length-1];
-                if(last?.area===area)last.qty+=qty;
-                else this.queue.push({area,qty});
-                this.pending[area]+=qty;
-                this.goods[area]-=qty;
-                this.refreshBag();
-            }
+            this.land(visit.target.kind,area);
+            visit.next++;
         }
         if(visit.next===visit.parcels.length)this.cargo=undefined;
     }
 
-    private stay(target:FarmStation|Machine|Shelf|typeof dock|undefined,dt:number,beforeLanding?:BeforeLanding) {
+    finishFlights(dt:number,beforeLanding?:BeforeLanding) {
+        this.stopLaunching();
+        this.advanceCargo(dt,beforeLanding);
+    }
+
+    private stay(target:FarmStation|CargoTarget|undefined,dt:number) {
         if(target!==this.dwell?.station)this.dwell=undefined;
-        if(this.funding&&target!==entrance(this.funding.station))this.funding=undefined;
+        if(this.funding&&target!==this.funding.station)this.funding=undefined;
         if(target!==this.finished)this.finished=undefined;
-        if(target!==this.delivery?.machine)this.delivery=undefined;
-        if(target!==this.cargo?.target)this.cargo=undefined;
-        if(!target||this.finished===target)return;
-        if('kind' in target){
-            if(target.kind==='mill'){
-                this.cargo=undefined;
-                this.feedMill(target,dt);
-            }else{
-                this.delivery=undefined;
-                this.transfer(target,dt,beforeLanding);
-            }
-            return;
-        }
+        if(!target||'kind' in target||this.finished===target)return;
         if(this.funding)return this.fund(this.funding.station,dt);
         if(this.cost(target)&&!this.options(target).length){
             // Do not buy a building just by running across its pad.
@@ -577,6 +565,7 @@ export class Farm {
     control(dt:number,dx=0,dy=0,beforeLanding?:BeforeLanding) {
         this.advanceRewards(dt);
         let hit=false,harvested=false,target=this.interaction,held=dx||dy?0:dt;
+        if(this.cargo&&this.cargo.target!==target)this.stopLaunching();
         for(let left=Math.min(dt,.25);left>1e-8;left-=1/60){
             const t=Math.min(left,1/60);
             this.move(t,dx,dy);
@@ -590,11 +579,15 @@ export class Farm {
             }
             if(dx||dy){
                 const next=this.interaction;
+                if(next!==target&&this.cargo)this.stopLaunching();
                 held=next===target?held+t:0;
                 target=next;
             }
         }
-        return {hit,harvested,completed:this.stay(target,held,beforeLanding)};
+        const continuing=!!this.cargo;
+        if(!continuing&&held>0&&target&&'kind' in target)this.cargo=cargoPlan(target,this);
+        this.advanceCargo(continuing?dt:held,beforeLanding);
+        return {hit,harvested,completed:this.stay(target,held)};
     }
     canWalk(x:number,y:number) {
         return walkable(x,y,this.fields)&&!this.fields.some(f=>!f.open&&insidePlot(f.plot,x,y));
@@ -625,7 +618,10 @@ export class Farm {
     private visitPlants(f:Field):'hit'|'harvest'|undefined {
         const i=f.plot.area, reach=this.reach, pickup=this.pickupReach;
         const strike=this.hitWait<=1e-8, power=hitPower(this.skills.swing);
-        let space=this.capacity-this.pack, harvested=false, swung=false;
+        // Never let nearby ground pickups consume space promised to airborne sacks.
+        const visit=this.cargo;
+        const reserved=visit?.target.kind==='shelf'?visit.parcels.length-visit.next:0;
+        let space=Math.max(0,this.capacity-this.pack-reserved), harvested=false, swung=false;
         if(!strike&&!space)return;
         this.near(f,this.player,Math.max(reach,pickup),(a,d2)=>{
             let fresh=false;
@@ -654,7 +650,10 @@ export class Farm {
     }
 
     snapshot() {
-        return {player:{...this.player},clock:this.clock,skills:{...this.skills},hitWait:this.hitWait,
+        const v=this.cargo;
+        const transit=v?.parcels.slice(v.next,launchedEnd(v)).map(p=>p.area);
+        return {layoutVersion:2,player:{...this.player},clock:this.clock,skills:{...this.skills},hitWait:this.hitWait,
+            ...(v&&transit?.length?{transit:{kind:v.target.kind,areas:transit}}:{}),
             bags:this.bags.slice(),goods:this.goods.slice(),incoming:this.incoming.slice(),
             loader:this.loader,loadLevel:this.loadLevel,loadProgress:this.loadProgress,
             ...(this.deposits.size?{deposits:Array.from(this.deposits,([s,paid])=>({area:s.area,action:s.action,paid}))}:{}),
@@ -668,6 +667,8 @@ export class Farm {
 
     static load(state:Snapshot,wallet:Wallet={coins:startingCoins,cash:startingCash}):Farm {
         const farm=new Farm(wallet);
+        const legacy=state.layoutVersion===undefined;
+        if(!legacy&&state.layoutVersion!==2)throw Error('农庄地图异常');
         const validPoint=(p:Spot)=>walkable(p.x,p.y,farm.fields);
         const time=(n:number,max:number)=>Number.isFinite(n)&&n>=0&&n<=max;
         const train=(dest:Skills,src:Skills,values:typeof playerValues)=>{
@@ -719,11 +720,12 @@ export class Farm {
                 farm.incoming[farmToSupply[i]]>farm.shipped[i]||
                 (!d.workers.length&&Object.values(f.training).some(Boolean)))throw Error('农庄设施异常');
             f.workers=d.workers.map(w=>{
-                if(!validPoint(w)||typeof w.right!=='boolean'||typeof w.returning!=='boolean'||
+                const point=legacy?compactPosition(w,i):w;
+                if(!validPoint(point)||typeof w.right!=='boolean'||typeof w.returning!=='boolean'||
                     !count(w.bag)||w.bag>workerValues.bag[f.training.bag]||(!w.bag&&w.returning)||
                     !count(w.cursor)||w.cursor>=f.plants.length||!time(w.actionTime,harvest.workerBeat))
                     throw Error('工人存档异常');
-                return {...w};
+                return {...w,x:point.x,y:point.y};
             });
             const arrays=[d.ground,d.crops,d.damage,d.hitAt];
             if(arrays.some(a=>!Array.isArray(a)||a.length!==f.plants.length))throw Error('作物数量异常');
@@ -749,9 +751,27 @@ export class Farm {
                 farm.deposits.set(s,paid);
             }
         }
-        // Before the institute was built a save could place the player in this grove.
-        const player=Number.isFinite(state.player.x)&&Number.isFinite(state.player.y)&&
-            insideInstitute(state.player.x,state.player.y)?layout.institute:state.player;
+        // Only launched items are committed. Settle them once before offline production.
+        if(state.transit!==undefined){
+            const {kind,areas}=state.transit;
+            if(!['mill','shelf','dispatch'].includes(kind)||!Array.isArray(areas)||
+                !areas.length||areas.length>Math.ceil(cargoFlightSeconds*30))throw Error('搬运存档异常');
+            for(const [i,area] of areas.entries()){
+                if(!count(area)||!farm.fields[area]?.open||!farm.fields[area].line.mill||
+                    (kind==='dispatch'?i>0&&area<areas[i-1]:area!==areas[0])||!farm.land(kind,area))
+                    throw Error('搬运存档异常');
+            }
+        }
+        let player=legacy?compactPosition(state.player):state.player;
+        if(Number.isFinite(player.x)&&Number.isFinite(player.y)&&insideInstitute(player.x,player.y))
+            player=layout.institute;
+        if(legacy&&!farm.canWalk(player.x,player.y)){
+            // A closed plot can now cover the former corn or rice path.
+            // Avoid spawning on a construction pad and spending the player's cash.
+            const field=farm.fields.find(f=>!f.open&&insidePlot(f.plot,player.x,player.y));
+            const exit=field&&{x:field.plot.left-24,y:player.y};
+            player=exit&&farm.canWalk(exit.x,exit.y)?exit:layout.spawn;
+        }
         if(!validPoint(player)||!farm.canWalk(player.x,player.y))
             throw Error('玩家位置异常');
         farm.player.x=player.x;

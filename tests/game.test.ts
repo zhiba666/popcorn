@@ -144,9 +144,9 @@ test('first real harvest to day two, with no preset, free goods or debug actions
     visit('unlock');
     ok(field.open && f.fields[1].canBuild());
     equal(g.cash, afterPurchase);
-    // Clear two rows at a time in each half with the fixed harvest radius.
+    // Cover each contiguous row in two sweeps with the fixed harvest radius.
     // A single 48-plant crop cannot fill the 60-item shelf.
-    const offset = (plot.width + plot.gap) / 4;
+    const offset = plot.width / 4;
     for (let round = 1; round <= 2; round++) {
         for (const side of [-1, 1]) {
             for (const row of [-1, 0, 1]) {
@@ -160,8 +160,9 @@ test('first real harvest to day two, with no preset, free goods or debug actions
         equal(f.bags[0], 0);
         g.advanceTime(field.plot.grow);
         if (round === 1) {
-            // The first field regrows while half of the first batch is still in the mill.
-            equal(field.line.output, field.plants.length / 2);
+            // Milling begins on the first landing and continues as the crop regrows.
+            const active = unloadSeconds(field.plants.length) - .4 + field.plot.grow;
+            equal(field.line.output, Math.floor(active / field.line.millSeconds));
             g.advanceTime(field.line.input * field.line.millSeconds);
         }
         equal(field.line.output, Math.min(round * field.plants.length, recipe.capacity));
@@ -193,8 +194,9 @@ test('first real harvest to day two, with no preset, free goods or debug actions
     equal(g.cash, afterPurchase + field.line.unitPrice);
     wait(unloadSeconds(recipe.capacity) - .4 - loadingValues[0]);
     equal(f.goods[0], 0);
-    equal(f.shipped[0], 5);
-    equal(f.waiting, recipe.capacity - 5);
+    const concurrent = Math.floor((unloadSeconds(recipe.capacity) - .4) / loadingValues[0]);
+    equal(f.shipped[0], concurrent);
+    equal(f.waiting, recipe.capacity - concurrent);
     wait(f.waiting * loadingValues[0]);
     const paid = f.shipped[0];
     equal(paid, recipe.capacity);
@@ -374,30 +376,30 @@ test('each loader delivery starts automatic production at the same time in long 
     equal(farm.shipped[0], 1);
     ok(farm.waiting > 0 && farm.goods[0] > 0);
     equal(game.factory.state.units[0].job?.progress, 0);
-    standStill(game, 1);
+    standStill(game, 4);
     equal(farm.goods[0], 0);
-    equal(farm.waiting, amount - 11);
-    equal(farm.shipped[0], 11);
+    equal(farm.waiting, amount - 41);
+    equal(farm.shipped[0], 41);
     game.advance(.05, true);
     const save = game.save(), stepped = new Game(save);
-    // The pair have already loaded half of the twelfth shipment. The employee
-    // finishes the other half alone, before the first production job ends.
+    // The pair have loaded half the next shipment. The employee finishes
+    // that shipment alone, before the third production job ends.
     ok(Math.abs(stepped.farm.loadProgress - .5) < 1e-8);
     stepped.advanceTime(.09);
-    equal(stepped.farm.shipped[0], 11);
+    equal(stepped.farm.shipped[0], 41);
     stepped.advanceTime(.01);
-    equal(stepped.farm.shipped[0], 12);
+    equal(stepped.farm.shipped[0], 42);
     stepped.advanceTime(.35);
-    equal(stepped.farm.shipped[0], 13);
-    equal(stepped.supplies[8], 1);
+    equal(stepped.farm.shipped[0], 43);
+    equal(stepped.supplies[8], 3);
     equal(stepped.factory.state.units[0].job?.progress, 0);
-    equal(stepped.supplies[0], 11);
-    const seconds = 68.7;
+    equal(stepped.supplies[0], 39);
+    const seconds = 65.7;
     for (let ms = 450; ms < seconds * 1000; ms += 250) stepped.advanceTime(.25);
     game.advanceTime(seconds);
     now += seconds * 1000;
     const offline = new Game(save);
-    // The first job already ran for 1.05 seconds before saving, for 46.5 jobs total.
+    // The factory ran for 4.05 seconds before saving, for 46.5 jobs total.
     for (const g of [game, stepped, offline]) {
         ok(!g.loadFailed);
         equal(g.farm.shipped[0], amount);
@@ -446,8 +448,8 @@ test('interrupting multi-frame recovery never saves partial work or pays deliver
     const expectedCash = g.cash + 10 * g.farm.fields[0].line.unitPrice;
     standStill(g, unloadSeconds(10));
     equal(g.farm.goods[0], 0);
-    equal(g.farm.shipped[0], 3);
-    equal(g.farm.waiting, 7);
+    equal(g.farm.shipped[0], 9);
+    equal(g.farm.waiting, 1);
     const raw = g.save();
     now += 600000;
     const written: string[] = [];

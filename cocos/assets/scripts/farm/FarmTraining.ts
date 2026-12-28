@@ -1,5 +1,4 @@
 import { staffPortrait } from './FarmCrew';
-import { meter } from '../Ui';
 import type { Brush as Drawing } from './FarmSprites';
 import { loaderStation, workerStations, type Farm, type FarmStation } from './Farm';
 import { construction } from './FarmGrowth';
@@ -43,12 +42,6 @@ export function teamPicker(p: Drawing, farm: Farm, top: number, current: FarmSta
             if (locked) p.art('icons', 3, x + 23, y - 15, 26);
             else p.text(field.workers.length + '/' + construction.worker.length, x + 24, y - 14, 21, ink);
             p.text(field.plot.name, x, y + 17, 23, ink, true, 'center', dx - 25);
-        }
-        // The shared door cannot show eight separate deposits at once.
-        const paid = farm.paid(station), total = paid && farm.cost(station);
-        if (total) {
-            const left = loader ? x - 24 : x, barY = y + (loader ? 62 : -1);
-            meter(p, left + 1, barY + 1, 46, paid / total, 4);
         }
     }
 }

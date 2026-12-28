@@ -213,6 +213,8 @@ export function factoryMotion({ play, paint, sequence, clear, tap, labels }: Seq
         f.state.supplies.fill(2000);
         for (let id = 2; id < 14; ++id) if (f.state.open[id]) f.fill(id, 5);
         p.tick(.32);
+        // Pull back from the closer entry view to include both edge machines.
+        p.floor.camera.zoomAt(bottom, .1, [375, 600]);
         // Sample each housing in its actual hall orientation. Hold a parcel on
         // the lip at each grade, including grades from older saves.
         sequence('motors-' + day, 2, 3, [0, 142, 750, 890], i => {
@@ -265,7 +267,7 @@ export function factoryMotion({ play, paint, sequence, clear, tap, labels }: Seq
         }
         for (let id = 2; id < 14; ++id) f.state.units[id].job = { id, rank: 1, progress: 1 };
         f.state.supplies.fill(0);
-        p.floor.camera.enter();
+        p.floor.camera.reset();
         sequence('congestion', 2, 1, [0, 162, 750, 883], i => {
             if (i) p.tick(.21);
             p.render(paint);

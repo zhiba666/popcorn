@@ -33,7 +33,7 @@ export const cues = {
     reap:      cue(['stalk', 'leaf'], .56, .14),
     pluck:     cue(['fruit', 'stem'], .45, .13),
     drop:      cue(['milk', 'drip'], .48, .16),
-    load:      cue(['basket'], .44, .55),
+    load:      cue(['basket'], .4, .18),
     millFill:   cue(['grain', 'pour'], .43, .22),
     dockDrop:  cue(['parcel', 'carton'], .47, .22),
     dispatch:  cue(['trade'], .41, 1.8, 0),

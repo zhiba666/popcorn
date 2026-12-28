@@ -85,16 +85,16 @@ function hit(x: number, y: number, layout: Panel): Action | undefined {
     const row = Math.round((y - firstRow) / spacing);
     if (Math.abs(y - (firstRow + row * spacing)) > buttonH / 2) return;
     if (layout.research && row === 0) return 'research';
-    if (row === 0 && layout.price !== undefined) return 'hire';
+    if (layout.office && row === 0 && layout.price !== undefined) return 'hire';
     if (layout.preview) return;
     if (layout.gene && row === layout.offset + layout.options.length) return 'gene';
     return layout.options[row - layout.offset];
 }
 
 function button(p: Brush, y: number, cost: number | undefined, budget: number,
-                label: string, pressed: boolean, currency: 'cash' | 'genes' | 'deposit' | 'coins' = 'cash', locked?: string) {
+                label: string, pressed: boolean, currency: 'cash' | 'genes' | 'coins' = 'cash', locked?: string) {
     const x = buttonX, w = buttonW;
-    const enabled = !locked && cost !== undefined && (currency === 'deposit' ? budget > 0 : budget >= cost);
+    const enabled = !locked && cost !== undefined && budget >= cost;
     const complete = cost === undefined;
     const down = enabled && pressed;
     const face = complete ? 'upgradeComplete' : !enabled ? 'upgradeDisabled'
@@ -197,7 +197,7 @@ export class FarmUpgrades {
 
     move(x: number, y: number) {
         const start = this.press;
-        if (start && (start.action === 'outside' || this.station.action === 'research')) {
+        if (start && (start.action === 'outside' || start.action === 'hire' || this.station.action === 'research')) {
             if (Math.hypot(start.x - x, start.y - y) > 18) this.cancel();
             return;
         }
@@ -254,9 +254,11 @@ export class FarmUpgrades {
             this.closing = true;
             return 'close';
         }
-        if (layout.price === undefined || !game.farm.startFunding(this.station)) return 'denied';
-        this.closing = true;
-        return 'close';
+        if (target === 'hire') {
+            const bought = game.farm.purchase(this.station);
+            this.response = { row: 'hire', bought, age: 0 };
+            return bought ? 'changed' : 'denied';
+        }
     }
 
     render(drawing: Drawing, game: Game, layout: Panel) {
@@ -336,13 +338,13 @@ export class FarmUpgrades {
             typeof pressed === 'object' && 'area' in pressed ? pressed : undefined);
         if (worker) {
             teamRow(p, field.workers.length, cy, clock, cheer);
-            button(p, cy, price, budget, price === undefined ? '已满员' : '雇佣', pressed === 'hire', 'deposit');
+            button(p, cy, price, budget, price === undefined ? '已满员' : '雇佣', pressed === 'hire');
         } else if (loader) {
             plate(p, 'upgradeInset', 278, cy, 496, 104);
             staffPortrait(p, 105, cy, 84, clock, game.farm.loader ? cheer : undefined);
             p.text('装货员', 175, cy - 19, 31, ink, true, 'left');
             p.text(game.farm.loader ? '自动装货' : '手动装货', 175, cy + 21, 25, green, true, 'left', 330);
-            button(p, cy, price, budget, game.farm.loader ? '已雇佣' : '雇佣', pressed === 'hire', 'deposit');
+            button(p, cy, price, budget, game.farm.loader ? '已雇佣' : '雇佣', pressed === 'hire');
             queueSummary(p, game.farm, cy + 2.5 * spacing, 2 * spacing - 15);
         } else if (action === 'mill') {
             const line = field.line;
@@ -354,6 +356,7 @@ export class FarmUpgrades {
             p.text('原料 ' + numberText(line.input) + '　加工品 ' + line.output + ' / ' + recipe.capacity,
                 183, cy + 23, 26, green, true, 'left', 510);
         }
+        if (layout.office) this.feedback(p, 'hire', cy);
         options.forEach((option, i) => {
             const y = cy + (offset + i) * spacing;
             if (i) p.image('shelf', W/2, y - spacing/2, W - 100, 4, .46, 0, false, [32,0,4]);

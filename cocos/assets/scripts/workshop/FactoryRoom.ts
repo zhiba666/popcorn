@@ -202,8 +202,8 @@ export class FactoryRoom {
     private entering=false;
     private compactAlerts=false;
 
-    enter(_bottom:number) {
-        this.camera.enter();
+    enter(bottom:number,g:Game) {
+        this.camera.enter(bottom,g.factory.state.stage,g.blueprint);
         this.entering=true;
         this.compactAlerts=false;
         this.destination=undefined;
@@ -223,7 +223,7 @@ export class FactoryRoom {
         this.entering=false;
         this.panel=built?{id}:undefined;
         this.destination=built?undefined:id;
-        if(slot===7&&stage===2)this.camera.enter();
+        if(slot===7&&stage===2)this.camera.reset();
         else this.camera.focus(bottom,stage,slot,!built);
         return true;
     }

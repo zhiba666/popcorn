@@ -3,7 +3,7 @@ import { layout, roads } from './FarmMap';
 import type { Field, Spot } from './Farm';
 import type { Brush } from './FarmSprites';
 import { valleyEdge, edgeArt } from './FarmEdge';
-import { paddy, boardwalk, paddyArt } from './FarmPaddy';
+import { paddy, paddyArt } from './FarmPaddy';
 import { fallow, fallowArt } from './FarmFallow';
 
 export const valleyArt: SkinAtlas = {
@@ -23,16 +23,15 @@ export const valleyArt: SkinAtlas = {
 type Visible = (x:number,y:number,size:number)=>boolean;
 type Place = (id:string,x:number,y:number,width:number)=>void;
 const {dispatch,truck}=layout;
-const corn=layout.fields[0];
 const rice=layout.fields[4];
 const pond={x:230,y:rice.plot.top+77,width:389};
 const garden:{id:string;x:number;y:number;size:number}[]=[];
 
 // The open west end brackets the truck lane with a grove and a small pond.
 for(const [x,y,size] of [[69,222,160],[357,182,177],[209,156,146],[31,452,129],
-    [412,324,125],[99,2091,169],[312,2166,177],[411,2075,119],
+    [415,276,125],[99,layout.height-149,169],[312,layout.height-74,177],[411,layout.height-165,119],
     [layout.width-105,302,130],[layout.fields[2].plot.x-156,206,132],
-    [layout.fields[6].plot.x+134,2118,121]]) {
+    [layout.fields[6].plot.x+134,layout.height-122,121]]) {
     garden.push({id:'rgTree',x,y,size},{id:'rgBush',x:x-size*.33,y:y+8,size:size*.48},
         {id:'rgFlowers',x:x+size*.23,y:y+22,size:size*.37});
 }
@@ -48,9 +47,9 @@ function landmark(area:number,id:string,w:number,dx=0) {
     return {area,id,w,x:plot.x+dx,y};
 }
 const landmarks = [
-    landmark(0,'cornRack',156,-130),landmark(1,'dairyTrough',159),
+    landmark(0,'cornRack',156),landmark(1,'dairyTrough',159),
     landmark(2,'caneSpout',147,18),landmark(3,'berryStand',154),
-    landmark(4,'riceRack',158,-130),landmark(5,'nutBasket',143),
+    landmark(4,'riceRack',158),landmark(5,'nutBasket',143),
     landmark(6,'wheatCart',136,-24),landmark(7,'cocoaTable',147,-35),
     landmark(7,'hibiscus',95,91),
 ];
@@ -119,8 +118,8 @@ for (const {points:[[x,y],[u,v]], width} of lanes) {
     if (y < west[1] && v > west[1]) for (const side of [-1,1])
         track('mainJunction', x, west[1]+side*avenue.width*.54, width * 2.38, 184, side>0 ? Math.PI : 0);
 }
-for (const [x,y,w] of [[467,623,88],[475,1596,81],[987,916,72],[1496,1328,78],
-    [2022,910,71],[2446,1312,96],[592,1384,62],[1571,510,83],[2073,1723,93]]) {
+for (const [x,y,w] of [[435,566,76],[436,1408,73],[920,851,72],[1416,1130,78],
+    [1922,838,71],[2326,1135,89],[538,1204,62],[1495,461,78],[1953,1510,85]]) {
     track('meadowDaisies', x, y, w, w * .62, .16 * Math.sin(x), x % 2 === 0);
 }
 track('loadingDeck', truck.x - 199, truck.y-20, 736, 236);
@@ -220,8 +219,10 @@ export function valley(p:Brush,ox:number,oy:number,w:number,h:number,bleed:numbe
     if(inView(dispatch.x,dispatch.y,250,250))
         p.image('harvestPlaza',dispatch.x+ox,dispatch.y+oy,500,500);
     if(inView(pond.x,pond.y,pond.width/2,pond.width/2)) pondLife(p,pond.x+ox,pond.y+oy,t,player);
-    if(inView(277,526,80,90)) butterfly(p,277+ox,526+oy,t);
-    if(inView(2350,2140,80,90)) butterfly(p,2350+ox,2140+oy,t+1.7);
+    if(inView(277,471,80,90)) butterfly(p,277+ox,471+oy,t);
+    const orchard=layout.fields[7].plot;
+    if(inView(orchard.x+80,orchard.top+orchard.height,80,90))
+        butterfly(p,orchard.x+80+ox,orchard.top+orchard.height+oy,t+1.7);
     for(const {area,id,x,y,w:size} of landmarks) {
         if(!fields[area].open || !visible(x,y,size))continue;
         p.image('farm32',x+ox,y+oy-size*.06,size*1.11,size*.28,.66);
@@ -231,10 +232,9 @@ export function valley(p:Brush,ox:number,oy:number,w:number,h:number,bleed:numbe
 }
 
 type Rail={x:number;y:number;length:number;vertical:boolean};
-// An opening is a break in both beams and pickets. The paths through the
-// two staple fields are passable even before either side has been planted.
+// The only opening is the gate facing the mill.
 const fences=layout.fields.map(({plot,mill},area)=>{
-    const {x,left,top,width,height,gap}=plot;
+    const {left,top,width,height}=plot;
     const l=left-12,r=left+width+12,n=top-17,s=top+height+21;
     const rails:Rail[]=[];
     function span(x:number,y:number,length:number,vertical:boolean) {
@@ -244,20 +244,10 @@ const fences=layout.fields.map(({plot,mill},area)=>{
     for(const side of [l,r])span(side,n,s-n,true);
     for(const y of [n,s]) {
         const interior=area<4?y===s:y===n;
-        // The inbound edge opens directly onto the intake. Narrow plots
-        // leave the corner unobstructed for the gate.
-        const cuts:{lo:number;hi:number}[]=[];
-        if(gap)cuts.push({lo:x-gap/2-8,hi:x+gap/2+8});
         if(interior){
-            const end=mill.x+80;
-            cuts.push({lo:gap?x:mill.x-80,hi:end});
-        }
-        let start=l;
-        for(const {lo,hi} of cuts) {
-            span(start,y,lo-start,false);
-            start=Math.max(start,hi);
-        }
-        span(start,y,r-start,false);
+            span(l,y,mill.x-80-l,false);
+            span(mill.x+80,y,r-mill.x-80,false);
+        }else span(l,y,r-l,false);
     }
     return rails;
 });
@@ -313,42 +303,33 @@ function fence(p:Brush,i:number,ox:number,oy:number,place:Place,open:boolean,age
 }
 
 export function plotGround(p:Brush,field:Field,i:number,ox:number,oy:number,place:Place,time:number,age=Infinity,planted=field.open) {
-    const {x,y,width:w,height:h,gap,kind}=field.plot;
+    const {x,y,width:w,height:h,kind}=field.plot;
     const cx=x+ox,cy=y+oy;
     if(!planted)fallow(p,field,ox,oy,0,time);
-    else if(gap) {
-        const bed=(w-gap)/2;
-        for(const side of [-1,1]) {
-            const center=cx+side*(bed+gap)/2;
-            if(kind==='rice')paddy(p,center,cy,bed,h,side>0,time);
-            else {
-                // Rotate the old wide soil artwork only. Plants stay upright.
-                p.image('cornBed',center,cy,h+36,bed+22,1,Math.PI/2,side>0);
-                for(const edge of [-1,1])
-                    p.image('cornVerge',center,cy+edge*(h/2+12),bed+4,27,.92,
-                        edge>0?Math.PI:0,side>0);
-            }
-        }
+    else if(kind==='rice')paddy(p,cx,cy,w,h,time);
+    else if(kind==='corn'){
+        p.image('cornBed',cx,cy,w+30,h+38);
+        for(const edge of [-1,1])
+            p.image('cornVerge',cx,cy+edge*(h/2+12),w+4,27,.92,edge>0?Math.PI:0);
     } else {
         const turf=kind==='milk'||kind==='nut'||kind==='cocoa';
         const ground=kind==='milk'?'rgTurf':kind+(turf?'Turf':'Soil');
         p.image(ground,cx,cy-5,w+48,h+51);
     }
-    if(kind==='rice'&&planted)boardwalk(p,cx,cy,h+34,gap);
     fence(p,i,ox,oy,place,field.open,age);
 }
 
 // The planted field is already live. Clear the old meadow over it, then sweep
-// a trail of dust and glints away from the gate, keeping both crossings clear.
+// a trail of dust and glints away from the gate.
 export function revealPlot(p:Brush,field:Field,ox:number,oy:number,age:number) {
     if(age<.92)fallow(p,field,ox,oy,age);
-    const {x,y,width,height,gap}=field.plot;
-    const sections=gap?2:1,bed=(width-gap)/sections,dir=field.gate.y<y?1:-1;
+    const {x,y,width,height}=field.plot;
+    const dir=field.gate.y<y?1:-1;
     const n=9;
-    for(let part=0;part<sections;part++)for(let j=0;j<n;j++) {
+    for(let j=0;j<n;j++) {
         const progress=(age-.44*j/(n-1))/.56;
         if(progress<=0||progress>=1)continue;
-        const cx=x+ox+(part-(sections-1)*.5)*(bed+gap)+Math.sin(4*j+part)*bed*.22;
+        const cx=x+ox+Math.sin(4*j)*width*.26;
         const cy=y+oy+dir*((j+.5)/n-.5)*height;
         const glow=Math.sin(progress*Math.PI),size=66*glow;
         p.image('farm44',cx,cy-44*progress,size*1.6,size*1.4,.67*glow);

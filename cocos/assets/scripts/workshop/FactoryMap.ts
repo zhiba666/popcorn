@@ -147,7 +147,23 @@ export class FactoryCamera {
     private previousBottom=0;
     private travel?:{ x:number; y:number; scale:number; expansion:Expansion };
     get transitionFrom() { return this.travel?.expansion.from; }
-    enter() { this.stage=-1; this.travel=undefined; }
+    reset() { this.stage=-1; this.travel=undefined; }
+
+    enter(bottom:number,stage:number,blueprint?:number) {
+        this.reset();
+        this.configure(stage,bottom);
+        // Open on the working line. Pinching out still reveals the whole floor.
+        this.scale=this.fit*(stage===0?1.2:1.28);
+        if(stage===0){
+            this.x=(stationPoint(0,18)[0]+stationPoint(0,19)[0])/2;
+            this.y-=50;
+        }
+        if(blueprint===undefined || (stage===2&&blueprint===7))return;
+        // Pan only as far as needed to keep a pending build button on screen.
+        const [x]=stationPosition(stage,blueprint,undefined,true);
+        const half=(375-90)/this.scale;
+        this.x=limit(this.x,x-half,x+half);
+    }
 
     focus(bottom:number,stage:number,id:number,opening=false) {
         this.travel=undefined;
@@ -185,7 +201,7 @@ export class FactoryCamera {
     private configure(stage:number,bottom:number) {
         if (this.stage===stage && this.previousBottom===bottom) return;
         const {width,t,b}=footprints[stage];
-        this.fit=Math.min(728/width,(bottom-94-154)/(b-t+460));
+        this.fit=Math.min(750/width,(bottom-94-154)/(b-t+460));
         if (this.stage!==stage) {
             this.travel=undefined;
             this.stage=stage;
@@ -196,13 +212,14 @@ export class FactoryCamera {
     view(bottom:number,stage = Math.max(0,this.stage)):View {
         this.configure(stage,bottom);
         const {l,t,r,b,peak,roof,center,middle}=footprints[stage];
-        const far=Math.max(this.fit*.83,(bottom-80)/4850);
+        // Keep the widest framing close to the working bays instead of exposing empty grass.
+        const far=this.fit*.97;
         this.scale=limit(this.scale,far,1.6);
         if (!this.travel) {
             // After a close-up of a corner the hall could slip half offscreen.
             // Below the normal fit, gradually return the camera to the whole
             // floor. A normal pan and the pinch anchor above fit stay unchanged.
-            const span=Math.max(this.fit-far,.1*this.fit);
+            const span=this.fit-far;
             const u=limit((this.scale-far)/span,0,1);
             const roam=u*u*(3-2*u);
             this.x=limit(this.x,mix(center,l,roam),mix(center,r,roam));

@@ -41,7 +41,7 @@ test('all stations and machine touch targets fit above the main game dock, even 
         f.expand(stage);
         for (const id of machineRoute.slice(0, count)) if (!f.state.open[id]) ok(f.build(id));
         for (const bottom of [1211, 1584, 1621]) {
-            camera.enter();
+            camera.reset();
             const view = camera.view(bottom, stage);
             const slots = stations(f);
             equal(slots.length, count + (stage ? 4 : 3));
@@ -83,9 +83,12 @@ test('pinching out from a roof or distant corner restores all bays at the widest
                 camera.zoomAt(bottom, 4.6, [375, 600]);
                 camera.pan(2800 * side, 3100 * side, bottom);
                 const close = camera.view(bottom);
+                equal(close.scale, 1.6);
                 ok(Math.abs(screen(close, centralX, midY)[0] - 375) > 220);
                 for (let i = 0; i < 26; ++i) camera.zoomAt(bottom, .93, [375, 610]);
                 const wide = camera.view(bottom);
+                ok(Math.abs(wide.scale / overview.scale - .97) < 1e-6);
+                ok(wide.scale > [.58, .45, .405, .405][stage]);
                 const [x, y] = screen(wide, centralX, midY);
                 ok(Math.abs(x - 375) < .001 && Math.abs(y - (bottom - 10) / 2) < .001);
                 for (const id of [0, 14, 18, 19]) {

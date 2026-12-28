@@ -158,19 +158,24 @@ export class FarmScreen {
         const dy=this.stick?.dy ?? (held('s','down')-held('w','up'));
         // Let items already in flight reach the bag while the drawer owns input.
         if(this.upgrades)f.advanceRewards(dt);
-        const carried=interactive?f.pack:0;
+        const carried=f.pack;
         let remaining=dt;
         const balance=g.cash;
-        const input=interactive?f.control(dt,dx,dy,left=>{
-            g.advance(remaining-left,true);
+        const beforeLanding=(left:number)=>{
+            g.advance(remaining-left,interactive);
             remaining=left;
-        }):undefined;
+        };
+        const input=interactive?f.control(dt,dx,dy,beforeLanding):undefined;
+        if(!interactive)f.finishFlights(dt,beforeLanding);
         if(g.cash<balance)this.fundingDirty=true;
         if(input?.harvested)this.play.cue?.(harvestCue[f.toolKind]);
         // Only pickups use the bag sound. Deposits sound on arrival at the machine.
-        else if(input && f.pack>carried){
-            if(f.visualClock-this.lastPickup>.6)this.play.cue?.('load');
-            this.lastPickup=f.visualClock;
+        else if(f.pack>carried){
+            // Let the sack landings set the beat, including the last one after walking away.
+            if(f.visualClock-this.lastPickup>=(f.packProcessed?.18:.6)){
+                this.play.cue?.('load');
+                this.lastPickup=f.visualClock;
+            }
         }
         const before=Math.min(balance,g.cash);
         g.advance(remaining,interactive);
@@ -197,10 +202,7 @@ export class FarmScreen {
                 this.play.cue?.('open');
             }else if(f.purchase(station)){
                 this.fundingDirty=false;
-                const hired=station.action==='worker'||station.action==='loader';
-                this.play.cue?.(hired?'enhance':'construct');
-                // Keep the selected team available for another hire or training.
-                if(hired&&!this.stick&&!this.keys.size)this.upgrades=new FarmUpgrades(station);
+                this.play.cue?.('construct');
                 this.saveChange();
             }else{
                 this.play.cue?.('denied');

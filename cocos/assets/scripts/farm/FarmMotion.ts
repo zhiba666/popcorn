@@ -3,12 +3,8 @@ import { updateHandful, type Handful } from './FarmRaccoon';
 import { FarmBirds } from './FarmBirds';
 import { FarmDispatch, dockStack } from './FarmDispatch';
 import type { BuildTimes } from './FarmConstruction';
-import { layout } from './FarmMap';
 import { packet, topPacket, type MachineMotion } from './FarmMachines';
 import { produce, spark, sprite, type Brush } from './FarmSprites';
-
-const transferTime = .3;
-type Flight = { area: number; at: number; from: Spot; to: Spot };
 
 // Keep only the previous sample and the ages used by the drawings. They
 // belong to the current view, never to saved production or offline progress.
@@ -47,9 +43,8 @@ export class FarmMotion {
     filled = Infinity;
     private full = false;
     held?: Handful;
-    private flights: Flight[] = [];
     private readonly takeoffs = new WeakMap<object, Spot & { bow: number }>();
-    private sentAt = -Infinity;
+    private soundAt = -Infinity;
     private caughtAt = -Infinity;
     private droppedAt = -Infinity;
 
@@ -59,8 +54,7 @@ export class FarmMotion {
         if (!dt || !this.lines.length) {
             this.lines = fields.map(() => new LineMotion());
             this.dispatch = new FarmDispatch();
-            this.flights.length = 0;
-            this.sentAt = this.caughtAt = this.droppedAt = -Infinity;
+            this.soundAt = this.caughtAt = this.droppedAt = -Infinity;
             dt = 0;
         }
         const full = farm.pack >= farm.capacity;
@@ -70,10 +64,6 @@ export class FarmMotion {
         this.birds.follow(player, dt);
         // A slow frame may finish several flights. Report just one landing.
         let landed: 'mill' | 'dispatch' | undefined;
-        while (this.flights.length && clock - this.flights[0].at >= transferTime) {
-            this.flights.shift();
-            landed = 'mill';
-        }
         for (let area = 0; area < fields.length; area++) {
             const fx = this.lines[area];
             fx.sample(fields[area], dt, area === 0 || extraReady);
@@ -86,21 +76,15 @@ export class FarmMotion {
             fx.raw = bags[area];
             fx.goods = goods[area];
             if (!dt || (!raw && !processed)) continue;
-            const { mill } = layout.fields[area];
-            if (raw > 0 && clock - this.sentAt >= .10) {
-                const from = { x: player.x + (farm.facing === 'left' ? 30 : -30), y: player.y - 42 };
-                const to = { x: mill.x, y: mill.y - 83 };
-                this.flights.push({ area, at: clock, from, to });
-                this.sentAt = clock;
-            }
             if (processed < 0) this.caughtAt = clock;
-            if (processed > 0) {
-                if (clock - this.droppedAt >= .16) landed = 'dispatch';
-                this.droppedAt = clock;
+            if (processed > 0) this.droppedAt = clock;
+            if ((raw > 0 || processed > 0) && clock - this.soundAt >= .12) {
+                landed = raw > 0 ? 'mill' : 'dispatch';
+                this.soundAt = clock;
             }
         }
         const busy = farm.moving || farm.toolTime > 0 || farm.funding || farm.pack ||
-            farm.facing !== 'front' || this.flights.length || this.catchAge(farm) < .3;
+            farm.facing !== 'front' || farm.cargo || this.catchAge(farm) < .3;
         this.idle = dt && !busy ? this.idle + dt : 0;
         this.dispatch.update(farm, dt);
         return landed;
@@ -121,44 +105,38 @@ export class FarmMotion {
 
     handoffs(p: Brush, farm: Farm, ox: number, oy: number, bag: Spot) {
         const { visualClock:clock, cargo } = farm;
-        for (const flight of this.flights) {
-            const u = (clock - flight.at) / transferTime;
-            const arc = 4 * u * (1 - u);
-            const x = ox + flight.from.x * (1 - u) + flight.to.x * u;
-            const y = oy + flight.from.y * (1 - u) + flight.to.y * u - arc * 66;
-            produce(p, flight.area, x, y, 31 + 13 * arc);
-        }
         const age = clock - this.droppedAt;
         if (age < .2) sprite(p, spark, dockStack.x + ox + 23, dockStack.y + oy - 39 - age * 90,
             33, 33, 1 - age * 5, age * 7);
         if (!cargo) return;
-        // Draw the exact parcels still in transit. Their arrival clocks also
-        // control the shelf, pack and dock counters, including on slow frames.
+        // Stagger neighbouring arcs so individual items remain visible as the pace builds.
         const { target } = cargo, collect = target.kind === 'shelf';
         for (let i = cargo.next; i < cargo.parcels.length; i++) {
             const parcel = cargo.parcels[i], { area, arrival } = parcel;
             const u = 1 - (arrival - cargo.elapsed) / cargoFlightSeconds;
-            if (u < 0) break;
-            let px = ox + dockStack.x, py = oy + dockStack.y - 22, bow = 0;
-            if (collect) {
-                // Keep the arc continuous as the stack shrinks or the player changes sides.
-                let origin = this.takeoffs.get(parcel);
-                if (!origin) {
+            if (u < -1e-8) break;
+            let from = this.takeoffs.get(parcel);
+            if (!from) {
+                if (collect) {
                     const offset = topPacket(farm.fields[area], this.lines[area].milled);
                     const x = target.x + offset.x;
-                    origin = { x, y: target.y + offset.y, bow: ox + x < bag.x ? -49 : 49 };
-                    this.takeoffs.set(parcel, origin);
+                    from = {x, y: target.y + offset.y, bow: ox + x < bag.x ? -54 : 54};
+                } else {
+                    // A tossed item leaves the pack once. Walking away cannot drag it back.
+                    from = {x: bag.x - ox, y: bag.y - oy, bow: target.kind === 'mill' ? 28 : 0};
                 }
-                px = ox + origin.x;
-                py = oy + origin.y;
-                bow = origin.bow;
+                this.takeoffs.set(parcel, from);
             }
-            const arc = 4 * u * (1 - u), t = collect ? u : 1 - u;
-            const x = px + (bag.x - px) * t + bow * arc;
-            const y = py + (bag.y - py) * t - (collect ? 86 : 104) * arc;
-            const size = 45 + 17 * arc - t * 12;
-            sprite(p, spark, x + 16, y + 12, 22, 22, arc, u * 6);
-            packet(p, area, x, y, size);
+            const tx = collect ? bag.x : ox + (target.kind === 'mill' ? target.x : dockStack.x);
+            const ty = collect ? bag.y : oy + (target.kind === 'mill' ? target.y - 83 : dockStack.y - 22);
+            const arc = 4 * u * (1 - u), lane = i % 3 - 1;
+            const x = (ox + from.x) * (1 - u) + tx * u + (from.bow + lane * 17) * arc;
+            const rise = target.kind === 'dispatch' ? 106 : target.kind === 'mill' ? 76 : 96;
+            const y = (oy + from.y) * (1 - u) + ty * u - (rise - lane * 14) * arc;
+            const size = 32 + 12 * arc + (collect ? 9 * (1 - u) : 0);
+            if (u > .12 && u < .86) sprite(p, spark, x + 16, y + 12, 16, 16, .8 * arc, u * 6);
+            if (target.kind === 'mill') produce(p, area, x, y, size);
+            else packet(p, area, x, y, size);
         }
     }
 }

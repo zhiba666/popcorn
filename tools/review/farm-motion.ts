@@ -112,10 +112,11 @@ export async function farmMotion({ play, stage, paint, sequence, clear, tap }: S
 
     {
         const { screen, farm, center, render } = await visit(false);
-        center({ x: 459, y: 705 }, 1.08);
+        const { gate } = layout.fields[0];
+        center({ x: gate.x - 221, y: gate.y + 185 }, 1.08);
         const birds = sequence('sparrows', 3, 4, [188, 86, 551, 467], i => {
-            if (i === 3) farm.player.y = 645;
-            if (i === 9) farm.player.x = 299;
+            if (i === 3) farm.player.y = gate.y + 125;
+            if (i === 9) farm.player.x = gate.x - 406;
             const dt = [.1, .37, .56, .04, .062, .056, .25, .25, .4, 1.8, .45, .48][i];
             farm.visualClock += dt;
             screen.view.follow(farm, dt);
@@ -125,7 +126,7 @@ export async function farmMotion({ play, stage, paint, sequence, clear, tap }: S
             if (!birds.has('sparrow' + pose)) throw Error('Missing sparrow pose ' + pose);
         }
 
-        center({ x: 1290, y: 1120 }, 1.87);
+        center({ x: layout.width / 2, y: layout.dispatch.y }, 1.87);
         // Start in each of the five distinct orientations. The other three mirror these.
         sequence('walk', 4, 5, [250, cy - 174, 250, 205], i => {
             const direction = Math.floor(i / 4);
@@ -348,7 +349,7 @@ export async function farmMotion({ play, stage, paint, sequence, clear, tap }: S
     }
     farm.bags.fill(0);
     // Distant beds batch four adjacent plants. Check their seams against the single cuts.
-    center({x: 1320, y: 1120}, .28);
+    center({ x: layout.width / 2, y: layout.height / 2 }, .28);
     sequence('stubble', 1, 2, [0, cy - 330, 750, 660], i => {
         for (const field of farm.fields) for (const plant of field.plants) {
             plant.readyAt = i ? 0 : farm.clock + plant.cycle - 1;

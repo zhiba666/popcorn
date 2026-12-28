@@ -96,10 +96,12 @@ test('a new player can follow a harvest through both couriers to the first anima
     walk('x', site.shelf.x);
     walk('y', site.shelf.y - site.shelf.h / 2 - 17);
     advance(1.3);
-    const bags = farm.goods[0];
-    ok(bags > 0);
+    ok(farm.goods[0] > 0);
     walk('x', site.shelf.x + 104);
     walk('y', layout.dispatch.y - 20);
+    // Bags already flying from the shelf catch up as the player leaves.
+    equal(farm.cargo, undefined);
+    const bags = farm.goods[0];
     walk('x', layout.dispatch.x);
     advance(2);
     equal(farm.shipped[0], bags);

@@ -377,7 +377,7 @@ test('hand-loaded corn feeds the factory but cannot bypass the dairy gate', () =
     }
     ok(f.pack>=recipe.capacity);
     stand(f, 0, 'unload');
-    advance(g, 2);
+    advance(g, unloadSeconds(f.bags[0]));
     g.advance(recipe.capacity*field.line.millSeconds);
     stand(f, 0, 'pickup');
     advance(g, unloadSeconds(recipe.capacity));
@@ -426,8 +426,9 @@ test('the first paid harvest is reachable from spawn using only movement and dwe
     walk('x',layout.spawn.x);walk('y',site.gate.y);walk('x',site.gate.x);step(1.6);
     ok(field.open);
     equal(g.cash,startingCash-construction.mill);
-    const {x,y}=site.plot;
-    for(const [dx,dy] of [[144,100],[144,0],[144,-100],[-136,-100],[-136,0],[-136,100]]){
+    const {x,y,width,oddRowShiftX}=site.plot;
+    const left=-width/4+oddRowShiftX/2,right=left+width/2;
+    for(const [dx,dy] of [[right,100],[right,0],[right,-100],[left,-100],[left,0],[left,100]]){
         walk('x',x+dx);walk('y',y+dy);step(1.5);
     }
     equal(f.bags[0],48);
@@ -443,8 +444,8 @@ test('the first paid harvest is reachable from spawn using only movement and dwe
     ok(f.waiting>0&&f.waiting<carried);
     equal(f.waiting+f.pack,carried);equal(g.supplies[0],0);
     step(loadingValues[0]);
-    equal(f.pack,0);
-    equal(f.waiting,carried-1);equal(g.supplies[0],1);
+    equal(f.pack+f.waiting,carried-1);
+    equal(g.supplies[0],1);
     equal(g.cash,startingCash-construction.mill+field.line.unitPrice);
     ok(!new Game(g.save()).loadFailed);
 });
@@ -507,7 +508,7 @@ test('mill deposits, shelf pickups and dock transfers each affect only their own
     equal(f.goods[1],3);
     stand(f,0,'dispatch');f.control(.1);
     equal(f.waiting,0);equal(f.pack,128);
-    f.control(.8);
+    f.control(unloadSeconds(24)-.1);
     equal(f.pack,104);
     equal(f.bags[0],104);
     deepStrictEqual(f.pending,Array(8).fill(3));
@@ -517,6 +518,64 @@ test('mill deposits, shelf pickups and dock transfers each affect only their own
     g.advance(24,true);
     equal(f.waiting,0);
     deepStrictEqual(g.supplies.slice(0,8),[3,3,13,3,3,3,3,3]);
+});
+
+test('crossing the edge on foot stops new launches and turning back never duplicates the last item',()=>{
+    for(const kind of ['shelf','mill','dispatch'] as const) {
+        const farm=new Farm(), {mill,shelf}=layout.fields[0];
+        const field=farm.fields[0], line=field.line;
+        field.open=line.mill=true;
+        for(const plant of field.plants)plant.readyAt=10;
+        const dx=kind==='dispatch'?1:0, dy=kind==='mill'?-1:kind==='shelf'?1:0;
+        if(kind==='shelf') {
+            line.output=7;
+            Object.assign(farm.player,{x:shelf.x,y:shelf.y+95});
+        }else if(kind==='mill') {
+            farm.bags[0]=7;
+            Object.assign(farm.player,{x:mill.x,y:mill.y-150});
+        }else{
+            farm.goods[0]=7;
+            Object.assign(farm.player,{x:layout.dispatch.x+111,y:layout.dispatch.y});
+        }
+        const source=()=>kind==='shelf'?line.output:kind==='mill'?farm.bags[0]:farm.goods[0];
+        const dest=()=>kind==='shelf'?farm.goods[0]:kind==='mill'?line.input:farm.waiting;
+        farm.control(.1);
+        equal(farm.cargo?.target.kind,kind);
+        farm.control(.05,dx,dy);
+        equal(farm.cargo?.parcels.length,1);
+        equal(source(),7);
+        farm.control(.05,-dx,-dy);
+        farm.control(.19);
+        equal(dest(),0);
+        farm.control(.01);
+        equal(source(),6);
+        equal(dest(),1);
+        equal(farm.cargo,undefined);
+        farm.control(1);
+        equal(source(),0);
+        equal(dest(),7);
+    }
+});
+
+test('nearby loose crops cannot take the last two spaces promised to flying bags',()=>{
+    const f=new Farm(),field=f.fields[0];
+    field.open=field.line.mill=true;
+    f.bags[0]=f.capacity-2;
+    field.line.output=5;
+    stand(f,0,'pickup');
+    f.control(.2);
+    const p=field.plants[0];
+    p.ground=4;
+    p.readyAt=10;
+    Object.assign(f.player,{x:p.x,y:p.y});
+    f.control(.15);
+    equal(p.ground,4);
+    equal(f.goods[0],0);
+    f.control(.15);
+    equal(f.goods[0],2);
+    equal(field.line.output,3);
+    equal(f.pack,f.capacity);
+    equal(p.ground,4);
 });
 
 test('a slow frame cannot retroactively free a full shelf or load goods before they land',async()=>{
@@ -554,8 +613,10 @@ test('the entire perimeter of each machine and shelf works and the centre lane s
     const g=new Game(),f=g.farm;
     for(const a of f.fields)Object.assign(a.line,{mill:true,output:5});
     openAll(g);
-    Object.assign(f.player,{x:2490,y:layout.dispatch.y});
+    Object.assign(f.player,{x:layout.width-40,y:layout.dispatch.y});
+    ok(f.canWalk(f.player.x,f.player.y));
     advance(g,4.2,-1,0);
+    ok(f.player.x<layout.fields[0].mill.x);
     equal(f.pack,0);
     for(const [area,{mill,shelf,stations}] of layout.fields.entries()){
         const line=f.fields[area].line;
@@ -600,7 +661,7 @@ test('each loading tier pays for 48 queued goods on time manually, by employee o
         equal(f.options(loaderStation)[0].current,period+'秒/份');
         f.goods[0]=48;
         stand(f,0,'dispatch');
-        f.control(2);
+        f.control(unloadSeconds(48));
         equal(f.waiting,48);
         const active=mode!=='employee',cash=g.cash;
         const duration=48*period/(mode==='both'?2:1);
@@ -620,7 +681,7 @@ test('shared loader upgrades preserve fractional work, stack with player effort 
     const line=f.fields[0].line;
     line.output=8;
     f.goods[0]=10;
-    stand(f,0,'dispatch');f.control(.6);
+    stand(f,0,'dispatch');f.control(unloadSeconds(10));
     g.advance(loadingValues[0]/2,true);
     equal(f.loadProgress,.5);
     const station=buy(f,0,'loader');
@@ -770,21 +831,26 @@ test('the compact plots yield 60 units of each staple and 20 of each flavour per
 
 test('the two rows of four fields have usable gates, paths and working grids',()=>{
     const g=new Game(),f=g.farm;
-    equal(layout.width,2640);equal(layout.height,2240);
-    deepStrictEqual(layout.dispatch,{x:320,y:1120});
-    deepStrictEqual(roads[0].points,[[0,736],[288,736]]);
+    ok(layout.width*layout.height<2640*2240*.85);
+    deepStrictEqual(layout.dispatch,{x:320,y:990});
+    deepStrictEqual(roads[0].points,[[0,layout.truck.y],[layout.truck.x,layout.truck.y]]);
     for(const [i,s] of layout.fields.entries()){
         const {left,top,width,height}=s.plot;
-        equal(s.mill.x,740+i%4*510);
-        equal(s.mill.y,i<4?800:1440);
+        equal(s.mill.x,680+i%4*490);
+        equal(s.mill.y,i<4?720:1260);
         ok(Math.abs(s.pickup.y-layout.dispatch.y)<Math.abs(s.intake.y-layout.dispatch.y));
         ok(left>=40&&top>=40&&left+width<=layout.width-40&&top+height<=layout.height-40);
         if(i%4)ok(left>layout.fields[i-1].plot.left+layout.fields[i-1].plot.width);
         if(i===0||i===4){
-            ok(s.plot.gap>0);
-            ok(onRoad(s.plot.x,s.plot.y));
-            ok(f.canWalk(s.plot.x,s.plot.y));
-            ok(f.fields[i].plants.every(a=>Math.abs(a.x-s.plot.x)>s.plot.gap/2));
+            ok(!onRoad(s.plot.x,s.plot.y));
+            ok(!f.canWalk(s.plot.x,s.plot.y));
+            equal(s.plot.width,320);
+            const roots=f.fields[i].plants;
+            equal(roots.length,48);
+            for(let row=0;row<6;row++){
+                const mid=row*8+4;
+                equal(roots[mid].x-roots[mid-1].x,s.plot.dx);
+            }
         }
 
         const field=f.fields[i];
@@ -804,8 +870,9 @@ test('the two rows of four fields have usable gates, paths and working grids',()
         ok(!f.canWalk(s.mill.x,s.mill.y));
         ok(f.canWalk(s.pickup.x,s.pickup.y));
         ok(f.canWalk(s.intake.x,s.intake.y));
-        for(let y=585;y<=1655;y+=5){
-            Object.assign(f.player,{x:s.mill.x-180,y});
+        const x=i%4?s.mill.x-159:layout.spawn.x;
+        for(let y=layout.fields[0].gate.y;y<=layout.fields[4].gate.y;y+=5){
+            Object.assign(f.player,{x,y});
             ok(f.canWalk(f.player.x,y)&&onRoad(f.player.x,y));
             equal(f.station,undefined);
         }
@@ -824,7 +891,7 @@ test('the two rows of four fields have usable gates, paths and working grids',()
     }
 });
 
-test('corn and rice crossings accelerate both the player and returning workers by half',()=>{
+test('the centres of the corn and rice beds now use the same speed as the other crop columns',()=>{
     for(const area of [0,4]){
         const sample=(offset:number)=>{
             const g=new Game();
@@ -840,7 +907,7 @@ test('corn and rice crossings accelerate both the player and returning workers b
         const lane=sample(0),bed=sample(140);
         for(let i=0;i<2;i++){
             ok(bed[i]>0);
-            ok(Math.abs(lane[i]/bed[i]-1.5)<1e-6);
+            ok(Math.abs(lane[i]/bed[i]-1)<1e-6);
         }
     }
 });
@@ -997,11 +1064,15 @@ test('contact unloading has no rim and the floating stick returns to bottom cent
         ok(!labels.some(s=>/卸货|首个岗位|选择下方|金穗粮仓|雇佣/.test(s)));
         ok(!images.has('stationActive'));
         equal(arc,undefined);
-        equal(f.pack,7);
-        equal(line.input,3);
+        equal(f.pack,10);
+        equal(line.input,0);
+        ok(f.cargo);
+        demo.tick(.22);
+        equal(f.pack,9);
+        equal(line.input,1);
         equal(g.supplies[0],stock[0]);
         equal(g.cash,startingCash-construction.mill);
-        demo.tick(.42);
+        demo.tick(unloadSeconds(10)-.4);
         equal(f.pack,0);
         equal(line.input,10);
         equal(g.cash,startingCash-construction.mill);
@@ -1030,11 +1101,11 @@ test('partial contracts survive reload and entering the office never hires a wor
         stand(f,0,'office');
         equal(f.station,officeStation);
         const team=workerStations[0];
-        ok(f.startFunding(team));f.control(1);
-        const invested=f.paid(team);
-        ok(invested>0&&invested<construction.worker[Number(hired)]);
-        equal(g.cash,500-invested);
-        const play=host(undefined,g.save()),demo=new FarmScreen(new Viewport(),play,async()=>{});
+        const invested=construction.worker[Number(hired)]/2;
+        const data=JSON.parse(g.save());
+        data.farm.deposits=[{area:team.area,action:team.action,paid:invested}];
+        data.cash-=invested;
+        const play=host(undefined,JSON.stringify(data)),demo=new FarmScreen(new Viewport(),play,async()=>{});
         await demo.enter();
         equal(play.game.farm.paid(team),invested);
         demo.tick(.5);
@@ -1276,6 +1347,61 @@ test('each flavour mill improves just its own pair of products and the other sta
     equal(positions('改造').length, 0);
 });
 
+test('hire requires a deliberate tap with enough cash and each release hires at most one employee', async () => {
+    for (const action of ['worker', 'loader'] as const) {
+        const { game, screen, label, open, resume } = await start(H);
+        openCorn(game.farm);
+        const cost = action === 'worker' ? construction.worker[0] : construction.loader;
+        if (action === 'loader') {
+            stand(game.farm, 0, 'dispatch');
+            game.farm.goods[0] = 1;
+            game.farm.control(.6);
+            equal(game.farm.waiting, 1);
+        }
+        game.cash = cost;
+        const station = open(action);
+        const [x, y] = label('雇佣');
+        const count = () => action === 'worker' ? game.farm.fields[0].workers.length : Number(game.farm.loader);
+        screen.down(x, y);
+        screen.move(x + 40, y);
+        screen.up(x, y);
+        screen.down(x, y);
+        screen.cancel();
+        screen.up(x, y);
+        equal(game.cash, cost);
+        equal(count(), 0);
+        game.cash = cost - 1;
+        screen.down(x, y);
+        screen.up(x, y);
+        screen.tick(2);
+        equal(game.cash, cost - 1);
+        equal(count(), 0);
+        equal(game.farm.paid(station), 0);
+        equal(game.farm.funding, undefined);
+        ok(screen.upgradeOpen);
+        game.cash = cost;
+        screen.down(x, y);
+        screen.tick(1.6);
+        equal(count(), 0);
+        screen.up(x, y);
+        screen.up(x, y);
+        equal(count(), 1);
+        equal(game.cash, 0);
+        equal(resume().cash, 0);
+        equal(game.farm.snapshot().deposits, undefined);
+        const field = game.farm.fields[0];
+        if (action === 'worker') {
+            screen.tick(.25);
+            ok(distance(field.workers[0], field.gate) > 0);
+        } else {
+            screen.tick(loadingValues[0]);
+            equal(game.farm.waiting, 0);
+            equal(game.cash, field.line.unitPrice);
+        }
+        ok(screen.upgradeOpen);
+    }
+});
+
 test('all hiring is explicit in the office and training is shared independently of the player', async () => {
     const { game, screen, tap, positions, visit, open, upgrade, resume } = await start(H + 466);
     game.cash = 50000;
@@ -1286,7 +1412,10 @@ test('all hiring is explicit in the office and training is shared independently 
     equal(game.cash,before);
     equal(field.workers.length,0);
     equal(positions('收割范围').length,0);
-    tap('雇佣');screen.tick(.25);screen.tick(1.5);
+    tap('雇佣');
+    equal(game.cash, before - construction.worker[0]);
+    equal(field.workers.length, 1);
+    equal(game.farm.funding, undefined);
     ok(screen.upgradeOpen);
     equal(resume().farm.fields[0].workers.length, 1);
     screen.tick(3);
@@ -1301,10 +1430,9 @@ test('all hiring is explicit in the office and training is shared independently 
     for (let i = 1; i < construction.worker.length; i++) {
         const before = game.cash;
         tap('雇佣');
-        ok(!screen.upgradeOpen);
-        screen.tick(.25);screen.tick(.3);
-        equal(game.cash,before);
-        screen.tick(1.2);
+        ok(screen.upgradeOpen);
+        equal(game.farm.funding, undefined);
+        equal(resume().cash, before - construction.worker[i]);
         equal(game.cash, before - construction.worker[i]);
         equal(field.workers.length, i + 1);
         equal(field.training.swing, 1);
@@ -1325,7 +1453,8 @@ test('all hiring is explicit in the office and training is shared independently 
     screen.down(...hire);screen.up(...upgradeButton);
     equal(game.cash,cash);
     tap('雇佣');
-    screen.tick(.25);screen.tick(1.5);
+    ok(game.farm.loader);
+    equal(game.farm.funding, undefined);
     ok(resume().farm.loader);
     equal(game.cash,cash-construction.loader);
     ok(screen.upgradeOpen);
@@ -1373,7 +1502,7 @@ test('equipment upgrades preserve mixed cargo, workers, regrowth and production 
     deepStrictEqual(next.farm.snapshot(), f.snapshot());
     const {intake}=layout.fields[0];
     Object.assign(next.farm.player, intake);
-    next.farm.control(2);
+    next.farm.control(unloadSeconds(111));
     next.advance(2, true);
     equal(next.farm.pack, 17);
     equal(next.cash, game.cash);
@@ -1396,7 +1525,7 @@ test('the dock vibrates once for multiple payments in one frame and never for ra
     }
     stand(f,0,'unload');f.bags[0]=10;
     await demo.enter();
-    demo.tick(.6);equal(f.pack,0);equal(pulses,0);
+    demo.tick(unloadSeconds(10));equal(f.pack,0);equal(pulses,0);
     f.goods.fill(1);stand(f,0,'dispatch');
     demo.tick(.4);equal(pulses,0);
     equal(f.waiting,1);equal(f.loadProgress,0);
@@ -1414,7 +1543,7 @@ test('fast loading groups dock vibrations without delaying individual payments',
     f.applyPreset(3);
     stand(f,0,'dispatch');
     f.goods[0]=40;
-    f.control(2);
+    f.control(unloadSeconds(40));
     equal(f.waiting,40);
     await demo.enter();
     const initial=play.game.cash;
@@ -1712,7 +1841,7 @@ test('farm pages fit the real texture bounds, with an exit available even on loa
         field.open=true;
         Object.assign(f.player,field.gate);
         await demo.enter();painted.clear();demo.render(draw);
-        if(field.plot.kind==='rice')ok(painted.has('riceBoardwalk'));
+        if(field.plot.kind==='rice')ok(painted.has('riceBed')&&!painted.has('riceBoardwalk'));
         ok(painted.has('farm16')&&painted.has('farm34')&&painted.has('rgLand'));
     }
 });
@@ -1732,19 +1861,21 @@ test('debug speed accelerates machines and workers without shortening personal i
         buy(f,0,'unlock');
         stand(f,0,'unload');
         f.bags[0]=128;
-        advance(g,.25,0,0,60);
-        ok(f.pack>0 && f.pack<128);
+        const duration=unloadSeconds(128);
+        advance(g,.5,0,0,60);
+        equal(f.pack,126);
         const resumed=new Game(g.save());
         ok(!resumed.loadFailed);
-        equal(resumed.farm.pack,f.pack);
-        advance(g,1.5,0,0,60);ok(f.pack>0);
+        equal(resumed.farm.pack,122);
+        equal(resumed.farm.pack+resumed.farm.fields[0].line.input+resumed.farm.fields[0].line.output,128);
+        advance(g,duration-.75,0,0,60);ok(f.pack>0);
         advance(g,.25,0,0,60);
         equal(f.bags[0],0);
         equal(f.goods[0],0);
         equal(f.fields[0].line.output * recipe.raw + f.fields[0].line.input,128);
         equal(g.cash,startingCash-construction.mill);equal(g.supplies[0],0);
-        ok(Math.abs(f.clock-3.5*rate)<1e-6);
-        ok(Math.abs(f.visualClock-3.5)<1e-6);
+        ok(Math.abs(f.clock-(duration+1.5)*rate)<1e-6);
+        ok(Math.abs(f.visualClock-(duration+1.5))<1e-6);
         g.cash=construction.worker[0];
         buy(f,0,'worker');
         const field=f.fields[0];
