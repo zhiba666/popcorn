@@ -1,6 +1,6 @@
 import type { Drawing } from '../Decor';
 import { forage, sparrow } from '../Sparrow';
-import { goodsFrame } from '../Paint';
+import { goodsFrame, goodsScale } from '../Paint';
 import { screen, storePlacement } from './FactoryMap';
 import type { Scenery, Station, View } from './FactoryMap';
 import { machinePixels, machinePoint, machineRigs } from './MachineRig';
@@ -77,7 +77,7 @@ function steam(p: Layer, x: number, y: number, phase: number, opacity=1) {
 }
 
 function food(p:Layer,id:number,rank:number,x:number,y:number,size:number) {
-  const [px,py]=screen(p.view,x,y), width=size*p.view.scale;
+  const [px,py]=screen(p.view,x,y), width=size*p.view.scale*goodsScale(id-2,rank);
   if(!visible(p.view,px,py,width,width))return;
   if(seriesOf(id))p.paint.image('works/'+riceCake(flavour(id),rank),px,py,width,width);
   else p.paint.art('harvest',goodsFrame(flavour(id),rank),px,py,width);

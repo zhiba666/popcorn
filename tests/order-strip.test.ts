@@ -2,7 +2,7 @@ import { test } from 'node:test';
 import { deepStrictEqual, equal, ok } from 'node:assert/strict';
 import { center, customerCodes } from '../cocos/assets/scripts/Config';
 import { Game, type Order } from '../cocos/assets/scripts/Game';
-import { boardGoodsSize, fx, goodsArt, numberText, type OrderFood, type Paint, type Sheet, type ShopPart, type Surface } from '../cocos/assets/scripts/Paint';
+import { boardGoodsSize, fx, goodsArt, goodsScale, numberText, type OrderFood, type Paint, type Sheet, type ShopPart, type Surface } from '../cocos/assets/scripts/Paint';
 import { BoardFeedback } from '../cocos/assets/scripts/board/BoardFeedback';
 import { cx, cy } from '../cocos/assets/scripts/board/BoardMotion';
 import { headerY } from '../cocos/assets/scripts/Viewport';
@@ -434,7 +434,7 @@ test('last sale flies only the exact grade from its cell, salutes the guest and 
             return overlay(strip, inset).find(a => a.sheet === 'harvest')!;
         }
         const from = snack();
-        deepStrictEqual([from.frame, from.x, from.y, from.w], [3, cx(cell), inset + cy(cell), boardGoodsSize(4)]);
+        deepStrictEqual([from.frame, from.x, from.y, from.w], [3, cx(cell), inset + cy(cell), boardGoodsSize(4) * goodsScale(0, 4)]);
         ok(strip.tick(.31));
         const near = overlay(strip, inset).find(a => a.sheet === 'harvest')!;
         ok(near.w < from.w && Math.abs(near.x - ticket.dishes[0].x) < 10);

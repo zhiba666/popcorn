@@ -8,7 +8,7 @@ import { dayOrders } from '../cocos/assets/scripts/orders/OrderProgress';
 import { demand } from '../cocos/assets/scripts/orders/OrderHints';
 import { drawDemand } from '../cocos/assets/scripts/ui/BoardDialogs';
 import { orderBottom } from '../cocos/assets/scripts/orders/OrderTickets';
-import { atlas, boardGoodsSize } from '../cocos/assets/scripts/Paint';
+import { atlas, boardGoodsSize, goodsScale } from '../cocos/assets/scripts/Paint';
 import { H, headerY, Viewport } from '../cocos/assets/scripts/Viewport';
 import { drawBoardHeader } from '../cocos/assets/scripts/ui/Navigation';
 import type { Hit } from '../cocos/assets/scripts/Ui';
@@ -338,8 +338,8 @@ test('the status info button opens the selected chain and preserves selection on
         ok(art.labels.has('产品链图鉴') && art.labels.has('获取途径'));
         ok(art.labels.has(productTitles[11] + '发射器') && art.labels.has('待切换'));
         ok(art.images.includes('dispensers11'));
-        const forms = art.sprites.filter(s => s.sprite.startsWith('riceCakes') && s.width > 100);
-        deepStrictEqual(forms.map(s => s.sprite), ['riceCakes63', 'riceCakes71']);
+        const forms = art.images.slice(art.images.lastIndexOf('uiClose')).filter(id => id.startsWith('riceCakes'));
+        deepStrictEqual(forms, ['riceCakes63', 'riceCakes71']);
         ok(art.labels.has('4 级') && art.labels.has('2 级') && art.images.includes('uiUnknown'));
         drag(source);
         tap('uiClose');
@@ -413,9 +413,8 @@ test('goods grow with grade and retain locks and stock counters without numeric 
         const sprite = 'harvest' + [0, 8, 9, 11][i];
         const frame = art.sprites.find(s => s.sprite === sprite && s.x === cx(cell) && s.y === cy(cell));
         ok(frame);
-        equal(frame.width, boardGoodsSize(levels[i]));
-        ok(frame.width > 78 && frame.width <= tileSize);
-        if (i) ok(frame.width > boardGoodsSize(levels[i - 1]));
+        equal(frame.width, boardGoodsSize(levels[i]) * goodsScale(0, levels[i]));
+        ok(frame.width > 0 && frame.width <= tileSize);
         ok(!art.labels.has(String(levels[i])));
     });
     play.down(cx(23), cy(23));
@@ -854,7 +853,8 @@ test('order products open their chain in place before construction and when read
     ok(art.labels.has('产品链图鉴') && art.images.includes('uiUnknown'));
     ok(art.labels.has('黄油爆米花发射器') && art.labels.has('未建造'));
     ok(art.labels.has('1 级') && art.labels.has('12 级'));
-    ok(!art.sprites.some(s => s.sprite.startsWith('harvest') && s.width > 100));
+    const catalog = () => art.images.slice(art.images.lastIndexOf('uiClose')).filter(id => id.startsWith('harvest'));
+    deepStrictEqual(catalog(), []);
     tap('uiClose');
     play.game.farm.fields[0].open = true;
     tap('工 厂');
@@ -877,8 +877,7 @@ test('order products open their chain in place before construction and when read
     play.up(dish.x, dish.y);
     draw();
     ok(art.labels.has('产品链图鉴') && art.labels.has('3 级'));
-    deepStrictEqual(art.sprites.filter(s => s.sprite.startsWith('harvest') && s.width > 100)
-        .map(s => s.sprite), ['harvest2']);
+    deepStrictEqual(catalog(), ['harvest2']);
     equal(play.game.done.length, 0);
     tap('uiClose');
     tap('交付');

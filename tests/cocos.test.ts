@@ -7,7 +7,7 @@ import { Game } from '../cocos/assets/scripts/Game';
 import { Play } from '../cocos/assets/scripts/Play';
 import { counterPaint, texturePages, type SkinAtlas } from '../cocos/assets/scripts/Decor';
 import { bundleOf, decodeMiB, grids, groupAtlas, PageArt, type ArtName, type ArtGroup } from '../cocos/assets/scripts/ArtBundles';
-import { atlas, goodsFrame, portrait, supplyIcon, factoryGoodsArt } from '../cocos/assets/scripts/Paint';
+import { atlas, goodsFrame, goodsScale, portrait, supplyIcon, factoryGoodsArt } from '../cocos/assets/scripts/Paint';
 import { defaultFarmScale, farmArt } from '../cocos/assets/scripts/farm/FarmView';
 import { FarmScreen } from '../cocos/assets/scripts/farm/FarmScreen';
 import { layout as farmMap } from '../cocos/assets/scripts/farm/FarmMap';
@@ -1360,7 +1360,7 @@ test('cargo enters the belt at its outlet and the sealed carton stays at each pa
         draw(.102);
         const mx=(ramp.sx+ramp.bx)/2, my=(ramp.sy+ramp.by)/2;
         ok(Math.abs(pos().x-screen(view,mx,my)[0])<.001);
-        ok(Math.abs(pos().width-51*view.scale*depthScale(my))<.001);
+        ok(Math.abs(pos().width-51*view.scale*depthScale(my)*goodsScale(id-2,1))<.001);
         equal(r.images.indexOf(key)>r.images.indexOf(housing),ramp.forward);
         draw(.31);
         deepStrictEqual([pos().x,pos().y],screen(view,ramp.bx,ramp.by-9));

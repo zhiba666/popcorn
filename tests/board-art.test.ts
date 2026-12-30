@@ -2,11 +2,11 @@ import { test } from 'node:test';
 import { deepStrictEqual, equal, ok } from 'node:assert/strict';
 import sharp from 'sharp';
 import { center, maxGoodsLevel, productTitles } from '../cocos/assets/scripts/Config';
-import { decorated } from '../cocos/assets/scripts/Decor';
+import { counterPaint, decorated } from '../cocos/assets/scripts/Decor';
 import { Viewport, headerY } from '../cocos/assets/scripts/Viewport';
 import { drawSky, headerLayout, tabCenter } from '../cocos/assets/scripts/ui/Navigation';
 import { Game } from '../cocos/assets/scripts/Game';
-import { atlas, baseMachineArt, boardGoodsSize, machineIcon, factoryGoodsArt, fx, goodsArt, type Paint } from '../cocos/assets/scripts/Paint';
+import { atlas, baseMachineArt, boardGoodsSize, machineIcon, factoryGoodsArt, fx, goodsArt, goodsScale, type Paint } from '../cocos/assets/scripts/Paint';
 import { Play } from '../cocos/assets/scripts/Play';
 import { BoardFeedback } from '../cocos/assets/scripts/board/BoardFeedback';
 import { cx, cy, held, pose, tileSize } from '../cocos/assets/scripts/board/BoardMotion';
@@ -25,15 +25,21 @@ function started() {
     return play;
 }
 
-test('ticket art preserves size and opacity for all 72 popcorn and 72 rice cake frames', () => {
-    const art = recorder(), draws: Parameters<Paint['art']>[] = [];
+test('tickets preserve aspect and opacity and use the same product scale as the factory', () => {
+    const art = recorder(), factory = recorder(), draws: Parameters<Paint['art']>[] = [];
     art.p.art = (...args) => draws.push(args);
     for (let id = 0; id < 12; id++) for (let level = 1; level <= 12; level++) {
         draws.length = 0;
         goodsArt(art.p, id, level, 100, 60, 44, .5, 36);
         equal(art.labels.size, 0);
         const frame = (id % 6) * 12 + level - 1;
-        deepStrictEqual(draws, [[id < 6 ? 'harvest' : 'riceCakes', frame, 100, 60, 44, 36, .5]]);
+        const scale = goodsScale(id, level);
+        deepStrictEqual(draws, [[id < 6 ? 'harvest' : 'riceCakes', frame, 100, 60, 44 * scale, 36 * scale, .5]]);
+        if (level <= 6) {
+            factory.clear();
+            factoryGoodsArt(factory.p, id + 2, level, 100, 60, 44);
+            equal(factory.sprites[0].width, 44 * scale);
+        }
     }
 });
 
@@ -157,29 +163,33 @@ function pieceView(p: Paint) {
         products: Array.from({ length: 12 }, (_, i) => ({ stock: i + 2, open: false })) };
 }
 
-test('every board product grows in visible area with or without its customer pin', async () => {
-    const art = recorder(), view = pieceView(art.p);
-    const { page, rect: [left, top, width, height] } = bundleArt.production.harvest;
-    const grids = {
-        harvest: sharp('cocos/assets/production/' + page + '.png').extract({ left, top, width, height }),
-        riceCakes: sharp('cocos/assets/board-rice/riceCakes.png'),
-    };
-    for (const sheet of ['harvest', 'riceCakes'] as const) {
+test('same-grade products match in visual size and grow with and without a customer pin', async () => {
+    const art = recorder();
+    for (const sheet of ['harvest', 'riceCakes', 'menuPopcorn', 'menuRice'] as const) {
+        const small = sheet === 'menuPopcorn' || sheet === 'menuRice';
+        const view = pieceView(counterPaint(art.p, small ? .5 : 2));
+        const bundle = small ? 'board' : sheet === 'harvest' ? 'production' : 'board-rice';
+        const region = bundleArt[bundle][sheet];
+        const source = sharp(`cocos/assets/${bundle}/${region?.page ?? sheet}.png`);
+        if (region) {
+            const [left, top, width, height] = region.rect;
+            source.extract({ left, top, width, height });
+        }
         const [cols, rows] = atlas[sheet];
-        const { data: alpha, info } = await grids[sheet].extractChannel('alpha').raw().toBuffer({ resolveWithObject: true });
+        const { data: alpha, info } = await source.extractChannel('alpha').raw().toBuffer({ resolveWithObject: true });
         const side = info.width / cols;
         equal(side * rows, info.height);
         for (let row = 0; row < 6; row++) {
-            const product = row + (sheet === 'harvest' ? 0 : 6);
-            let previous = 0, previousMarked = 0, previousWidth = 78;
-            for (let level = 1; level <= 12; level++) {
+            const product = row + (sheet === 'harvest' || sheet === 'menuPopcorn' ? 0 : 6);
+            let previous = 0, previousMarked = 0, previousFixed = 0;
+            for (let level = 1; level <= maxGoodsLevel; level++) {
                 art.clear();
                 const item = { kind: 'goods' as const, product, level };
                 drawPiece(view, item, pose(100, 100));
                 drawBadge(view, item, 100, 100, 'R1');
-                const frame = row * 12 + level - 1;
+                const frame = row * maxGoodsLevel + level - 1;
                 const piece = art.sprites.find(s => s.sprite === sheet + frame);
-                ok(piece && piece.width > previousWidth && piece.width < tileSize);
+                ok(piece && piece.width > 0 && piece.width < tileSize);
                 equal(piece.x, 100);
                 equal(piece.y, 100);
                 equal(art.labels.size, 0);
@@ -189,19 +199,36 @@ test('every board product grows in visible area with or without its customer pin
                 const u = frame % cols * side, v = Math.floor(frame / cols) * side;
                 // Project the alpha of each source texel at the size actually drawn.
                 const scale = piece.width / side;
-                let visible = 0, marked = 0;
+                let visible = 0, marked = 0, left = side, right = 0, top = side, bottom = 0;
                 for (let j = 0; j < side; ++j) for (let i = 0; i < side; ++i) {
-                    const coverage = alpha[(v + j) * info.width + u + i] * scale * scale;
+                    const a = alpha[(v + j) * info.width + u + i];
+                    if (a >= 128) {
+                        left = Math.min(left, i);
+                        right = Math.max(right, i);
+                        top = Math.min(top, j);
+                        bottom = Math.max(bottom, j);
+                    }
+                    const coverage = a / 255 * scale * scale;
                     visible += coverage;
                     const px = piece.x + (i + .5 - side / 2) * scale, py = piece.y + (j + .5 - side / 2) * scale;
                     const dx = Math.max(x + radius - px, px - x - w + radius, 0);
                     const dy = Math.max(y + radius - py, py - y - h + radius, 0);
                     if (dx * dx + dy * dy > radius * radius) marked += coverage;
                 }
-                ok(visible > previous && marked > previousMarked, sheet + ' flavour ' + row + ', grade ' + level);
+                // Weight the alpha-equivalent side at 80% and the mean extent at
+                // 20%. Limit the long edge of slender forms such as the nut bar.
+                const width = (right - left + 1) * scale, height = (bottom - top + 1) * scale;
+                const span = Math.max(.8 * Math.sqrt(visible) + .1 * (width + height), .72 * Math.max(width, height));
+                const expected = (78 + 4 * (level - 1)) * boardGoodsSize(level) / 160;
+                const label = sheet + ' flavour ' + row + ', grade ' + level;
+                ok(Math.abs(span - expected) < (small ? .5 : .04),
+                    label + ' measured source span ' + (span / scale).toFixed(1));
+                // Catalog and ticket slots stay fixed while board slots grow.
+                const fixed = visible / boardGoodsSize(level) ** 2;
+                ok(visible > previous && marked > previousMarked && fixed > previousFixed, label);
                 previous = visible;
                 previousMarked = marked;
-                previousWidth = piece.width;
+                previousFixed = fixed;
             }
         }
     }
@@ -309,7 +336,7 @@ test('the caramel region stays locked on day two and lights only remaining seals
     const tray = () => art.sprites.filter(s => s.sprite.startsWith('harvest') && s.y === 171);
     const meals = tray();
     deepStrictEqual(meals.map(s => s.sprite), ['harvest2', 'harvest3', 'harvest4']);
-    ok(meals.every(s => s.width === 56));
+    ok(meals.every((s, i) => s.width === 56 * goodsScale(0, i + 3)));
     equal(meals[1].x, 375);
     ok(Math.abs(meals[0].x + meals[2].x - 750) < 1e-6);
     for (const order of g.current()) {
@@ -432,7 +459,7 @@ test('sealed, flying and lifted pieces keep their level-specific size without co
             const item = { product, level, kind: at.lift ? 'goods' as const : 'seal' as const };
             drawPiece(view, item, at);
             const food = art.sprites.find(s => s.sprite.startsWith(product === 0 ? 'harvest' : 'riceCakes'));
-            equal(food?.width, boardGoodsSize(level) * at.sx);
+            equal(food?.width, boardGoodsSize(level) * at.sx * goodsScale(product, level));
             equal(food?.y, at.y);
             if (!at.lift) {
                 drawBadge(view, item, at.x, at.y);

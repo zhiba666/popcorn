@@ -6,7 +6,7 @@ import { center, holdDelay } from '../cocos/assets/scripts/Config';
 import { Game } from '../cocos/assets/scripts/Game';
 import { BoardFeedback } from '../cocos/assets/scripts/board/BoardFeedback';
 import { planOrder } from '../cocos/assets/scripts/orders/OrderPlan';
-import { boardGoodsSize, fx, type Host, type Paint, type Sheet } from '../cocos/assets/scripts/Paint';
+import { boardGoodsSize, fx, goodsScale, type Host, type Paint, type Sheet } from '../cocos/assets/scripts/Paint';
 import { Play } from '../cocos/assets/scripts/Play';
 import type { GameCue } from '../cocos/assets/scripts/SoundDesign';
 
@@ -308,7 +308,7 @@ test('a visible seal keeps its lock while a dragged product moves and returns on
     deepStrictEqual(at(16), [11]);
     deepStrictEqual(at(15), [0]);
     const seal = s.artAt.find(a => a.sheet === 'harvest' && a.index === 0 && a.x === cx(15) && a.y === cy(15));
-    ok(seal && seal.w === boardGoodsSize(1) && seal.opacity === .85);
+    ok(seal && seal.w === boardGoodsSize(1) * goodsScale(0, 1) && seal.opacity === .85);
     ok(s.artAt.some(a => a.sheet === 'icons' && a.index === 3 && a.x === cx(15) - 33 && a.w === 28));
     deepStrictEqual(at(20), []);   // Hidden seal.
     deepStrictEqual(at(31), []);

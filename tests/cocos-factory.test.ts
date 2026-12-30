@@ -4,7 +4,7 @@ import { test } from 'node:test';
 import { Game } from '../cocos/assets/scripts/Game';
 import { Play } from '../cocos/assets/scripts/Play';
 import { machineNames, machineProducts, supplies } from '../cocos/assets/scripts/Config';
-import { goodsFrame, ingredientStart } from '../cocos/assets/scripts/Paint';
+import { goodsFrame, goodsScale, ingredientStart } from '../cocos/assets/scripts/Paint';
 import { controlsAt, expansionSeconds, stations } from '../cocos/assets/scripts/workshop/FactoryMap';
 import type { Point } from '../cocos/assets/scripts/workshop/FactoryMap';
 import { lineLayout, machineModel } from '../cocos/assets/scripts/workshop/WorkshopLayout';
@@ -476,10 +476,11 @@ test('product trays stagger the painted samples while odds and the emitter chang
     equal(count('cornShelf'), 0);
     const sample = (level: number) => h.sprites.find(s => s.sprite === 'works/rice5-' + level &&
         s.y > h.labels.get(level + '级')![1] && s.y < h.labels.get('定位发射器')![1])!;
-    ok(sample(1).width > sample(2).width && sample(2).width > sample(3).width);
-    equal(sample(3).width, sample(4).width);
+    const slot = (level: number) => sample(level).width / goodsScale(11, level);
+    ok(slot(1) > slot(2) && slot(2) > slot(3));
+    ok(Math.abs(slot(3) - slot(4)) < 1e-6);
     h.draw(.45);
-    equal(sample(1).width, sample(4).width);
+    for (let level = 1; level <= 4; level++) ok(Math.abs(slot(level) - 72) < 1e-6);
     h.tap(machineProducts[3]);
     h.draw(.03);
     equal(count('cornShelf'), 4);

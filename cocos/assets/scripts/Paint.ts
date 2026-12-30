@@ -93,8 +93,28 @@ export function goodsFrame(product: number, level: number) {
     return product * maxGoodsLevel + level - 1;
 }
 
-// Both sheets already gain opaque area at each tier. Allow extra growth in
-// the last two forms, whose detail can extend behind the customer portrait.
+// Optical span in each 160 px master, in productTitles order. Measured from
+// alpha coverage and silhouette bounds in board-art.test.ts, never on device.
+const goodsSpan = [
+    [91.1, 97.6, 104.4, 106.1, 106.6, 109.7, 113.2, 114.5, 117.4, 123.6, 125.9, 129.3],
+    [90.9, 98.1, 103.5, 104.5, 104.9, 107.7, 111.3, 113.9, 114.5, 120.0, 120.3, 128.0],
+    [90.6, 97.1, 98.0, 102.3, 104.2, 104.6, 108.3, 109.8, 111.6, 113.2, 117.4, 123.9],
+    [100.8, 98.9, 100.8, 103.8, 110.0, 109.5, 111.0, 115.3, 116.6, 120.0, 127.1, 129.6],
+    [96.5, 99.0, 103.7, 104.4, 108.9, 109.3, 111.6, 113.7, 117.0, 122.9, 126.0, 128.9],
+    [90.1, 97.8, 101.6, 102.7, 103.9, 106.7, 110.3, 112.0, 117.1, 116.1, 126.4, 128.9],
+    [89.7, 97.1, 100.5, 105.9, 107.8, 109.3, 114.6, 116.3, 119.3, 123.4, 126.1, 129.8],
+    [89.3, 97.8, 100.4, 105.6, 106.1, 108.8, 111.8, 113.9, 116.8, 120.3, 122.2, 125.2],
+    [89.9, 97.2, 100.5, 105.6, 107.5, 110.4, 114.1, 115.7, 118.8, 123.5, 124.4, 128.6],
+    [89.9, 96.3, 97.0, 100.4, 101.7, 104.2, 108.7, 111.0, 113.9, 116.6, 120.1, 129.0],
+    [89.3, 97.3, 99.9, 105.0, 106.2, 110.5, 114.1, 114.9, 117.3, 119.3, 121.5, 128.6],
+    [89.4, 97.8, 97.6, 102.6, 102.8, 105.6, 108.9, 111.2, 114.3, 117.1, 122.2, 129.7],
+];
+
+// Use the same proportions in fixed slots, moving pieces and factory copies.
+export const goodsScale = (product: number, level: number) =>
+    (78 + 4 * (level - 1)) / goodsSpan[product][level - 1];
+
+// Leave extra growth for the last two forms behind the customer portrait.
 export const boardGoodsSize = (level: number) => 88 + (level - 1) * .1 + Math.max(0, level - 10) * 2.45;
 
 // The two unflavoured factory machines follow all product-specific dispensers.
@@ -104,8 +124,9 @@ export function baseMachineArt(p: Paint, id: number, x: number, y: number, size:
 
 export function goodsArt(p: Pick<Paint, 'art'>, product: number, level: number, x: number, y: number,
                          w: number, opacity = 1, h = w) {
-    if (product < ingredients.length) p.art('harvest', goodsFrame(product, level), x, y, w, h, opacity);
-    else p.art('riceCakes', (product - ingredients.length) * maxGoodsLevel + level - 1, x, y, w, h, opacity);
+    const scale = goodsScale(product, level);
+    const sheet = product < ingredients.length ? 'harvest' : 'riceCakes';
+    p.art(sheet, goodsFrame(product % ingredients.length, level), x, y, w * scale, h * scale, opacity);
 }
 
 // Factory product IDs start with the two base foods, followed by the board products.
@@ -114,8 +135,10 @@ export function factoryGoodsArt(p: Paint, id: number, level: number, x: number, 
         if (p.workshopArt) return p.workshopArt(id ? 'plainRice' : 'plainPopcorn', x, y, size, size);
         return goodsArt(p, id ? ingredients.length : 0, id ? 1 : 3, x, y, size, opacity);
     }
-    if (id >= 8 && p.workshopArt && opacity === 1 && level <= 6)
-        return p.workshopArt(riceCake(id - 8, level), x, y, size, size);
+    if (id >= 8 && p.workshopArt && opacity === 1 && level <= 6) {
+        const width = size * goodsScale(id - 2, level);
+        return p.workshopArt(riceCake(id - 8, level), x, y, width, width);
+    }
     goodsArt(p, id - 2, level, x, y, size, opacity);
 }
 
