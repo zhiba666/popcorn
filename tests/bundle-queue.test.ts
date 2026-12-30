@@ -1,7 +1,7 @@
 import { deepStrictEqual, equal, ok, rejects } from 'node:assert/strict';
 import { test } from 'node:test';
 import { BundleQueue, cancelled, type PackageName } from '../cocos/assets/scripts/engine/BundleQueue';
-import { ArtTask, PageArt, bundleOf, riceDay, type ArtGroup } from '../cocos/assets/scripts/ArtBundles';
+import { ArtTask, PageArt, riceDay, type ArtName } from '../cocos/assets/scripts/ArtBundles';
 
 const settle = () => new Promise<void>(resolve => setImmediate(resolve));
 
@@ -154,8 +154,8 @@ test('a failed day-seven preload stays silent and a real visit gets its own atte
     deepStrictEqual(requests, [true, false, false]);
 });
 
-test('memory pressure evicts speculative rice, floors and ring, but keeps a live expansion intact', async () => {
-    const resident = new Set<ArtGroup>();
+test('memory pressure evicts speculative rice and floors, but keeps a live expansion intact', async () => {
+    const resident = new Set<ArtName>();
     const pages = new PageArt(async name => { resident.add(name); }, () => {}, name => resident.delete(name));
     pages.waitFor(false, 1);
     await pages.preload('board-rice');
@@ -166,22 +166,20 @@ test('memory pressure evicts speculative rice, floors and ring, but keeps a live
     pages.releaseInactive('board', true);
     ok(resident.has('board-rice'));
     pages.waitFor(true, 2);
-    await pages.preload('ground3');
-    await pages.preload('ring');
+    await pages.preload('workshop-3');
     pages.releaseInactive('factory');
-    ok(resident.has('ground2') && !resident.has('ground3') && !resident.has('ring'));
+    ok(resident.has('workshop-2') && !resident.has('workshop-3') && resident.has('workshop-late'));
     pages.waitFor(true, 3, 2);
     await settle();
     pages.releaseInactive('factory');
-    ok(resident.has('ground2') && resident.has('ground3') && resident.has('ring'));
+    ok(resident.has('workshop-2') && resident.has('workshop-3') && resident.has('workshop-late'));
     pages.waitFor(true, 3);
-    ok(!resident.has('ground2') && resident.has('ground3'));
+    ok(!resident.has('workshop-2') && resident.has('workshop-3'));
 });
 
 test('the rice grid follows the product calendar and can be unloaded without losing shared products', async () => {
-    const resident = new Set<ArtGroup>();
+    const resident = new Set<ArtName>();
     equal(riceDay, 8);
-    equal(bundleOf('ring'), 'workshop-extra');
     const pages = new PageArt(async name => { resident.add(name); }, () => {}, name => resident.delete(name));
     ok(pages.waitFor(false, 0));
     await settle();
@@ -192,4 +190,63 @@ test('the rice grid follows the product calendar and can be unloaded without los
     ok(resident.has('board-rice'));
     pages.releasePage('board');
     deepStrictEqual([...resident], ['production']);
+});
+
+test('a cold factory requests its own hall only, including when restoring a late save', async () => {
+    for (let stage = 0; stage < 4; ++stage) {
+        const decoded = new Set<ArtName>();
+        const pages = new PageArt(async group => { decoded.add(group); }, () => {}, () => {});
+        ok(pages.waitFor(true, stage, undefined, stage > 0));
+        await settle();
+        equal(pages.waitFor(true, stage, undefined, stage > 0), undefined);
+        const expected = ['production', 'workshop', 'workshop-' + stage];
+        if (stage > 0) expected.push('board-rice', 'workshop-extra');
+        if (stage > 1) expected.push('workshop-late');
+        deepStrictEqual([...decoded].sort(), expected.sort());
+        equal(decoded.has('workshop-late'), stage > 1);
+    }
+});
+
+test('a shared rice download survives either tab being evicted and is reclaimed back on the farm', async () => {
+    for (const firstFactory of [true, false]) {
+        let finish!: () => void;
+        const gate = new Promise<void>(resolve => { finish = resolve; });
+        let loads = 0, releases = 0;
+        const pages = new PageArt(async name => {
+            if (name === 'board-rice') { ++loads; await gate; }
+        }, () => {}, name => { if (name === 'board-rice') ++releases; });
+        ok(pages.waitFor(firstFactory, 1, undefined, true));
+        ok(pages.waitFor(!firstFactory, 1, undefined, true));
+        pages.releaseInactive(firstFactory ? 'board' : 'factory', true);
+        finish();
+        await settle();
+        equal(pages.waitFor(!firstFactory, 1, undefined, true), undefined);
+        equal(loads, 1);
+        equal(releases, 0);
+        pages.releaseInactive('farm');
+        pages.releaseProduction();
+        equal(releases, 1);
+    }
+});
+
+test('retrying a failed late machine package leaves the installed hall and first line intact', async t => {
+    t.mock.method(console, 'warn', () => {});
+    const requests: ArtName[] = [];
+    let offline = true;
+    const pages = new PageArt(async name => {
+        requests.push(name);
+        if (name === 'workshop-late' && offline) throw Error('offline');
+    }, () => {}, () => {});
+    ok(pages.waitFor(true, 2, 1, true));
+    await settle();
+    const failure = pages.waitFor(true, 2, 1, true);
+    ok(failure?.failed);
+    deepStrictEqual(requests.splice(0).sort(), ['board-rice', 'production', 'workshop', 'workshop-1',
+        'workshop-2', 'workshop-extra', 'workshop-late']);
+    offline = false;
+    failure.retry();
+    await settle();
+    equal(pages.waitFor(true, 2, 1, true), undefined);
+    equal(pages.waitFor(true, 2, undefined, true), undefined);
+    deepStrictEqual(requests, ['workshop-late']);
 });

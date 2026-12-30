@@ -3,16 +3,23 @@ import { readFileSync } from 'node:fs';
 import { atlas } from '../cocos/assets/scripts/Paint';
 import { decorated } from '../cocos/assets/scripts/Decor';
 import type { Drawing, SkinAtlas } from '../cocos/assets/scripts/Decor';
-import { inlineArt } from '../cocos/assets/scripts/ArtBundles';
+import { hallBundles, inlineArt } from '../cocos/assets/scripts/ArtBundles';
 import type { Point } from '../cocos/assets/scripts/workshop/FactoryMap';
 
 export const boardArt: SkinAtlas = JSON.parse(readFileSync('cocos/assets/board/atlas.json', 'utf8'));
-const workshop: SkinAtlas = JSON.parse(readFileSync('cocos/assets/workshop/atlas.json', 'utf8'));
-const expanded: SkinAtlas = JSON.parse(readFileSync('cocos/assets/workshop-extra/atlas.json', 'utf8'));
-export const workshopArt: SkinAtlas = {...workshop, ...expanded};
+const factoryBundles = ['workshop', 'workshop-extra', 'workshop-late', ...hallBundles] as const;
+const factoryArt = Object.fromEntries(factoryBundles.map(name =>
+    [name, JSON.parse(readFileSync('cocos/assets/' + name + '/atlas.json', 'utf8'))]
+)) as Record<typeof factoryBundles[number], SkinAtlas>;
+export const workshopArt: SkinAtlas = Object.assign({}, ...Object.values(factoryArt));
+export function factoryBundleFor(page: string) {
+    const owner = factoryBundles.find(name => Object.values(factoryArt[name]).some(entry => entry.page === page));
+    ok(owner, page);
+    return owner;
+}
 export const resourcesArt: SkinAtlas = JSON.parse(readFileSync('cocos/assets/resources/atlas.json', 'utf8'));
 export const productionArt: SkinAtlas = JSON.parse(readFileSync('cocos/assets/production/atlas.json', 'utf8'));
-export const bundleArt = { resources: resourcesArt, board: boardArt, workshop, 'workshop-extra': expanded,
+export const bundleArt = { resources: resourcesArt, board: boardArt, ...factoryArt,
     'farm-scene': inlineArt['farm-scene']!, 'farm-work': inlineArt['farm-work']!, 'board-rice': inlineArt['board-rice']!,
     production: productionArt, collection: inlineArt.collection!, farm: inlineArt.farm!, 'farm-extra': inlineArt['farm-extra']! };
 export const index: SkinAtlas = { ...resourcesArt, ...productionArt, ...boardArt, ...workshopArt, ...bundleArt.collection };

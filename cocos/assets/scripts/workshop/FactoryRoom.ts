@@ -1,4 +1,4 @@
-import { badgeHeight, badgeTop, badgeWidth, buildAt, controlsAt, expansionSeconds, FactoryCamera, limit, ringBayReady, screen, stations, storePlacement } from './FactoryMap';
+import { badgeHeight, badgeTop, badgeWidth, buildAt, controlsAt, expansionSeconds, FactoryCamera, limit, bayReady, screen, stations, storePlacement } from './FactoryMap';
 import type { Scenery, Station, View } from './FactoryMap';
 import { drawPanel } from './FactoryPanel';
 import type { Panel, Slide } from './FactoryPanel';
@@ -13,7 +13,7 @@ import type { GameCue } from '../SoundDesign';
 import { dismissPage, dismissSeconds, finish, action, ivory, cocoa, leaf, meter as drawMeter } from '../Ui';
 import type { Hit } from '../Ui';
 import { basicFloor } from './FactoryFloor';
-import { depthScale, seriesOf, storeModel } from './WorkshopLayout';
+import { seriesOf } from './WorkshopLayout';
 import { WorkshopMotion } from './WorkshopMotion';
 
 type Controls = {
@@ -47,7 +47,7 @@ function shortages(factory:Factory,slots:Station[],view:View,compact:boolean) {
         // Panning the source off screen must leave a legible warning in view.
         const [x,y]=screen(view,st.x,st.y);
         const edge=badgeWidth(view.scale)/2;
-        const top=frontWarning(view.stage,st) ? y+52*view.scale : badgeTop(y,view.scale,view.stage);
+        const top=frontWarning(id) ? y+109*view.scale-badgeHeight(view.scale)/2 : badgeTop(y,view.scale);
         const visible=x>=edge && x<=750-edge && top>=view.top && top+badgeHeight(view.scale)<=view.bottom;
         const source=ingredient<2 ? ingredient+8 : ingredient;
         const previous=leaders[source];
@@ -62,15 +62,14 @@ function shortages(factory:Factory,slots:Station[],view:View,compact:boolean) {
     return alerts;
 }
 
-// The press at the inside bend sits immediately in front of the rice packer.
-// Put its indicator on the bench just as we do on the near half of the ring.
-function frontWarning(stage:number,st:Station) {
-    return stage===3 ? st.id===6 || st.id===7 || (st.id>=9 && st.id<14) : st.id===11;
+// Near-side warnings sit below the machine so they never cover its feeder.
+function frontWarning(id:number) {
+    return id===4 || id===5 || id===7 || id===10 || id===11 || id===13;
 }
 
 function drawStatus(p:Paint,factory:Factory,st:Station,control:ReturnType<typeof controlsAt>,z:number,bottom:number,
     alert:Shortage|undefined) {
-    const {id}=st, {x:body,y,panelX,panelY,slope}=control;
+    const {id}=st, {x:body,y,panelX:lampX,panelY:lampY}=control;
     const {units}=factory.state;
     const {job,queued}=units[id];
     const packer=id>=14;
@@ -78,49 +77,20 @@ function drawStatus(p:Paint,factory:Factory,st:Station,control:ReturnType<typeof
     const blocked=job && job.progress>=1;
     const active=blocked ? undefined : job;
     const idle=!job && missing===undefined;
-    const sizeAtDepth=z*depthScale(st.y);
-    const ring=factory.state.stage===3;
-    const slide=!ring && (id===2 || id===3);
-    // Follow the panel slope away from the discharge. The first three
-    // ramps leave through the middle, the next two through the sides.
-    const shift=id>=2 && id<=4 ? -38 : id===5 || id===8 ? 66 : 0;
-    // In the diamond halls the outlet occupies the front face. Use the
-    // opposite short face for the readout, following its reverse slope.
-    const face=Math.sign(slope);
-    const overhead=!ring && id===15;
-    const lampX=ring ? panelX+face*shift*sizeAtDepth
-        : overhead ? body : body+face*68*z;
-    const lampY=ring ? panelY+(lampX-panelX)*slope
-        : overhead ? y-133*z : y+90*z-(lampX-body-face*28*z)*slope;
     const overview=z<.82;
-    if(slide && active) {
-        // The free bay beside a slide only has room for the count and meter.
-        const w=limit(33*z,20,54), h=limit(20*z,16,34);
-        const left=lampX-w/2, top=lampY-h/2;
-        if(left+w<=0 || left>=750 || top+h<=94 || top>=bottom)return;
-        const rim=h/16;
-        if (p.image) p.image('cocoa',lampX,lampY,w+2*rim,h+2*rim,1,0,false,[34,34,4*rim]);
-        else p.box(left,top,w,h,2.5*rim,'#492616');
-        p.text(String(queued+1),lampX,lampY-rim,Math.max(11,h*.54),ivory,true,'center',w-3*rim);
-        const bar=w-6*rim;
-        drawMeter(p,left+3*rim,top+h-4*rim,bar,active.progress,2*rim);
-        return;
-    }
-    if(idle && (overview || slide) && p.workshopArt) {
-        const d=limit(29*sizeAtDepth,15,22);
+    if(idle && overview && p.workshopArt) {
+        const d=limit(29*z,15,22);
         if(lampX+d>0 && lampX-d<750 && lampY+d>94 && lampY-d<bottom) {
             p.workshopArt('badgeIdle',lampX,lampY,d*1.12,d);
             p.workshopArt(packer?'idleParcel':'hopper',lampX,lampY,d*.81,d*.81);
         }
         return;
     }
-    // Only faults need to stand above the housing. On the lower arc the
-    // belt passes immediately behind it, so its warning stays on the bench.
-    const lowerArc=frontWarning(factory.state.stage,st);
+    const onPanel=frontWarning(id);
     if(alert?.iconOnly) {
         const d=limit(55*z,23,30);
-        const x=lowerArc ? lampX : body+control.signShift;
-        const cy=lowerArc ? lampY : badgeTop(y,z,factory.state.stage)+badgeHeight(z)/2;
+        const x=onPanel ? lampX : body;
+        const cy=onPanel ? lampY : badgeTop(y,z)+badgeHeight(z)/2;
         if(x+d/2<=0 || x-d/2>=750 || cy+d/2<=94 || cy-d/2>=bottom)return;
         // A dark enamel inset keeps pale kernels legible against the windows.
         if (p.workshopArt) p.workshopArt('pinSupply',x,cy+d*.095,d*1.24,d*1.44);
@@ -130,13 +100,13 @@ function drawStatus(p:Paint,factory:Factory,st:Station,control:ReturnType<typeof
     }
     const fault=blocked || missing!==undefined;
     const meter=overview && active && (packer || id<2);
-    const mounted=!fault || lowerArc;
-    const h=fault ? badgeHeight(z) : limit(31*sizeAtDepth,18,39);
+    const mounted=!fault || onPanel;
+    const h=fault ? badgeHeight(z) : limit(31*z,18,39);
     const minWidth=meter ? 28 : idle || !overview ? 52 : queued>=99 ? 36 : 30;
-    const w=fault ? badgeWidth(z) : limit(66*sizeAtDepth,minWidth,94);
-    const x=mounted ? lampX : body+control.signShift;
-    const left=x-w/2, top=mounted ? lampY-h/2 : badgeTop(y,z,factory.state.stage), cy=top+h*.48;
-    const d=limit(18*sizeAtDepth,9,21);
+    const w=fault ? badgeWidth(z) : limit(66*z,minWidth,94);
+    const x=mounted ? lampX : body;
+    const left=x-w/2, top=mounted ? lampY-h/2 : badgeTop(y,z), cy=top+h*.48;
+    const d=limit(18*z,9,21);
     if(!mounted && lampX+d>0 && lampX-d<750 && lampY+d>94 && lampY-d<bottom) {
         if (p.image) p.image(blocked?'uiAlert':'uiAmber',lampX,lampY,d*1.17,d*1.17);
         else p.box(lampX-d*.5,lampY-d*.5,d,d,d*.5,blocked?'#d62517':'#f46c06');
@@ -180,6 +150,8 @@ export class FactoryRoom {
     private card?: Panel;
     private closing?: { card: Panel; elapsed: number; shown: number };
     get dismissing() { return !!this.closing; }
+    // The stock card lists all products before rice cakes unlock on the board.
+    get showingStock() { return this.card?.id === 19 || this.closing?.card.id === 19; }
     clearDismissal() { this.closing = undefined; }
     private panelAge = 0;
     private readonly displayed: number[] = [];
@@ -224,7 +196,7 @@ export class FactoryRoom {
         this.panel=built?{id}:undefined;
         this.destination=built?undefined:id;
         if(slot===7&&stage===2)this.camera.reset();
-        else this.camera.focus(bottom,stage,slot,!built);
+        else this.camera.focus(bottom,stage,slot);
         return true;
     }
 
@@ -243,7 +215,7 @@ export class FactoryRoom {
         }
     }
 
-    // Integrate distance so the moving ribs also stop while paused.
+    // Keep belt animation phase continuous when the debug clock changes.
     advance(factory:Factory,dt:number,speed:number) {
         if (this.closing && (this.closing.elapsed += dt) >= dismissSeconds) this.clearDismissal();
         if (this.card) {
@@ -255,7 +227,7 @@ export class FactoryRoom {
         this.camera.advance(dt);
         this.motion.advance(factory,dt,speed);
         for(let i=0;i<2;i++)if(factory.state.open[16+i])
-            this.beltTravel[i]+=factory.rate(16+i)*dt*speed;
+            this.beltTravel[i]=(this.beltTravel[i]+factory.rate(16+i)*dt*Math.min(2,speed))%90;
     }
 
     // Called before drawing, including the first frame back from the board.
@@ -287,8 +259,8 @@ export class FactoryRoom {
                 this.camera.expand(bottom,stage,factory.state.stage);
                 this.lastStage=factory.state.stage;
             }
-            this.motion.install(pending,'build',0,expanded ? ringBayReady*expansionSeconds : 0);
-            if(newLine)this.motion.install(packer,'build');
+            this.motion.install(pending,expanded ? bayReady*expansionSeconds : 0);
+            if(newLine)this.motion.install(packer);
             const goal=this.destination;
             if(goal!==undefined && !expanded && this.focus(g,goal,bottom))return;
             this.panel={id:pending};
@@ -304,9 +276,7 @@ export class FactoryRoom {
         // No future sites on screen until their shape and construction rights are unlocked.
         // A new blueprint can unlock on this very frame. Show its ghost only
         // after the current machine's arrival card has been dismissed.
-        let slots=stations(factory,missing || this.unveilAt ? undefined : pending,view.expansion);
-        if(view.expansion?.to===3 && view.expansion.progress<ringBayReady)
-            slots=slots.filter(st=>st.id!==7 && st.id!==13);
+        const slots=stations(factory,missing || this.unveilAt ? undefined : pending,view.expansion);
         // Separate the pinch thresholds so small finger movements do not
         // alternate between icons and full signs at the overview boundary.
         this.compactAlerts=view.scale<(this.compactAlerts ? .58 : .55);
@@ -337,28 +307,20 @@ export class FactoryRoom {
                     const open=()=>openPanel(id);
                     hit(x-height/2,top,height,height,open);
                     if(x+signW/2<0 || x-signW/2>750 || cy+signH/2<94 || cy-signH/2>bottom)continue;
-                    if(paint.workshopArt)paint.workshopArt(storeModel(id)+'Sign',x,cy,signW,signH);
+                    if(paint.workshopArt)paint.workshopArt(id===18?'granarySign':'shippingSign',x,cy,signW,signH);
                     else finish(paint,'rail',x-signW/2,cy-signH/2,signW,signH,10);
                     paint.text(id===18?'公共库存':'成品库存',x,cy-signH*.035,limit(23*z,14,25),ivory,true,'center',signW*.77);
                     hit(x-signW/2,cy-signH/2,signW,signH,open);
                     continue;
                 }
                 if(st.pending) {
-                    if (id===0) {
-                        const bw=limit(200*z,98,192),bh=limit(64*z,40,62);
-                        hit(x-370*z,y-104*z,454*z,309*z,construct);
-                        const bx=x-130*z-bw/2,by=y+165*z-bh/2;
-                        if(bx+bw>0 && bx<750 && by+bh>94 && by<bottom)
-                            action(paint,'建造',bx,by,bw,bh,'mint',limit(32*z,20,32));
-                    } else {
-                        const b=buildAt(st,x,y,z);
-                        hit(x-w*.64,y-w*.55,w*1.28,w*1.24,construct);
-                        if(b.x+b.w>0 && b.x<750 && b.y+b.h>94 && b.y<bottom)
-                            buildButton=()=>{
-                                action(paint,'建造',b.x,b.y,b.w,b.h,'mint',limit(29*z,18,27));
-                                hit(b.x,b.y,b.w,b.h,construct);
-                            };
-                    }
+                    const b=buildAt(st,x,y,z);
+                    hit(x-w/2,bodyTop,w,bodyBottom-bodyTop,construct);
+                    if(b.x+b.w>0 && b.x<750 && b.y+b.h>94 && b.y<bottom)
+                        buildButton=()=>{
+                            action(paint,'建造',b.x,b.y,b.w,b.h,'mint',limit(29*z,18,27));
+                            hit(b.x,b.y,b.w,b.h,construct);
+                        };
                     continue;
                 }
                 drawStatus(paint,factory,st,control,z,bottom,alerts[id]);
@@ -410,7 +372,7 @@ export class FactoryRoom {
             finish(p,'paper',56,y,638,112,24);
             machineIcon(p,pending,124,y+55,78);
             p.text(machineNames[pending],180,y+39,28,cocoa,true,'left',275);
-            const detail=missing?'先开放'+missing:g.freeBuild?'开局设备':stage===2&&pending===7?'建造后扩建圆形厂房':'蓝图 × 1';
+            const detail=missing?'先开放'+missing:g.freeBuild?'开局设备':stage===2&&pending===7?'建造后扩建厂房':'蓝图 × 1';
             const glyph=missing?'uiLeaf':g.freeBuild?'uiHammer':'uiBlueprint';
             const swing=g.freeBuild&&!missing ? -.36*Math.max(0,Math.sin(time*3.8))**4 : 0;
             p.image?.(glyph,197,y+77,36,36,1,swing);

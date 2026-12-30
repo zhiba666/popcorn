@@ -15,7 +15,7 @@ import { drawLoading, morningValley, type MainPage } from './ui/Navigation';
 import { DebugPanel } from './ui/DebugPanel';
 import { FarmScreen } from './farm/FarmScreen';
 import {
-    ArtTask, bundleOf, decodeMiB, grids, groupAtlas, inlineArt, PageArt, riceDay, type ArtGroup, type ArtName,
+    ArtTask, decodeMiB, factoryBundles, grids, hallBundles, inlineArt, PageArt, type ArtName,
 } from './ArtBundles';
 import { texturePages } from './Decor';
 import type { SkinAtlas } from './Decor';
@@ -30,10 +30,10 @@ const releaseGameDebug = true;
 const gameDebug = DEBUG || releaseGameDebug;
 
 function forPage(name: PackageName, page: MainPage) {
-    if (name === 'production') return page !== 'farm';
+    if (name === 'production' || name === 'board-rice') return page !== 'farm';
     if (page === 'farm') return name.startsWith('farm');
     if (page === 'factory') return name.startsWith('workshop');
-    return name === 'board' || name === 'board-rice' || name === 'collection';
+    return name === 'board' || name === 'collection';
 }
 const directions = new Map([
     [KeyCode.KEY_W, 'w'], [KeyCode.KEY_A, 'a'], [KeyCode.KEY_S, 's'], [KeyCode.KEY_D, 'd'],
@@ -62,12 +62,10 @@ export class Popcorn extends Component implements Host {
     private panels?: Record<'board' | 'factory' | 'farm', DebugPanel>;
     private get debug() { return this.play && this.panels?.[this.play.currentPage]; }
     private audio!: SoundStage;
-    private readonly sources = new Map<ArtName, Promise<{
-        bundle: AssetManager.Bundle; index: SkinAtlas; data?: JsonAsset;
-    }>>();
-    private readonly art = new Map<ArtGroup, {index: SkinAtlas; data?: JsonAsset; textures: Texture2D[]}>();
+    private readonly art = new Map<ArtName, {index: SkinAtlas; data?: JsonAsset; textures: Texture2D[]}>();
     private readonly packages = new BundleQueue<AssetManager.Bundle>(name => this.loadBundle(name));
     private readonly inactive = new Map<MainPage, number>();
+    private settlementHallDay?: number;
     private lastPage?: MainPage;
     private lowMemory = false;
     private warming = false;
@@ -86,7 +84,6 @@ export class Popcorn extends Component implements Host {
     private readonly pageArt = new PageArt((...args) => this.prepareArt(...args), () => {
         if (this.isValid && this.play) this.play.dirty = true;
     }, group => this.releaseArt(group));
-    private readError = false;
 
     protected onLoad(): void {
         game.frameRate = 60;
@@ -188,34 +185,24 @@ export class Popcorn extends Component implements Host {
         return { bundle, index: data.json as SkinAtlas, data };
     }
 
-    private async prepareArt(group: ArtGroup, background = false, wanted = () => true): Promise<void> {
-        const name = bundleOf(group), originalPage = this.play?.currentPage;
+    private async prepareArt(name: ArtName, background = false, wanted = () => true): Promise<void> {
+        const originalPage = this.play?.currentPage;
         const obsolete = () => !this.isValid || !wanted() ||
             (name !== 'resources' && this.play && this.play.currentPage !== originalPage &&
                 !forPage(name, this.play.currentPage));
-        // Concurrent floor and equipment requests share the bundle and atlas load.
-        let source = this.sources.get(name);
-        if (!source) {
-            source = this.loadSource(name, background);
-            this.sources.set(name, source);
-            const clear = () => this.sources.delete(name);
-            source.then(clear, clear);
-        }
-        const { bundle, index: full, data } = await source;
-        // The index may be shared with a floor that is released during this load.
+        const { bundle, index, data } = await this.loadSource(name, background);
         data?.addRef();
         let installed = false;
         try {
             if (obsolete()) throw cancelled;
             const bank = this.stage.bank;
-            const index = groupAtlas(group, full);
             const grid: readonly Sheet[] = grids[name];
             const pages = Array.from(texturePages(index, grid));
             const paths = pages.map(page => page + '/texture');
             // Two loads may finish in the same frame. Reserve both before
             // decoding, while the previous page's textures can still be freed.
             let textures: Texture2D[];
-            this.decoding += decodeMiB[group];
+            this.decoding += decodeMiB[name];
             try {
                 if (this.play) this.syncPage(this.play.currentPage, Date.now());
                 this.enforceBudget();
@@ -224,7 +211,7 @@ export class Popcorn extends Component implements Host {
                     bundle.load(paths, Texture2D, (err, result) => err ? reject(err) : resolve(result));
                 });
             } finally {
-                this.decoding -= decodeMiB[group];
+                this.decoding -= decodeMiB[name];
             }
             for (const texture of textures) texture?.addRef();
             try {
@@ -242,7 +229,7 @@ export class Popcorn extends Component implements Host {
                     this.stage.releaseArt(grid, index, textures);
                     throw error;
                 }
-                this.art.set(group, {index, data, textures});
+                this.art.set(name, {index, data, textures});
                 installed = true;
                 this.checkTextures = true;
             } finally {
@@ -269,10 +256,10 @@ export class Popcorn extends Component implements Host {
         return bytes / 1048576;
     }
 
-    private releaseArt(group: ArtGroup) {
+    private releaseArt(group: ArtName) {
         const batch = this.art.get(group);
         if (!batch) return;
-        this.stage.releaseArt(grids[bundleOf(group)], batch.index, batch.textures);
+        this.stage.releaseArt(grids[group], batch.index, batch.textures);
         this.art.delete(group);
         for (const texture of batch.textures) texture.decRef();
         batch.data?.decRef();
@@ -292,7 +279,7 @@ export class Popcorn extends Component implements Host {
     private trimArt() {
         if (!this.play) return;
         const page = this.play.currentPage;
-        this.pageArt.releaseInactive(page, this.play.game.day >= riceDay);
+        this.pageArt.releaseInactive(page, this.play.game.day >= this.play.game.calendar.riceDay);
         if (page === 'farm') this.pageArt.releaseProduction();
         this.farm?.releaseInactive();
         this.inactive.clear();
@@ -311,6 +298,7 @@ export class Popcorn extends Component implements Host {
             if (this.lastPage) this.inactive.set(this.lastPage, now);
             this.inactive.delete(page);
             this.lastPage = page;
+            this.settlementHallDay = undefined;
             this.packages.discardWaiting(name => forPage(name, page));
             this.interactive = false;
             this.checkTextures = true;
@@ -339,8 +327,10 @@ export class Popcorn extends Component implements Host {
             this.checkTextures = false;
             this.enforceBudget();
         }
-        if (this.interactive && farm.active && farm.ready && this.canWarm)
-            this.trackWarm(farm.warmWork());
+        // After the first playable frame, sharpen the map before speculative
+        // work art. Required gate and research loads still use the foreground slot.
+        if (this.interactive && farm.active && farm.ready && !farm.loadingFields && this.canWarm)
+            this.trackWarm(this.pageArt.preload('farm-scene') ?? farm.warmWork());
     }
 
     private get canWarm() {
@@ -359,15 +349,17 @@ export class Popcorn extends Component implements Host {
         if (!this.canWarm) return;
         const play = this.play!, farm = this.farm!, g = play.game;
         const stage = g.factory.state.stage;
+        const riceDay = g.calendar.riceDay;
         if (farm.active) {
             if (!farm.ready || farm.loadingFields) return;
-            const scenery = this.pageArt.preload('farm-scene');
-            if (scenery) return this.trackWarm(scenery);
             if (g.farm.fields[0].line.mill) this.packages.prefetch('production');
-            if (g.farm.shipped.some(Boolean)) this.packages.prefetch('workshop');
+            if (g.farm.shipped.some(Boolean)) {
+                for (const name of factoryBundles[stage]) this.packages.prefetch(name);
+                if (g.day >= riceDay) this.packages.prefetch('board-rice');
+            }
         } else if (play.currentPage === 'factory') {
             if (stage === 2 && g.deepCount === 10 && g.buildReady) {
-                const next = this.pageArt.preload('ground3') ?? this.pageArt.preload('ring');
+                const next = this.pageArt.preload(hallBundles[3]);
                 if (next) return this.trackWarm(next);
             }
             if (g.factory.totalStock) {
@@ -376,9 +368,18 @@ export class Popcorn extends Component implements Host {
             }
         } else if (g.settling) {
             const next = g.supply.stageAt(g.day + 1);
-            if (next > stage && (next === 1 || next === 2)) {
-                const floor = this.pageArt.preload(next === 1 ? 'ground1' : 'ground2');
-                if (floor) return this.trackWarm(floor);
+            const retained = this.inactive.has('factory');
+            // A cold settlement can warm a hall before the first factory visit.
+            // Allow retries until eviction, then leave the next load to a real visit.
+            if (next > stage && (next === 1 || next === 2) && (retained || this.settlementHallDay !== g.day)) {
+                this.packages.prefetch(next === 1 ? 'workshop-extra' : 'workshop-late');
+                if (!this.canWarm) return;
+                const floor = this.pageArt.preload(hallBundles[next]);
+                if (floor) {
+                    this.settlementHallDay = g.day;
+                    if (!retained) this.inactive.set('factory', Date.now());
+                    return this.trackWarm(floor);
+                }
             }
         }
         if (g.day === riceDay - 1) {
@@ -390,15 +391,15 @@ export class Popcorn extends Component implements Host {
     private waitForPage() {
         const play = this.play!, g = play.game;
         return this.pageArt.waitFor(play.workshopVisible, g.factory.state.stage,
-            play.floor.previousStage(g.factory), g.day >= riceDay);
+            play.floor.previousStage(g.factory), g.day >= g.calendar.riceDay || play.workshopVisible && play.floor.showingStock);
     }
 
     private startGame(): void {
-        let saved: string | undefined;
+        let saved: string | null | undefined;
         try {
             saved = sys.localStorage.getItem(saveKey) || undefined;
         } catch (error) {
-            this.readError = true;
+            saved = null;
             console.warn(error);
         }
         this.stage.fit(typeof tt !== 'undefined' ? tt : undefined);
@@ -429,9 +430,6 @@ export class Popcorn extends Component implements Host {
     }
 
     save(data: string): void {
-        // Don't replace a potentially valid save after a storage read error.
-        // Play reports both kinds of storage failure to the player.
-        if (this.readError) throw new Error('读取本机存档失败');
         sys.localStorage.setItem(saveKey, data);
     }
 

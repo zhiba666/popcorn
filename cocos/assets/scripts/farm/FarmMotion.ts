@@ -2,7 +2,7 @@ import { cargoFlightSeconds, flightSeconds, pickupSeconds, type Farm, type Field
 import { updateHandful, type Handful } from './FarmRaccoon';
 import { FarmBirds } from './FarmBirds';
 import { FarmDispatch, dockStack } from './FarmDispatch';
-import type { BuildTimes } from './FarmConstruction';
+import { millSkins, type BuildTimes } from './FarmConstruction';
 import { packet, topPacket, type MachineMotion } from './FarmMachines';
 import { produce, spark, sprite, type Brush } from './FarmSprites';
 
@@ -127,8 +127,8 @@ export class FarmMotion {
                 }
                 this.takeoffs.set(parcel, from);
             }
-            const tx = collect ? bag.x : ox + (target.kind === 'mill' ? target.x : dockStack.x);
-            const ty = collect ? bag.y : oy + (target.kind === 'mill' ? target.y - 83 : dockStack.y - 22);
+            const tx = collect ? bag.x : ox + (target.kind === 'mill' ? target.x + millSkins[area].inletX : dockStack.x);
+            const ty = collect ? bag.y : oy + (target.kind === 'mill' ? target.y + millSkins[area].inlet : dockStack.y - 22);
             const arc = 4 * u * (1 - u), lane = i % 3 - 1;
             const x = (ox + from.x) * (1 - u) + tx * u + (from.bow + lane * 17) * arc;
             const rise = target.kind === 'dispatch' ? 106 : target.kind === 'mill' ? 76 : 96;

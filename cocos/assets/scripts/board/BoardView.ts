@@ -1,4 +1,4 @@
-import { columns, regions, unlockDay } from '../Config';
+import { columns } from '../Config';
 import type { Game, Item } from '../Game';
 import type { Paint } from '../Paint';
 import { boardGoodsSize, fx, goodsArt, productPin } from '../Paint';
@@ -124,7 +124,7 @@ function cover(p: Paint, area: number[], parts: ReturnType<typeof panels>, next:
 }
 
 function coveredRegions(p: Paint, g: BoardGame, invalid: number) {
-    for (const { day, cells } of regions) {
+    for (const { day, cells } of g.supply.calendar.regions) {
         if (day <= g.day) continue;
         const area = cells.filter(i => g.board[i]?.kind === 'seal');
         if (!area.length) continue;
@@ -206,7 +206,7 @@ function drawTiles(p: Paint, g: BoardGame, frame: BoardFrame) {
     const visible = g.board.map((_, i) => g.visible(i));
     for (let i = 0; i < g.board.length; i++) {
         const item = g.board[i];
-        if (!visible[i] && unlockDay(i) > g.day) {
+        if (!visible[i] && g.supply.calendar.unlockDay(i) > g.day) {
             // Keep the actual socket under the seal, visible around the rounded edges.
             if (p.image) p.art('tiles', 2 + i % 2, cx(i), cy(i), tileSize - 3);
             continue;

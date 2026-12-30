@@ -225,7 +225,7 @@ test('the status bar between orders and tiles shows the selected product, action
     equal(play.game.board[24], null);
     deepStrictEqual(draw(), ['uiInfo', '黄油爆米花', '3 级', '撤回']);
     tap('撤回');
-    equal(play.game.board[24]?.level, 3);
+    equal(play.game.board.at(24)?.level, 3);
     play.down(cx(24), cy(24));
     play.up(cx(24), cy(24));
     deepStrictEqual(draw(), idle);

@@ -8,89 +8,55 @@ import { FactoryRoom } from '../cocos/assets/scripts/workshop/FactoryRoom';
 import { PackingFeedback } from '../cocos/assets/scripts/workshop/PackingFeedback';
 import { WorkshopMotion } from '../cocos/assets/scripts/workshop/WorkshopMotion';
 import { recorder } from './cocosDrawing';
-import { benchKey, benchTurn, machineModel } from '../cocos/assets/scripts/workshop/WorkshopLayout';
+import { halls } from '../cocos/assets/scripts/workshop/FactoryRenders';
 
-test('panning separates the orchard from the factory while equipment and gauges stay attached', () => {
+test('panning keeps the ground, machines, controls and foreground rail on the same projection', () => {
     const g=Game.preset('complete'), room=new FactoryRoom(), r=recorder();
-    for(let id=2;id<14;id++)ok(g.factory.fill(id,2));
+    for (let id=2;id<14;id++) ok(g.factory.fill(id,2));
     const draw=()=>{
         r.clear();
         room.draw(r.p,g,0,1211,new PackingFeedback(),{hit(){},construct(){},feedback(){}});
-        const at=(key:string)=>r.sprites.find(s=>s.sprite==='works/'+key)!;
         const pos=(key:string)=>r.images.indexOf('works/'+key);
-        const front=benchKey(0,benchTurn(3,2));
-        const housing=machineModel(2,g.factory.state.units[2].speed);
-        ok(pos('track2')>=0 && pos('track2')<pos(front) && pos(front)<pos(housing));
-        ok(pos('front3')>pos(housing) && r.masks>=3);
-        const connectors=r.images.filter(k=>k==='works/undercarriage');
-        equal(connectors.length,12);
-        const state=r.sprites.filter(s=>s.sprite==='works/badgeCorn'||s.sprite==='works/badgeRice');
-        ok(state.length>=12);
-        ok(pos('settings')<0 && pos('settingsSmall')<0 && !r.labels.has('⚙'));
+        ok(pos('ground3')>=0 && pos('belt_3_16_0')>pos('ground3'));
+        ok(pos('run2_0')>pos('belt_3_16_0') && pos('front3')>pos('run2_0'));
+        equal(r.images.filter(k=>k.startsWith('works/chute_')).length,12);
+        const badges=r.sprites.filter(s=>s.sprite==='works/badgeCorn'||s.sprite==='works/badgeRice');
         const v=room.camera.view(1211,3);
         for(const st of stations(g.factory).filter(s=>s.id>=2 && s.id<14)){
-            const a=controlsAt(v,st);
-            ok(state.some(b=>Math.abs(b.x-a.panelX)<35 &&
-              Math.abs(b.y-a.panelY-a.slope*(b.x-a.panelX))<.01));
+            const control=controlsAt(v,st);
+            ok(badges.some(b=>Math.abs(b.x-control.panelX)<.01 && Math.abs(b.y-control.panelY)<.01));
         }
-        return ['horizon','meadow','ground3',front,housing].map(key=>at(key).x);
+        return ['ground3','belt_3_16_0','run2_0','front3'].map(key=>r.sprites[pos(key)].x);
     };
     const before=draw();
     room.camera.pan(12,0,1211);
-    const [far,near,roomX,benchX,motorX]=draw().map((x,i)=>x-before[i]);
-    ok(0<far && far<near && near<roomX);
-    for(const dx of [roomX,benchX,motorX])ok(Math.abs(dx-12)<.001);
+    for(const [i,x] of draw().entries()) ok(Math.abs(x-before[i]-12)<.001);
 });
 
-test('steam follows productive work across frame rates and falls when the outlet blocks', () => {
-    const g = Game.preset('complete'), f = g.factory;
-    const coarse = new WorkshopMotion(), fine = new WorkshopMotion();
-    for (let i = 0; i < 16; ++i) f.state.units[i].job = undefined;
-    coarse.advance(f, .3, 1);
-    fine.advance(f, .3, 1);
-    equal(coarse.boilerPressure, 0);
-    for (let i = 2; i < 14; ++i) f.state.units[i].job = { id: i, rank: 1, progress: .22 };
-    coarse.advance(f, 1, 1);
-    for (let j = 0; j < 60; ++j) fine.advance(f, 1 / 60, 1);
-    ok(Math.abs(coarse.steamPhase - fine.steamPhase) < 1e-10);
-    ok(Math.abs(coarse.boilerPressure - fine.boilerPressure) < 1e-10);
-    const high = coarse.boilerPressure;
-    ok(high > .72 && high < Math.sqrt(12 / 16));
-    for (let i = 2; i < 14; ++i) f.state.units[i].job!.progress = 1;
-    coarse.advance(f, .25, 1);
-    ok(coarse.boilerPressure > high * .6 && coarse.boilerPressure < high);
-    coarse.advance(f, 8, 1);
-    ok(coarse.boilerPressure < .001);
-    fine.clear();
-    equal(fine.boilerPressure, 0);
-    equal(fine.steamPhase, 0);
+test('run cycles are frame-rate independent, freeze on a jam and reset on re-entry', () => {
+    const f=Game.preset('complete').factory;
+    const coarse=new WorkshopMotion(), fine=new WorkshopMotion();
+    f.state.units[2].job={id:2,rank:1,progress:.2};
+    coarse.advance(f,.8,1);
+    for(let i=0;i<48;i++) fine.advance(f,1/60,1);
+    const turn=coarse.turns[2];
+    ok(turn>0 && Math.abs(turn-fine.turns[2])<1e-10);
+    f.state.units[2].job!.progress=1;
+    coarse.advance(f,1.4,16);
+    equal(coarse.turns[2],turn);
+    coarse.clear();
+    equal(coarse.turns[2],0);
 });
 
-test('a zoomed roof exposes every flue and keeps the boiler needle pinned to the bezel', () => {
-    const g = Game.preset('complete'), room = new FactoryRoom(), art = recorder();
-    const render = (bottom: number) => {
-        art.clear();
-        room.draw(art.p, g, 0, bottom, new PackingFeedback(), {hit(){}, construct(){}, feedback(){}});
-    };
-    const at = (key: string) => art.sprites.filter(s => s.sprite === 'works/' + key);
-    for (const bottom of [1211, 1677]) {
-        for (const x of [-630, 0, 633]) {
-            const camera = room.camera;
-            const view = camera.view(bottom, 3);
-            camera.zoomAt(bottom, 1.6 / view.scale, screen(view, x, -245), [375, 532]);
-            camera.pan(0, 6000, bottom);
-            render(bottom);
-            const parts = at(x < 0 ? 'flueLip' : x ? 'pressureDial' : 'skyPop');
-            equal(parts.length, x < 0 ? 3 : 1);
-            for (const s of parts) {
-                ok(s.y - s.width / 2 >= view.top && s.y + s.width / 2 < bottom);
-                ok(s.x - s.width / 2 >= 0 && s.x + s.width / 2 < 750);
-            }
-            if (x > 0) {
-                const hand = at('pressureHand')[0], dial = parts[0];
-                ok(Math.abs(Math.hypot(hand.x - dial.x, hand.y - dial.y) - hand.width * .37 / .29) < 1e-5);
-            }
-        }
+test('the clock tower is accessible at maximum zoom on both screen heights', () => {
+    const game=Game.preset('complete'),room=new FactoryRoom(),r=recorder();
+    for (const bottom of [1211,1677]) {
+        const v=room.camera.view(bottom,3);
+        room.camera.zoomAt(bottom,1.6/v.scale,screen(v,...halls[3].clock!),[375,560]);
+        r.clear();
+        room.draw(r.p,game,0,bottom,new PackingFeedback(),{hit(){},construct(){},feedback(){}});
+        const hand=r.sprites.find(s=>s.sprite==='works/clock_0');
+        ok(hand && hand.x>270 && hand.x<480 && hand.y>350 && hand.y<750);
     }
 });
 
@@ -141,7 +107,7 @@ test('machine centres, stores and their signs remain distinct finger targets at 
     }
 });
 
-test('the two central machines keep clear of neighbouring tap targets throughout the circular expansion', () => {
+test('the two central machines keep clear of neighbouring tap targets throughout the last expansion', () => {
     const game=Game.preset('complete'), room=new FactoryRoom(), camera=room.camera;
     camera.expand(1211,2,3);
     for(let i=0;i<=60;i++){
@@ -210,7 +176,7 @@ test('overview traces both shortages to the base machines and keeps the downstre
     for(const st of sites.filter(s=>s.id<14)) {
         const {x,y,panelY}=controlsAt(view,st);
         const key=st.id<2?'works/badgeMissing':st.id<8?'works/plainPopcorn':'works/plainRice';
-        const onBench=[6,7,9,10,11,12,13].includes(st.id);
+        const onBench=[4,5,7,10,11,13].includes(st.id);
         const mark=r.sprites.find(s=>s.sprite===key && Math.abs(s.x-x)<35 &&
             (onBench ? Math.abs(s.y-panelY)<18 : s.y<y && s.y>y-75));
         ok(mark,'missing indicator for station '+st.id);
@@ -220,7 +186,7 @@ test('overview traces both shortages to the base machines and keeps the downstre
         room.camera.zoomAt(1211,z/room.camera.view(1211,3).scale,[375,605]);
         draw();
         if(z<.6)equal(warnings,2);
-        else ok(warnings>2); // Only part of the ring is on screen after zooming.
+        else ok(warnings>2); // Only part of the hall is on screen after zooming.
     }
 });
 

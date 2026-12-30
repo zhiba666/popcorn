@@ -1,4 +1,3 @@
-import type { SkinAtlas } from '../Decor';
 import type { Game } from '../Game';
 import { numberText } from '../Paint';
 import { cashIcon, cream, ink, leaf, meter } from '../Ui';
@@ -7,16 +6,13 @@ import { researchCost } from './FarmGrowth';
 import { plate } from './FarmPanel';
 import { produce, shadow, spark, sprite, type Brush } from './FarmSprites';
 
-export const researchArt: SkinAtlas = {
-    researchInstitute: { page: 'research-institute', rect: [0, 0, 352, 352] },
-};
-const rise = 60;
-export const instituteSize = 264, instituteRoof = rise + instituteSize / 2;
+const rise = 84, height = 287;
+export const instituteSize = 224, instituteRoof = rise + height / 2;
 
 export function drawInstitute(p: Brush, game: Game, x: number, y: number, behind: boolean) {
     const alpha = behind ? .26 : 1;
     sprite(p, shadow, x, y + 43, 254, 55, .74 * alpha);
-    sprite(p, 'researchInstitute', x, y - rise, instituteSize, instituteSize, alpha);
+    sprite(p, 'researchInstitute', x, y - rise, instituteSize, height, alpha);
     const opacity = (p.labelOpacity?.(x, 156) ?? 1) * alpha;
     if (opacity > .02) {
         sign(p, 'signTeal', x, y + 54, 156, 49, opacity);

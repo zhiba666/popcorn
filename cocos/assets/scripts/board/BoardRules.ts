@@ -1,4 +1,4 @@
-import { columns, maxGoodsLevel, unlockDay, warehouseCapacity } from '../Config';
+import { columns, currentCalendar, maxGoodsLevel, warehouseCapacity } from '../Config';
 import type { Item } from '../Config';
 
 type Board = readonly (Item | null)[];
@@ -8,11 +8,11 @@ export function canStore(item: Item): boolean {
     return item.kind === 'goods';
 }
 
-export function visible(board: Board, i: number, day = 1): boolean {
+export function visible(board: Board, i: number, day = 1, calendar = currentCalendar): boolean {
     if (board[i] === undefined) return false;
     // Previously cleared tiles in older saves stay usable before the region opens.
     if (board[i]?.kind !== 'seal') return true;
-    if (day < unlockDay(i)) return false;
+    if (day < calendar.unlockDay(i)) return false;
     return (i >= columns && board[i - columns]?.kind !== 'seal')
         || (i + columns < board.length && board[i + columns]?.kind !== 'seal')
         || (i % columns !== 0 && board[i - 1]?.kind !== 'seal')
@@ -37,7 +37,7 @@ export function emptyNear(board: Board, origin: number): number {
 }
 
 export function previewDrag(board: Board, from: number, to: number, stored = 0, day = 1,
-    capacity = warehouseCapacity): DragAction {
+    capacity = warehouseCapacity, calendar = currentCalendar): DragAction {
     const a = board[from];
     const b = board[to];
     if (!a || a.kind === 'seal' || from === to || b === undefined) return '';
@@ -45,7 +45,7 @@ export function previewDrag(board: Board, from: number, to: number, stored = 0, 
         if (a.kind === 'source') return 'swap';
         return canStore(a) && stored < capacity ? 'store' : '';
     }
-    if (b?.kind === 'seal' && !visible(board, to, day)) return '';
+    if (b?.kind === 'seal' && !visible(board, to, day, calendar)) return '';
     if (a.kind === 'goods' && (b?.kind === 'goods' || b?.kind === 'seal')
         && a.product === b.product && a.level === b.level) {
         if (a.level >= maxGoodsLevel) return '';

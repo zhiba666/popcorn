@@ -1,0 +1,14 @@
+{
+  "ver": "1.2.0",
+  "importer": "directory",
+  "imported": true,
+  "uuid": "7217213e-6e04-48e4-9db9-4188cbde4556",
+  "files": [],
+  "subMetas": {},
+  "userData": {
+    "isBundle": true,
+    "bundleConfigID": "douyin-subpackage",
+    "bundleName": "workshop-late",
+    "priority": 1
+  }
+}

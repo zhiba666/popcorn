@@ -1,5 +1,5 @@
 import { machineTitles } from '../BoardSupply';
-import { ingredients, maxGoodsLevel, productTitles, regions } from '../Config';
+import { ingredients, maxGoodsLevel, productTitles } from '../Config';
 import type { Game } from '../Game';
 import { goodsArt, machineArt, numberText, productInk, type Paint } from '../Paint';
 import { button, divider, green, heading, icon, ink, paper, paperSlip, tag } from '../Ui';
@@ -120,7 +120,7 @@ function extraRewards(g: Game, day: number) {
     const r = g.reward(day), names = [];
     if (r.blueprint !== null) names.push(machineTitles[r.blueprint + 2] + '机蓝图');
     if (r.storage) names.push('仓库 +' + r.storage + ' 格');
-    if (regions.some(a => a.day === day + 1 && a.cells.some(i => g.board[i]?.kind === 'seal')))
+    if (g.calendar.regions.some(a => a.day === day + 1 && a.cells.some(i => g.board[i]?.kind === 'seal')))
         names.push('棋盘新区');
     return { ...r, names };
 }

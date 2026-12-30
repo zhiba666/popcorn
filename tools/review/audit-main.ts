@@ -1,4 +1,4 @@
-import { createCanvas } from '@napi-rs/canvas';
+import { createCanvas, type Canvas } from '@napi-rs/canvas';
 import { mkdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { columns, maxGoodsLevel, productTitles } from '../../cocos/assets/scripts/Config';
@@ -9,10 +9,10 @@ import { cx, cy, tileSize } from '../../cocos/assets/scripts/board/BoardMotion';
 import { Play } from '../../cocos/assets/scripts/Play';
 import { H, Viewport, W } from '../../cocos/assets/scripts/Viewport';
 import { layout } from '../../cocos/assets/scripts/farm/FarmMap';
+import { unloadSeconds } from '../../cocos/assets/scripts/farm/Farm';
 import { FarmScreen } from '../../cocos/assets/scripts/farm/FarmScreen';
 import { tabTop } from '../../cocos/assets/scripts/ui/Navigation';
-import { maxSpeed } from '../../cocos/assets/scripts/workshop/Factory';
-import { createStage, setFarmScale } from './stage';
+import { createStage, farmPhoto } from './stage';
 import { loadTextures, type Textures } from './textures';
 import { auditFiles } from './audit-files';
 import { hall, renderScenes } from './scenes';
@@ -24,7 +24,7 @@ import { shopMotion } from './shop-motion';
 
 const [corn, dairy, , berry, rice, grove] = layout.fields;
 const views = [
-    ['overview', layout.width / 2, layout.height / 2, W / layout.width],
+    ['overview', layout.width / 2, layout.height / 2, 'map'],
     ['dispatch', layout.dispatch.x, layout.dispatch.y, .768],
     ['fence39', corn.edge.x, corn.edge.y, .39], ['fence40', corn.edge.x, corn.edge.y, .4],
     ['corn', corn.plot.x, corn.plot.y, .832], ['line', dairy.pickup.x, dairy.pickup.y, .704],
@@ -52,21 +52,24 @@ export async function run(root: string) {
         play.openFarm = () => {};
         return play;
     }
-    function draw(name: string, render: () => void) {
+    function draw(name: string, render: () => void | Canvas) {
         ctx.fillStyle = '#352324';
         ctx.fillRect(0, 0, W, H);
         seen.clear();
         logs.length = 0;
-        render();
+        const output = render() || canvas;
         if (!seen.size) throw Error('No art drawn in ' + name);
         for (const id of seen) if (!textures.frames[id]) throw Error(name + ': unknown frame ' + id);
         rec[name] = { frames: [...seen], logs: logs.slice() };
-        writeFileSync(join(out, name + '.png'), canvas.toBuffer('image/png'));
+        writeFileSync(join(out, name + '.png'), output.toBuffer('image/png'));
     }
 
     for (const key of ['start', 'middle', 'late', 'complete'] as const) {
         const play = session(Game.preset(key));
-        const screen = new FarmScreen(viewport, play, async () => {});
+        // The gallery paints the farm and board independently from the same state.
+        const screen = new FarmScreen(viewport, {
+            game: play.game, selectPage() {}, persist() {},
+        }, async () => {});
         const { farm, board } = play.game;
         const ranch = (name: string) => draw(name, () => screen.render(stage, paint));
         const page = (name: string) => draw(name, () => play.render(paint));
@@ -79,12 +82,20 @@ export async function run(root: string) {
             ranch('farm-preview');
             screen.sceneReady = true;
             const field = farm.fields[0];
+            const dwell = (point: {x: number, y: number}, seconds: number) => {
+                Object.assign(farm.player, {x: point.x, y: point.y});
+                for (let i = 0; i < Math.ceil(seconds * 20); ++i) screen.tick(.05);
+            };
             for (const action of ['mill', 'unlock']) {
-                const { x, y } = field.stations.find(site => site.action === action)!;
-                Object.assign(farm.player, { x, y });
-                for (let i = 0; i < 30; ++i) screen.tick(.05);
+                dwell(field.stations.find(site => site.action === action)!, 1.5);
             }
             if (!field.open || !field.line.mill) throw Error('Cannot open the starting corn field');
+            dwell(corn.plot, 1.5);
+            if (!farm.bags[0]) throw Error('Cannot harvest the starting corn field');
+            ranch('corn-harvest');
+            dwell(corn.intake, unloadSeconds(farm.bags[0]) + field.line.millSeconds * 1.2);
+            if (!field.line.output || farm.bags[0]) throw Error('Cannot process harvested corn');
+            ranch('corn-production');
             Object.assign(farm.player, layout.office);
             await screen.enter();
             for (let i = 0; i < 40; ++i) screen.tick(.05);
@@ -106,8 +117,7 @@ export async function run(root: string) {
             for (const [name, x, y, scale] of views) {
                 Object.assign(farm.player, { x, y });
                 await screen.enter();
-                setFarmScale(screen, scale);
-                ranch(name);
+                draw(name, () => farmPhoto(screen, stage, canvas, {x, y}, scale));
             }
             board.forEach((item, i) => {
                 if (!item) board[i] = { kind: 'goods', product: i % productTitles.length, level: 1 + Math.floor(i / columns) };
@@ -121,8 +131,9 @@ export async function run(root: string) {
         play.selectPage('factory');
         page('factory-' + key);
         if (key === 'complete') {
-            for (const unit of play.game.factory.state.units) unit.speed = maxSpeed;
-            page('max');
+            for (let id=2; id<14; id++) play.game.factory.fill(id,2);
+            play.tick(.5);
+            page('production');
         }
         if (key === 'complete' || key === 'middle') {
             play.floor.focus(play.game, key === 'middle' ? 2 : 8, tabTop(viewport.extra));
@@ -186,8 +197,10 @@ export async function run(root: string) {
             draw('hallWest', () => factory.render(paint));
         }
         if (day === 30) {
-            for (const unit of factory.game.factory.state.units) unit.speed = maxSpeed;
-            draw('hallMax', () => factory.render(paint));
+            factory.game.factory.state.supplies.fill(200);
+            for (let id=2; id<14; id++) factory.game.factory.fill(id,8);
+            factory.tick(8);
+            draw('hallProduction', () => factory.render(paint));
         }
     }
     await renderFlows(textures, out, rec);

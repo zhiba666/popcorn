@@ -29,8 +29,6 @@ export const machineNames = [
 
 // Each product's first order and its board region share the same business day.
 export const productRoute = [0, 1, 2, 6, 3, 7, 8, 4, 9, 10, 5, 11];
-export const launchDays = [1, 3, 5, 8, 10, 12, 15, 18, 21, 24, 27, 30];
-export const lastLaunchDay = launchDays[launchDays.length - 1];
 
 export const columns = 7;
 export const center = 31;
@@ -56,19 +54,40 @@ const layout = [
     '筒7 筒5 筒5 莓5 莓6 巧6 巧8',
 ].join(' ').split(/\s+/);
 
-export const regions: { day: number; cells: number[] }[] = productRoute.map((product, index) => ({
-    day: launchDays[index],
-    cells: layout.flatMap((cell, i) => cell[0] === symbols[product] ? [i] : []),
-}));
+// One calendar supplies the board, orders, blueprints and storage for a save.
+export const machineRoute = [0, ...productRoute.map(p => p + 2)];
+const rice = machineRoute.indexOf(8);
+machineRoute.splice(rice, 0, 1);
 
-const cellDays = layout.map(() => 1);
-for (const region of regions) {
-    for (const cell of region.cells) cellDays[cell] = region.day;
+export function createCalendar(id: number, launchDays: number[], storageDays: number[]) {
+    const regions = productRoute.map((product, index) => ({
+        day: launchDays[index],
+        cells: layout.flatMap((cell, i) => cell[0] === symbols[product] ? [i] : []),
+    }));
+    const cellDays = layout.map(() => 1);
+    for (const region of regions) {
+        for (const cell of region.cells) cellDays[cell] = region.day;
+    }
+    // The rice base opens one day before the first finished rice cake.
+    const dates = [1, ...launchDays];
+    const riceDay = dates[rice];
+    dates.splice(rice, 0, riceDay - 1);
+    return {
+        id, launchDays: Object.freeze(launchDays), storageDays: Object.freeze(storageDays), regions, riceDay,
+        unlockDay: (cell: number) => cellDays[cell],
+        firstDay: (machine: number) => dates[machineRoute.indexOf(machine)],
+    };
 }
+export type Calendar = ReturnType<typeof createCalendar>;
 
-export function unlockDay(i: number): number {
-    return cellDays[i];
-}
+// Published calendars stay unchanged. Append a new ID for a new release.
+// Existing v15 records predate calendar IDs and always use the first entry.
+export const calendars = Object.freeze([
+    createCalendar(1, [1, 3, 5, 8, 10, 12, 15, 18, 21, 24, 27, 30], [3, 9, 18, 31, 48]),
+]);
+export const currentCalendar = calendars[calendars.length - 1];
+export const { launchDays, regions, unlockDay } = currentCalendar;
+export const lastLaunchDay = launchDays[launchDays.length - 1];
 
 export function initialBoard(): (Item | null)[] {
     return layout.map((cell): Item | null => {

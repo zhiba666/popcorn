@@ -1,4 +1,4 @@
-import { crewIdle } from './FarmCrew';
+import { crewFoot, crewIdle } from './FarmCrew';
 import type { Farm } from './Farm';
 import { layout } from './FarmMap';
 import { sign } from './FarmControls';
@@ -17,15 +17,17 @@ function office(p: Brush, x: number, y: number, farm: Farm, hired: number) {
     const celebrating = hired >= 0 && hired < 1.28;
     // The hatch and the lip are cuts of the same painting. The clerk stays behind the counter.
     sprite(p, shadow, x, y + 63, 275, 54, .75);
-    sprite(p, 'staffKiosk', x, y - 30, 248, 190);
+    const unit = .92, counterY = y + 10, cut = 191;
+    sprite(p, 'staffKiosk', x, counterY - (cut - 136) * unit, 280 * unit, 272 * unit);
     const bob = Math.sin(t * (open ? 2.8 : 1.8)), wave = Math.sin(t * 9.2);
     const pose = !open ? 0 : celebrating ? 5 : waving ? (wave < 0 ? 3 : 4) : t % 4.21 > 4.05 ? 2 : 1;
     const rise = celebrating ? Math.sin(Math.PI * hired / 1.28) : 0;
     const h = (open ? 59 : 48) + bob * 1.45 + rise * 7;
     // Both raised paws face the entrance on the right; keep the shoulders on the lip.
-    sprite(p, 'clerk' + pose, x + (waving ? 5 : 0), y + 13 - h/2, h * .94, h, 1,
+    sprite(p, 'clerk' + pose, x - 15 + (waving ? 5 : 0), counterY + 9 - h/2, h * .94, h, 1,
         waving && open && !celebrating ? wave * .06 : .025 * bob, pose === 4);
-    p.image('staffKiosk', x, y + 37.5, 248, 55, 1, 0, false, undefined, [0, 216, 400, 88]);
+    const lip = 272 - cut;
+    p.image('staffKiosk', x, counterY + lip*unit/2, 280*unit, lip*unit, 1, 0, false, undefined, [0,cut,280,lip]);
     if (rise > 0) for (const side of [-1, 1]) {
         const d = (19 + 5 * Math.sin(8 * hired + side)) * rise;
         sprite(p, spark, x + side * 40, y - 10 - 28 * hired, d, d, rise, hired * side);
@@ -61,7 +63,7 @@ function loader(p: Brush, farm: Farm, x: number, y: number, progress: number, ag
         : age < .14 ? 27 : age < .31 ? 7 : age < .64 ? 25 : crewIdle(farm.visualClock);
     const lift = active ? Math.sin(Math.PI * progress) * 4 : 0;
     sprite(p, shadow, x, y, 86, 21, .7);
-    sprite(p, 'farmWorker' + pose, x, y - 46 - lift, 96, 96, 1, 0, true);
+    sprite(p, 'farmWorker' + pose, x, y - 96 * crewFoot - lift, 96, 96, 1, 0, true);
     if (active && progress >= .15) {
         const reach = Math.min(1, Math.max(0, (progress - .34) / .49));
         packet(p, farm.loadingArea, x - 13 - reach * 23, y - 21 - reach * 26 - lift, 38);
@@ -116,7 +118,7 @@ export class FarmDispatch {
 
     draw(p: Brush, ox: number, oy: number, farm: Farm, width: number, height: number, bleed: number) {
         const building=layout.officeBuilding, bx=building.x+ox, by=building.y+oy;
-        if(bx>=-145&&bx<=width+145&&by>=-bleed-100&&by<=height+135)
+        if(bx>=-145&&bx<=width+145&&by>=-bleed-100&&by<=height+180)
             office(p,bx,by,farm,farm.visualClock - this.hiredAt);
         const x = layout.truck.x + ox, y = layout.truck.y + oy;
         if (y < -bleed - 530 || y > height + 240 || x < -265 || ox > width + 520) return;

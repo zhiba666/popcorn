@@ -1,9 +1,9 @@
 import { meter } from '../Ui';
 import { clamp, depth, flightSeconds, harvestKinds, pickupSeconds } from './Farm';
 import type { Farm, Field, Reward, Spot } from './Farm';
-import { cropSizes, pivots } from './FarmData';
+import { cropSizes, cropSkins, pivots } from './FarmData';
 import { fields, gridIndex } from './FarmMap';
-import { fieldArt, milkOffset, stripId } from './FarmFieldArt';
+import { fieldArt, milkOffset, stripId, treeVariant } from './FarmFieldArt';
 import { anchored, produce, riceHeight, riceStalk, riceStrip, shadow, spark, sprite } from './FarmSprites';
 import type { Brush } from './FarmSprites';
 import { W } from '../Viewport';
@@ -11,29 +11,29 @@ import { reachHeight, type Handful } from './FarmRaccoon';
 
 const scythe=48, slash=49, straw=50, leaf=55;
 
-// Fixed source rectangles let Creator reuse the same few frames. Rotate each
-// moving part around a joint in atlas pixels, leaving feet and roots planted.
-type Rect = [number,number,number,number];
-const hazelTrunk:Rect=[58,120,50,40], hazelCrown:Rect=[0,0,158,126];
-const cocoaTrunk:Rect=[58,115,50,40], cocoaCrown:Rect=[0,0,160,121];
-// Attachment points on the ripe artwork, in the same coordinates as the crown.
-const nutClusters=[[43,94],[125,82],[78,41]];
-const cocoaPods=[[48,94],[109,93],[70,73]];
+// The rendered crowns include the trunk. Match each variation's attachment
+// points both when buds grow and when ripe fruit leaves the tree.
+const nutClusters = [
+    [[53,132],[148,135],[99,54]], [[40,111],[122,155],[104,66]], [[36,126],[136,146],[96,58]],
+];
+const cocoaPods = [
+    [[48,141],[149,153],[112,183]], [[55,153],[168,143],[90,177]], [[57,168],[156,121],[135,165]],
+];
 const podTilts=[.37,-.35,-.07];
 
 // Buds use the same attachment points as the fruit that will drop. Keep them
 // smaller and quieter than the ripe clusters until the harvest actually resets.
-function fruitBuds(p:Brush,hazel:boolean,x:number,y:number,size:number,flip:boolean,alpha:number,growth:number) {
-    const points=hazel?nutClusters:cocoaPods;
-    const scale=size/160,side=flip?-1:1;
+function fruitBuds(p:Brush,hazel:boolean,x:number,y:number,size:number,flip:boolean,alpha:number,growth:number,variant:number) {
+    const points=(hazel?nutClusters:cocoaPods)[variant];
+    const scale=size/200,side=flip?-1:1;
     const id=hazel?'rgHazel':'rgCocoa';
     const root=cropSizes[id][1]*pivots[id][1];
     for(const [i,[u,v]] of points.entries()) {
         const phase=clamp(growth*1.4-i*.2,0,1);
         if(phase<=0)continue;
         const k=scale*(.2+.48*phase);
-        p.image(hazel?'hazelCluster':'cacaoPod',x+side*(u-80)*scale,y+(v-root)*scale,
-            (hazel?38:31)*k,(hazel?37:50)*k,alpha*phase*.88,
+        p.image(hazel?'hazelCluster':'cacaoPod',x+side*(u-100)*scale,y+(v-root)*scale,
+            (hazel?50:67)*k,(hazel?50:67)*k,alpha*phase*.88,
             hazel?0:side*podTilts[i],hazel?(i===1)!==flip:flip);
     }
 }
@@ -42,26 +42,16 @@ function variation(row:number,col:number) {
     return Math.sin(row*171+col*37+7+Math.sin(3*row+col*5)*6);
 }
 
-function part(p:Brush,id:string,x:number,y:number,size:number,alpha:number,flip:boolean,
-    rect:Rect,angle=0,jointX=0,jointY=0) {
-    const [w,h]=cropSizes[id], [u,v,a,b]=rect, [px,py]=pivots[id];
-    const scale=size/w, sign=flip?-1:1;
-    const dx=u+a/2-jointX, dy=v+b/2-jointY;
-    const c=Math.cos(angle),s=Math.sin(angle);
-    const cx=jointX-px*w+dx*c-dy*s, cy=jointY-py*h+dx*s+dy*c;
-    p.image(id,x+sign*scale*cx,y+scale*cy,a*scale,b*scale,alpha,angle*sign,flip,undefined,rect);
-}
-
-// Use the same hoof anchor as rgCow. Each expression is a complete head
-// rotating around (103, 57) on the body, nine pixels left of the face centre.
+// The head starts at (12,14) in the 160 × 123 standing frame. Rotate about
+// the neck at (70,62), mirroring the offset together with the body.
 function calf(p: Brush, x: number, y: number, size: number, alpha: number, flip: boolean,
               head: 'cowHead' | 'cowSleep' | 'cowGraze' | 'cowSmile', turn: number) {
     const scale = size / 160, side = flip ? -1 : 1;
     const cy = y - 123 * (pivots.rgCow[1] - .5) * scale;
     const angle = turn * side, c = Math.cos(angle), s = Math.sin(angle);
     sprite(p, 'cowBody', x, cy, size, 123 * scale, alpha, 0, flip);
-    sprite(p, head, x + (23 * side + 9 * side * c + 14 * s) * scale,
-        cy + (-4.5 + 9 * side * s - 14 * c) * scale, 94 * scale, 79 * scale, alpha, angle, flip);
+    sprite(p, head, x + (-10 * side - 11 * side * c + 8.5 * s) * scale,
+        cy + (.5 - 11 * side * s - 8.5 * c) * scale, 94 * scale, 79 * scale, alpha, angle, flip);
 }
 
 function cowReaction(p:Brush,x:number,y:number,size:number,alpha:number,flip:boolean,age:number) {
@@ -72,7 +62,7 @@ function cowReaction(p:Brush,x:number,y:number,size:number,alpha:number,flip:boo
     calf(p, x, y, body, alpha, flip, u > .17 && u < .84 ? 'cowSmile' : 'cowHead', turn);
     if(u<.75) {
         const side=flip?-1:1, glint=Math.sin(Math.PI*u/.75);
-        sprite(p,spark,x+side*size*(.37+.12*u),y-size*(.57+.31*u),19,24,glint,3*u);
+        sprite(p,spark,x-side*size*(.37+.12*u),y-size*(.57+.31*u),19,24,glint,3*u);
     }
 }
 
@@ -88,22 +78,20 @@ function restCalf(p: Brush, x: number, y: number, size: number, alpha: number, f
     const breath = Math.sin(rhythm * Math.PI * 2 / 2.9);
     const width = size * (id === 'cowSit' ? .93 : .97);
     const height = width * h / w * (1 + .021 * breath - .06 * Math.sin(Math.PI * settle));
-    sprite(p, id, x, y - .49 * height, width, height, alpha, 0, flip);
+    sprite(p, id, x, y - (pivots[id][1] - .5) * height, width, height, alpha, 0, flip);
 }
 
 function crownAngle(hazel:boolean,age:number) {
     const u=age/flightSeconds;
     // Nuts rattle loose. A heavier pod pulls the branch down before it springs back.
-    if(hazel)return .24*Math.sin(6*Math.PI*u)*(1-u)**1.4;
-    if(u<.2)return .19*Math.sin(u*2.5*Math.PI);
-    return .19*Math.cos((u-.2)*14)*((1-u)/.8)**1.65;
+    if(hazel)return .13*Math.sin(6*Math.PI*u)*(1-u)**1.4;
+    if(u<.2)return .10*Math.sin(u*2.5*Math.PI);
+    return .10*Math.cos((u-.2)*14)*((1-u)/.8)**1.65;
 }
 
 function treeReaction(p:Brush,id:string,x:number,y:number,size:number,alpha:number,flip:boolean,age:number) {
-    const hazel=id==='rgHazelBare';
-    const angle=crownAngle(hazel,age);
-    part(p,id,x,y,size,alpha,flip,hazel?hazelTrunk:cocoaTrunk);
-    part(p,id,x,y,size,alpha,flip,hazel?hazelCrown:cocoaCrown,angle,80,hazel?123:118);
+    const angle=crownAngle(id==='rgHazelBare',age);
+    anchored(p,id,x,y,size,alpha,flip?-angle:angle,flip);
 }
 
 // Save slots and workers follow the original planting order. Draw back to front
@@ -128,8 +116,8 @@ function firstVisible(plants:Field['plants'],order:number[],y:number) {
 }
 
 export function crops(p:Brush,farm:Farm,field:Field,area:number,ox:number,oy:number,top:number,bottom:number,width=W) {
-    const {plot,plants}=field, {player,clock}=farm, crop=fields[area].crop;
-    const sparse=plot.dx>100,rice=plot.kind==='rice';
+    const {plot,plants}=field, {player,clock}=farm, crop=cropSkins[plot.kind];
+    const sparse=plot.kind==='milk'||plot.kind==='nut'||plot.kind==='cocoa',rice=plot.kind==='rice';
     const secondary=plot.kind==='cane'||plot.kind==='wheat'||plot.kind==='berry';
     // Longer cycles spend their last third unfurling.
     const sproutTime=secondary?plot.grow/3:8;
@@ -195,7 +183,7 @@ export function crops(p:Brush,farm:Farm,field:Field,area:number,ox:number,oy:num
             } else if(!cow && elapsed<flightSeconds) treeReaction(p,crop.cut,px,py,size,alpha,mix<0,elapsed);
             else anchored(p,left?crop.cut:crop.ripe,px,py,size,alpha,recoil*(cow ? .034 : .067),mix<0);
             if(!cow && left && recovery>0)
-                fruitBuds(p,plot.kind==='nut',px,py,size,mix<0,alpha,recovery);
+                fruitBuds(p,plot.kind==='nut',px,py,size,mix<0,alpha,recovery,treeVariant(row,col));
             if(cow&&!left&&!a.ground) {
                 produce(p,area,x+milkOffset.x,y+milkOffset.y,33);
             }
@@ -317,7 +305,7 @@ function scatter(p:Brush,area:number,row:number,col:number,x:number,y:number,age
     // The ripe corn sprite contains the ear itself. Clear it as the loose ear rises.
     const fall=cane ? .29 : grain ? .15 : .105;
     if(age<fall) {
-        const {crop}=fields[area], u=Math.max(0,age/fall), bend=cane?u*u:u;
+        const crop=cropSkins[kind], u=Math.max(0,age/fall), bend=cane?u*u:u;
         if(rice)riceStalk(p,x,y,row,col,0,dir*bend*1.28,1-.33*u,1-u*u);
         else anchored(p,crop.ripe,x,y,crop.width*(1-u*(cane ? .12 : .34)),1-u*u,
             dir*bend*(grain?1.08:1.56),!!(col%2));
@@ -346,16 +334,16 @@ function scatter(p:Brush,area:number,row:number,col:number,x:number,y:number,age
 }
 
 function treeAttachment(area: number, row: number, col: number, age: number) {
-    const nut = harvestKinds[area] === 'nut', { crop } = fields[area];
+    const kind = harvestKinds[area], nut = kind === 'nut', crop = cropSkins[kind];
     const release = nut ? 0 : .085;
     const mix = variation(row, col), side = mix < 0 ? -1 : 1;
     const [width, h] = cropSizes[crop.ripe], scale = crop.width * (1 + mix * .052) / width;
-    const [cx, cy] = (nut ? nutClusters : cocoaPods)[(row + col) % 3];
-    const joint = nut ? 123 : 118, angle = crownAngle(nut, Math.min(age, release));
+    const [cx, cy] = (nut ? nutClusters : cocoaPods)[treeVariant(row,col)][(row + col) % 3];
+    const root = h * pivots[crop.ripe][1], angle = crownAngle(nut, Math.min(age, release));
     const a = Math.cos(angle), b = Math.sin(angle);
     return {
-        x: side * scale * ((cx - 80) * a - (cy - joint) * b),
-        y: scale * (joint + (cx - 80) * b + (cy - joint) * a - h * pivots[crop.ripe][1]),
+        x: side * scale * ((cx - width/2) * a - (cy - root) * b),
+        y: scale * ((cx - width/2) * b + (cy - root) * a),
         release,
     };
 }

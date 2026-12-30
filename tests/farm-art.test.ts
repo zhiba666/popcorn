@@ -3,21 +3,22 @@ import { deepEqual, equal, ok } from 'node:assert/strict';
 import { createHash } from 'node:crypto';
 import sharp from 'sharp';
 import { fields, layout, plantPosition } from '../cocos/assets/scripts/farm/FarmMap';
+import { machineFrames, mapPixels, mapTiles, millSize, plotFrames, renderArt } from '../cocos/assets/scripts/farm/FarmRenders';
 import { construction, loadingPrices, loadingValues, startingCash, workerPrices } from '../cocos/assets/scripts/farm/FarmGrowth';
 import { Farm, newWorker, cargoFlightSeconds, harvestKinds, loaderStation, officeStation, playerCapacity, plots, ringDepth, workerStations } from '../cocos/assets/scripts/farm/Farm';
 import type { FarmStation } from '../cocos/assets/scripts/farm/Farm';
-import { cropSizes, farmArt, pageOffsets, pivots, sceneSlots, terrain } from '../cocos/assets/scripts/farm/FarmData';
+import { cropSizes, farmArt, pivots } from '../cocos/assets/scripts/farm/FarmData';
 import { updateHandful, pickingPose } from '../cocos/assets/scripts/farm/FarmRaccoon';
 import { carryFruit, crops, drawTool, harvestEffects } from '../cocos/assets/scripts/farm/FarmHarvest';
-import { fallow } from '../cocos/assets/scripts/farm/FarmFallow';
-import { plotGround, pondDepth } from '../cocos/assets/scripts/farm/FarmValley';
+import { plotGround, pondDepth, revealPlot } from '../cocos/assets/scripts/farm/FarmValley';
+import { truck } from '../cocos/assets/scripts/farm/FarmTruck';
 import { machines, machineIcon } from '../cocos/assets/scripts/farm/FarmMachines';
 import { FarmMotion } from '../cocos/assets/scripts/farm/FarmMotion';
 import { FarmBirds } from '../cocos/assets/scripts/farm/FarmBirds';
 import { CrewMotion, drawWorker, staffPortrait } from '../cocos/assets/scripts/farm/FarmCrew';
 import { frameHeight } from '../cocos/assets/scripts/farm/FarmSprites';
 import type { Brush } from '../cocos/assets/scripts/farm/FarmSprites';
-import { defaultFarmScale, farmBrush, fieldArt, fieldFrame, stripId } from '../cocos/assets/scripts/farm/FarmFieldArt';
+import { defaultFarmScale, farmBrush, fieldArt, fieldFrame, fieldSkins, stripId } from '../cocos/assets/scripts/farm/FarmFieldArt';
 import { FarmScreen } from '../cocos/assets/scripts/farm/FarmScreen';
 import { farmArt as atlas } from '../cocos/assets/scripts/farm/FarmView';
 import type { Drawing } from '../cocos/assets/scripts/Decor';
@@ -26,29 +27,49 @@ import { goldRight, tabTop } from '../cocos/assets/scripts/ui/Navigation';
 import { W, H, Viewport, headerY, type SafeBounds } from '../cocos/assets/scripts/Viewport';
 import { resourcesArt, recorder } from './cocosDrawing';
 
+test('all four JPEG joins decode to the same pixels including the sampling margins', async () => {
+  const tiles = await Promise.all(mapTiles.map(async ({id}) => {
+    const tile = sharp('cocos/assets/farm-scene/' + atlas[id].page + '.jpg');
+    const {width, height, chromaSubsampling} = await tile.metadata();
+    deepEqual([width, height, chromaSubsampling], [1088, 1256, '4:4:4'], id);
+    return tile;
+  }));
+  for (const [a, b, dx, dy] of [[0,1,1072,0],[2,3,1072,0],[0,2,0,1240],[1,3,0,1240]]) {
+    const cut = (index: number, left: number, top: number) => tiles[index].clone()
+      .extract({left, top, width:1088 - dx, height:1256 - dy}).raw().toBuffer();
+    const [first, second] = await Promise.all([cut(a,dx,dy), cut(b,0,0)]);
+    ok(first.equals(second), mapTiles[a].id + ' / ' + mapTiles[b].id);
+  }
+});
+
 test('crop geometry and pivots need no old texture frames', () => {
   for (const id of [...Object.keys(cropSizes), 'rgBrush', 'rgSoil', 'rgTurf']) ok(!(id in farmArt), id);
   equal(Object.keys(cropSizes).filter(k => k.startsWith('row')).length, 8);
-  deepEqual(terrain.fields.map(({ name, plot, crop }) => [
-    name, plot.dx, plot.dy, plot.oddRowShiftX, crop.ripe, crop.cut, crop.width, crop.cutWidth, crop.cutOpacity,
+  deepEqual(fieldSkins.map(({ name, plot, crop }) => [
+    name, plot.width, plot.height, plot.cols, plot.rows, crop.width, crop.cutWidth, crop.cutOpacity,
   ]), [
-    ['玉米田', 50, 43, 11, 'rgCorn', 'rgStubble', 71, 32, 1],
-    ['奶牛牧场', 154, 75, 33.88, 'rgCow', 'rgCow', 111, 111, 1],
-    ['甘蔗田', 62, 32, 13.64, 'rgCane', 'rgStubble', 73, 37, 1],
-    ['草莓园', 67, 64, 14.74, 'rgBerry', 'rgBerryBare', 86, 78, 1],
-    ['坚果林', 151, 98, 33.22, 'rgHazel', 'rgHazelBare', 137, 137, 1],
-    ['小麦田', 54, 41, 11.88, 'rgWheat', 'rgStubble', 69, 33, 1],
-    ['可可园', 126, 135, 27.72, 'rgCocoa', 'rgCocoaBare', 138, 138, 1],
+    ['玉米田', 320, 300, 8, 6, 71, 32, 1],
+    ['奶牛牧场', 450, 308, 3, 4, 111, 111, 1],
+    ['甘蔗田', 256, 186, 4, 6, 73, 37, 1],
+    ['草莓园', 384, 268, 6, 4, 86, 78, 1],
+    ['水稻田', 320, 300, 8, 6, 71, 32, 1],
+    ['坚果林', 490, 362, 4, 3, 137, 137, 1],
+    ['小麦田', 246, 216, 4, 6, 69, 33, 1],
+    ['可可园', 540, 378, 4, 3, 138, 138, 1],
   ]);
   ok(!('rgSprout' in cropSizes));
   for (const id of ['rgSprout', 'rgBasket', 'rgApron', 'rgBrokenRail']) ok(!(id in pivots), id);
-  for (const { crop } of terrain.fields) {
+  for (const { area, plot, crop } of fieldSkins) {
+    equal(plot, fields[area].plot);
+    const first = plantPosition(area, 0), nextRow = plantPosition(area, plot.cols);
+    ok(Math.abs(nextRow.x - first.x - .22 * plot.width / plot.cols) < 1e-6);
+    ok(Math.abs(nextRow.y - first.y - plot.height / plot.rows) < 1e-6);
     ok(!('sprout' in crop || 'sproutWidth' in crop));
     for (const id of [crop.ripe, crop.cut]) {
       const [w, h] = cropSizes[id];
       ok(w > 0 && h > 0 && pivots[id], id);
       const [x, y] = pivots[id];
-      ok(x === .5 && y > .98 && y <= 1, id);
+      ok(x === .5 && y > .8 && y <= 1, id);
     }
   }
 });
@@ -56,14 +77,16 @@ test('crop geometry and pivots need no old texture frames', () => {
 test('the farm atlas keeps one copy of each station, tool and effect', async () => {
   for (const id of ['farm33', 'farm36', 'farm38', 'farm48', 'farm50', 'farm55', 'rgSign'])
     ok(!(id in farmArt), id);
-  for (const id of ['rgBarn', 'rgWindmill', 'rgRotor', 'raccoonPortrait', 'farmWood', 'areaMedal', 'upgradeClose'])
+  for (const id of ['compassArrow', 'rgBarn', 'rgWindmill', 'rgRotor', 'raccoonPortrait', 'farmWood', 'areaMedal', 'upgradeClose'])
     ok(!(id in atlas), id);
   for (const id of ['duckPond', 'duckling0', 'duckling1', 'duckling2', 'pondGlint'])
     ok(!(id in atlas) && !(id + 'Preview' in atlas), id);
-  for (const id of ['farm36', 'stationActive', 'fundMeter', 'workMeter', 'rgBasket', 'farm34', 'farm35', 'upgradeArrow'])
+  for (const id of ['farm36', 'stationActive', 'fundMeter', 'workMeter', 'farm34', 'farm35', 'upgradeArrow'])
     equal(atlas[id].page, 'farm-controls');
+  for (const id of ['rgBasket', 'farm48', 'cornSite', 'cornRaw', 'cropMill0', 'linenBag', 'produceStand'])
+    equal(atlas[id].page, 'corn-land');
   const sheet = await sharp('cocos/assets/farm/farm-controls.png').metadata();
-  deepEqual([sheet.width, sheet.height], [600, 1618]);
+  deepEqual([sheet.width, sheet.height], [832, 843]);
   for (let i = 0; i < 28; i++) equal(atlas['farmWorker' + i].page, 'bear-crew');
   for (const [row, start] of [16, 20, 24, 58, 62].entries()) for (let step = 0; step < 4; ++step) {
     const id = 'farm' + (start + step);
@@ -71,26 +94,20 @@ test('the farm atlas keeps one copy of each station, tool and effect', async () 
     deepEqual(atlas[id].rect, [4 + step * 200, 4 + row * 200, 192, 192], id);
     ok(!(id in farmArt));
   }
-  for (const id of ['farm48', 'farm50', 'farm55']) equal(atlas[id].page, 'ingredients');
+  for (const id of ['farm50', 'farm55']) equal(atlas[id].page, 'farm-controls');
 });
 
-test('joined sheets preserve local crop rectangles and keep the HUD clear of the truck', () => {
+test('the farm HUD and controls have distinct, non-overlapping rectangles', () => {
   const pages = {
-    cornSprout0: 'upgrade-panel', riceSprout0: 'rice-land', cowBody: 'field-harvest',
-    truckBody: 'farm-controls', farm32: 'farm-controls', farm37: 'farm-controls',
+    cornSprout0: 'corn-stalks', riceSprout0: 'field-harvest', cowBody: 'field-harvest',
+    truckBody: 'stead', farm32: 'farm-controls', farm37: 'farm-controls',
   };
   for (const [id, page] of Object.entries(pages)) equal(atlas[id].page, page, id);
-  for (const [id, frame] of Object.entries(fieldArt)) {
-    const offset = pageOffsets[frame.page];
-    if (!offset) continue;
-    const [page, left, top] = offset, [x, y, w, h] = frame.rect;
-    equal(atlas[id].page, page, id);
-    deepEqual(atlas[id].rect, [x + left, y + top, w, h], id);
-  }
-  for (const id of ['fullPack', 'farmToast', 'farm32', 'farm37', 'farm44', 'farm49']) {
+  for (const [id, slot] of Object.entries(atlas)) {
+    if (slot.page !== 'farm-controls' && slot.page !== 'farm-hud') continue;
     const [x, y, w, h] = atlas[id].rect;
     for (const [name, frame] of Object.entries(atlas)) {
-      if (name === id || frame.page !== 'farm-controls') continue;
+      if (name === id || frame.page !== slot.page) continue;
       const [u, v, a, b] = frame.rect;
       ok(x + w <= u || y + h <= v || u + a <= x || v + b <= y, id + ' overlaps ' + name);
     }
@@ -118,8 +135,7 @@ function checkPackedPixels(data: Buffer, width: number, ids: string[], left = 0,
 }
 
 test('the farm HUD packs the full basket above the leather tray with clear gutters', async () => {
-  const [page, left, top] = pageOffsets['farm-hud'];
-  deepEqual([page, left, top], ['farm-controls', 480, 1194]);
+  const page = 'farm-hud', left = 0, top = 0;
   equal(atlas.fullPack.page, page);
   deepEqual(atlas.fullPack.rect, [left + 4, top + 4, 112, 116]);
   equal(atlas.farmToast.page, page);
@@ -131,34 +147,34 @@ test('the farm HUD packs the full basket above the leather tray with clear gutte
     '6d56f66b1204971cc8f7e9a5c959eb460f05c011190ad02639193aa566a3cf19');
 });
 
-test('the garden atlas preserves all six sprites, their visible pixels and clear gutters', async () => {
-  ok(!('rgBasket' in farmArt));
-  const packed = sharp('cocos/assets/farm/ring-garden.png');
-  const { width, height } = await packed.metadata();
-  deepEqual([width, height], [736, 244]);
-  const ids = Object.keys(atlas).filter(id => atlas[id].page === 'ring-garden').sort();
-  deepEqual(Object.fromEntries(ids.map(id => [id, atlas[id].rect])), {
-    rgBush: [572, 4, 160, 111],
-    rgFlowers: [404, 4, 160, 126],
-    rgRail: [236, 4, 160, 90],
-    rgStone: [236, 102, 160, 93],
-    rgTree: [4, 4, 224, 220],
-    rgWhiteRail: [404, 138, 160, 90],
-  });
-  const data = await packed.ensureAlpha().raw().toBuffer();
-  equal(checkPackedPixels(data, width, ids),
-    '02ca96592def728cda56b8a0fbb41a82b279cc4c0657e19b155429f6373ed84f');
+test('rendered fields, workers and dock have clear gutters and complete frames', async () => {
+  for (const [bundle, page] of [
+    ['farm-extra','district-land'], ['farm-work','bear-crew'], ['farm','stead'],
+    ['farm-scene','fallow'], ['farm','scene-preview'], ['farm','corn-land'],
+    ['farm-extra','production-line'], ['farm-work','mill-preview'],
+    ['farm','farm-controls'], ['farm','farm-hud'],
+  ]) {
+    const ids = Object.keys(atlas).filter(id => atlas[id].page === page);
+    const {data, info} = await sharp('cocos/assets/' + bundle + '/' + page + '.png')
+      .ensureAlpha().raw().toBuffer({resolveWithObject:true});
+    ok(ids.length > 0);
+    checkPackedPixels(data, info.width, ids);
+  }
+  for (const kind of harvestKinds) {
+    const {width, height, rails} = plotFrames[kind];
+    deepEqual(atlas[kind+'Bed'].rect.slice(2), [width,height]);
+    deepEqual(atlas[kind+'Locked'].rect.slice(2), [width,height]);
+    rails.forEach(([x,y,w,h], i) => {
+      ok(x+w <= width && y+h <= height, kind);
+      deepEqual(atlas[kind+(i?'RailR':'RailL')].rect.slice(2), [w,h]);
+    });
+  }
 });
 
-test('the compact map keeps both broken rail finishes and both resolutions of the rice ripple', async () => {
+test('the compact map retains the original water ripple and both landscape resolutions', async () => {
   const frames = (page: string) => Object.keys(atlas).filter(id => atlas[id].page === page);
-  deepEqual(frames('ring-houses'), ['rgBrokenRail', 'rgBrokenWhiteRail']);
-  deepEqual(frames('duck-pond'), ['pondRipple']);
   for (const [id, sheet, rect, hash] of [
-    ['rgBrokenRail', 'farm/ring-houses', [4, 4, 308, 96], '7dbc32d48e3d0a4c73f296d2a0f72ce5d366491d939e85b3f18894d85774ce54'],
-    ['rgBrokenWhiteRail', 'farm/ring-houses', [4, 108, 308, 96], '3c94871c0925d3641cdf9fee3a36ddcc6b651f33f6124316355f0c22e6b56af1'],
-    ['pondRipple', 'farm-scene/duck-pond', [4, 4, 378, 134], 'd5c34d5cc114bd4cdb2d1f48ad43a7706016c0f7a5ed1f2d342659e5c09b403b'],
-    ['pondRipplePreview', 'farm/scene-preview', [1121, 1, 95, 34], 'af1162378d3c6b28d46d2cfdf0f0591a00783be01afc24ba31bd70e86ab0d121'],
+    ['pondRipple', 'farm/farm-hud', [124, 4, 378, 134], 'd5c34d5cc114bd4cdb2d1f48ad43a7706016c0f7a5ed1f2d342659e5c09b403b'],
   ] as const) {
     const [left, top, width, height] = rect;
     equal(atlas[id].page, sheet.split('/')[1]);
@@ -167,11 +183,19 @@ test('the compact map keeps both broken rail finishes and both resolutions of th
       .extract({left, top, width, height}).ensureAlpha().raw().toBuffer();
     equal(checkPackedPixels(data, width, [id], left, top), hash, id);
   }
-  deepEqual(frames('ring-land'), ['rgLand']);
-  deepEqual(frames('ring-ground'), ['rgApron']);
-  deepEqual(atlas.rgLand.rect, [0, 0, 530, 530]);
-  deepEqual(atlas.rgApron.rect, [4, 4, 392, 392]);
-  deepEqual(atlas.cornApron.rect.slice(2), [368, 368]);
+  deepEqual(frames('ring-land'), ['rgLandPreview']);
+  for (const page of ['farm-land','ring-ground','ring-houses','ring-garden']) deepEqual(frames(page), []);
+  deepEqual(mapPixels, {width:2160, height:2496});
+  deepEqual(mapTiles.map(t => t.id), ['rgLandNW','rgLandNE','rgLandSW','rgLandSE']);
+  for (const [i, {id, left, top}] of mapTiles.entries()) {
+    const col = i % 2, row = Math.floor(i / 2);
+    deepEqual(frames('farm-land-' + id.slice(-2).toLowerCase()), [id]);
+    deepEqual([left, top], [1076 * col, 1244 * row]);
+    deepEqual(atlas[id].rect, [4 * col, 4 * row, 1084, 1252]);
+  }
+  deepEqual(atlas.rgLandPreview.rect, [0, 0, 884, 1024]);
+  for (const id of ['rgApron','rgRail','rgWhiteRail','rgBrokenRail','fallowLock']) ok(!(id in atlas));
+  for (const id of ['cornApron','harvestPlaza','loadingDeck','valleyHills','farmTrack']) ok(!(id in atlas));
   for (const id of ['farm28', 'farm29', 'rgDirt', 'rgRailFront'])
     ok(!(id in atlas), id);
 });
@@ -242,7 +266,7 @@ async function start(height = H, menu?: SafeBounds | null) {
     ok(target, label);
     tap(...target);
   };
-  return { host, screen, draw, stand, tap, tapLabel, row: v.menuRow };
+  return { host, screen, draw, stand, tap, tapLabel, row: v.menuRow, extra: v.extra };
 }
 
 test('wading hides the boots, clears dust and puts a ripple on the waterline without slowing the player', async () => {
@@ -321,7 +345,7 @@ test('cargo stacks track the current capacity, with processed sacks distinct fro
     for (const [n, layers] of [[1,1], [farm.capacity / 2,3], [farm.capacity,6]]) {
       farm.bags[0] = n;
       const raw = render();
-      equal(raw('farmCrop0') - empty('farmCrop0'), layers);
+      equal(raw('cornRaw') - empty('cornRaw'), layers);
       equal(raw('linenBag'), empty('linenBag'));
       farm.bags[0] = 0;
       farm.goods[0] = n;
@@ -367,7 +391,7 @@ test('worker strides advance evenly between simulation beats and carry the baske
 });
 
 test('crowded intakes keep the crew, ingredient count and landing point distinct on both sides of the aisle', () => {
-  for (const area of [0, 4]) {
+  for (const [area, kind] of harvestKinds.entries()) {
     const f = new Farm(), field = f.fields[area], crew = new CrewMotion();
     const { intake, mill } = layout.fields[area];
     field.open = field.line.mill = true;
@@ -389,7 +413,9 @@ test('crowded intakes keep the crew, ingredient count and landing point distinct
       for (const w of field.workers) {
         const a = crew.get(w)!;
         drawWorker(brush, w, area, a.x, a.y, .08, 0, false, 8, a);
-        deepEqual(landing, [mill.x, mill.y - 82]);
+        const [u,v] = machineFrames[kind].inlet;
+        ok(Math.abs(landing[0] - (mill.x + (u-150)*.88)) < .001,kind);
+        ok(Math.abs(landing[1] - (mill.y + (v-150)*.88)) < .001,kind);
         deepEqual({ x: w.x, y: w.y }, origin);
       }
     }
@@ -437,11 +463,9 @@ test('crop gutters stay clear and fallow artwork is available before the scene f
   const alpha = async (sheet: string, left: number, top: number, width: number, height: number) =>
     (await sharp('cocos/assets/' + sheet + '.png').extract({left, top, width, height})
       .extractChannel('alpha').raw().toBuffer()).some(Boolean);
-  const [corn, x, y] = pageOffsets['corn-stalks'];
-  // The retired joystick tile is now three distinct harvest effects.
-  const fx = await sharp('cocos/assets/farm/farm-controls.png')
-    .extract({left:404, top:204, width:192, height:192}).ensureAlpha().raw().toBuffer();
-  checkPackedPixels(fx, 192, ['dewDrop', 'pondSplash', 'soilDust'], 404, 204);
+  const corn = atlas.cornSprout0.page;
+  for (const id of ['dewDrop', 'pondSplash', 'soilDust'])
+    ok(await alpha('farm/farm-controls', ...atlas[id].rect), id);
   ok(!await alpha('farm-work/upgrade-panel', 854, 486, 160, 160));
   ok(await alpha('farm-work/upgrade-panel', ...atlas.skillTimer.rect));
   // Eight distinct mill housings, each with its own matching foreground lip.
@@ -449,26 +473,41 @@ test('crop gutters stay clear and fallow artwork is available before the scene f
   for (let i = 0; i < 8; ++i) {
     const [x, y, width, height] = atlas['cropMill' + i].rect;
     const [u, v, w, h] = atlas['hopperRim' + i].rect;
-    ok(x < u && y < v && x + width > u + w && y + height > v + h);
-    ok(await alpha('farm/production-line', u, v, w, h));
-    ok(!await alpha('farm/production-line', x - 4, y, 4, height));
-    ok(!await alpha('farm/production-line', x, y - 4, width, 4));
-    const bytes = await sharp('cocos/assets/farm/production-line.png')
+    const sheet = (i ? 'farm-extra/' : 'farm/') + atlas['cropMill' + i].page;
+    equal(atlas['hopperRim' + i].page, atlas['cropMill' + i].page);
+    const kind = harvestKinds[i];
+    deepEqual([width, height, w, h], [millSize, millSize, ...machineFrames[kind].rim.slice(2)]);
+    ok(y + height <= v || v + h <= y || x + width <= u || u + w <= x);
+    equal(atlas[kind+'Site'].page, atlas['cropMill' + i].page);
+    ok(await alpha(sheet, ...atlas[kind+'Site'].rect));
+    equal(atlas[kind+'Raw'].page, 'corn-land');
+    ok(await alpha('farm/corn-land', ...atlas[kind+'Raw'].rect));
+    if (i) {
+      for (const id of [kind+'Site', 'cropMill'+i, 'hopperRim'+i]) {
+        const preview = atlas[id+'Preview'];
+        equal(preview.page, 'mill-preview', id);
+        deepEqual(preview.rect.slice(2), atlas[id].rect.slice(2).map(n => Math.round(n * .46)), id);
+        ok(await alpha('farm-work/mill-preview', ...preview.rect), id);
+      }
+    }
+    ok(await alpha(sheet, u, v, w, h));
+    ok(!await alpha(sheet, x - 4, y, 4, height));
+    ok(!await alpha(sheet, x, y - 4, width, 4));
+    const bytes = await sharp('cocos/assets/' + sheet + '.png')
       .extract({left: x, top: y, width, height}).raw().toBuffer();
     bodies.add(createHash('sha256').update(bytes).digest('hex'));
   }
   equal(bodies.size, 8);
-  ok(await alpha('farm/production-line', ...atlas.linenBag.rect));
-  ok(!await alpha('farm/scene-preview', 1120, 35, 100, 457));
-  ok(!await alpha('farm-work/' + corn, x + 316, y + 606, 40, 75));
-  ok(!await alpha('farm-extra/field-harvest', 514, 1054, 244, 105));
-  const [rice, rx, ry] = pageOffsets['rice-stalks'];
-  ok(!await alpha('farm-extra/' + rice, rx + 214, ry + 450, 192, 90));
-  ok(!await alpha('farm-extra/' + rice, rx, ry + 540, 412, 196));
-  const [left] = sceneSlots.fallow;
-  ok(!await alpha('farm-scene/fallow', 0, 768, 704, 32));
-  ok(!await alpha('farm/scene-preview', left, 192, 176, 8));
-  for (const id of ['fallowLock', 'fallowMeadow', 'fallowStraw', 'fallowMarsh']) {
+  ok(await alpha('farm/corn-land', ...atlas.linenBag.rect));
+  ok(!await alpha('farm-work/' + corn, 312, 640, 96, 84));
+  for (const [id, {page,rect:[x,y,w,h]}] of Object.entries(renderArt)) {
+    if (page !== 'field-harvest') continue;
+    ok(!await alpha('farm-extra/' + page, x-4, y, 4, h),id);
+    ok(!await alpha('farm-extra/' + page, x, y-4, w, 4),id);
+  }
+  for (const kind of harvestKinds.slice(1)) {
+    const id = kind+'Locked';
+    deepEqual(atlas[id+'Preview'].rect.slice(2), atlas[id].rect.slice(2).map(n => Math.round(n/2)));
     equal(atlas[id].page, 'fallow');
     equal(atlas[id + 'Preview'].page, 'scene-preview');
     ok(await alpha('farm-scene/fallow', ...atlas[id].rect), id);
@@ -488,7 +527,7 @@ test('corn and rice strips place all four stalks on their actual planting roots'
       text() {}, box() {}, art() {},
       image(id, x, y, w, h) {
         ok(id.startsWith(prefix), id);
-        equal(atlas[id].page, area === 0 ? 'upgrade-panel' : 'rice-land');
+        equal(atlas[id].page, area === 0 ? 'corn-stalks' : 'field-harvest');
         for (let j = 0; j < 4; j++) {
           const root = field.plants[count++];
           ok(Math.abs(x - w / 2 + (j + .5) * w / 4 - root.x) < 1e-6);
@@ -524,12 +563,15 @@ test('each mill has a stocked display on its right and an independent raw input 
       deepEqual(line.snapshot(), before);
     };
     draw();
-    ok(images.get('cropMill' + i)![0].alpha < 1);
+    const site = harvestKinds[i]+'Site';
+    equal(images.get(site)![0].alpha, 1);
+    ok(!images.has('cropMill'+i));
     ok(!images.has('produceStand'));
     ok(labels.includes('加工机') && !images.has('boxPress') && !images.has('conveyor'));
     line.mill = true;
     draw();
     equal(images.get('cropMill' + i)![0].alpha, 1);
+    ok(!images.has(site));
     ok(shelf.x - shelf.w / 2 > mill.x + mill.w / 2 && shelf.y === mill.y);
     equal(images.get('produceStand')!.length, 1);
     const stand = images.get('produceStand')![0];
@@ -570,7 +612,34 @@ test('each mill has a stocked display on its right and an independent raw input 
     ok(!images.has('conveyor') && !images.has('boxPress') && !images.has('carton'));
     images.clear();
     machineIcon(p, i, 'mill', 50, 50, 100);
-    ok(images.has('cropMill' + i) && images.has('farmCrop' + i));
+    ok(images.has('cropMill' + i + (i ? 'Preview' : '')));
+    ok(!images.has('farmCrop' + i), 'the rendered badge must not be stamped twice');
+  }
+});
+
+test('every hopper masks its moving stock at the housing anchor through vibration', () => {
+  for (const [area, kind] of harvestKinds.entries()) {
+    const field = new Game().farm.fields[area];
+    field.open = field.line.mill = true;
+    field.line.input = 12;
+    const {mill} = layout.fields[area];
+    const [rimX,rimY,rimW,rimH] = machineFrames[kind].rim;
+    for (const dt of [.08, .10, .12]) {
+      field.line.advance(dt);
+      const seen: {id:string,x:number,y:number,w:number,h:number}[] = [];
+      const p = farmBrush({
+        image(id,x,y,w,h) { seen.push({id,x,y,w,h}); }, art() {}, text() {}, box() {},
+      }, {ox:375-mill.x, oy:500-mill.y, scale:1, height:H, bleed:0});
+      machines(p,field,area,375-mill.x,500-mill.y,dt);
+      const ids = seen.map(s => s.id), body = seen[ids.indexOf('cropMill'+area)];
+      const lip = seen[ids.indexOf('hopperRim'+area)], raw = ids.indexOf(kind+'Raw');
+      ok(body && lip && ids.indexOf(body.id) < raw && raw < ids.indexOf(lip.id),kind);
+      const size = body.w / millSize;
+      ok(Math.abs(lip.x - lip.w/2 - (body.x - body.w/2 + rimX * size)) < .001);
+      ok(Math.abs(lip.y - lip.h/2 - (body.y - body.h/2 + rimY * size)) < .001);
+      ok(Math.abs(lip.w - rimW*size) < .001 && Math.abs(lip.h - rimH*size) < .001);
+      ok(!ids.includes(kind+'Site') && !ids.includes(kind+'Locked'));
+    }
   }
 });
 
@@ -705,7 +774,7 @@ test('both rows of mills fit the open upgrade view even at the edge of the inter
       const scale = actor.w / 84;
       ok(scale > defaultFarmScale && scale <= 1.321, where);
       ok(mill.x + (216 + 81) * scale < W, where);
-      const entry = mill.y + ((area < 4 ? -145 : 145) - 13) * scale;
+      const entry = mill.y + (area < 4 ? -145 : 145) * scale;
       ok(entry >= 97 + 32 * scale && entry + 32 * scale <= bottom, where);
     }
   }
@@ -933,7 +1002,7 @@ test('nearby workers stay behind the player and a full basket has no upgrade sig
       frames.push(id);
       if (id === 'stationActive') ringY = y;
       if (id === 'signTeal' && Math.abs(y - ringY) < 1 && x > W / 2) labelLeft = Math.min(labelLeft, x - w / 2);
-      if (id === 'farmCrop0' && Math.abs(y - ringY) < 100 && Math.abs(x - W / 2) < 55) {
+      if (id === 'cornRaw' && Math.abs(y - ringY) < 100 && Math.abs(x - W / 2) < 55) {
         ++layers;
         stackRight = Math.max(stackRight, x + w / 2);
       }
@@ -1063,8 +1132,8 @@ test('a fresh farm needs separate mill construction and free corn reclamation be
   ok(farm.fields.every(f => !f.open && !f.line.mill && !f.canUnlock()));
   ok(corn.canBuild() && !dairy.canBuild());
   const first = draw();
-  ok(first.images.has('cropMill0') && first.images.has('fallowLock') && first.images.has('fallowStraw'));
-  ok(!first.images.has('cornBed') && !first.images.has('cornRack'));
+  ok(first.images.has('cornSite') && first.images.has('cornLocked'));
+  ok(!first.images.has('cornBed') && !first.images.has('cornRailL'));
   ok(first.labels.includes('加工机') && first.labels.includes('20'));
   ok(!first.labels.some(label => /开放|免费|工人|个人提升/.test(label)));
   stand('unlock');
@@ -1084,6 +1153,7 @@ test('a fresh farm needs separate mill construction and free corn reclamation be
   deepEqual(farm.options(machine), []);
   const built = draw();
   ok(built.labels.includes('开放') && built.labels.includes('免费'));
+  ok(built.images.has('cropMill0') && built.images.has('cornLocked') && !built.images.has('cornSite'));
   ok(!built.images.has('cornBed') && !built.labels.some(label => label.startsWith('工人')));
   stand('unlock');
   await screen.enter();
@@ -1098,13 +1168,15 @@ test('a fresh farm needs separate mill construction and free corn reclamation be
   ok(opening.images.has('cornBed') && opening.images.has('farm44'));
   screen.tick(1);
   const reclaimed = draw();
-  ok(reclaimed.images.has('cornBed') && !reclaimed.images.has('fallowStraw'));
+  ok(reclaimed.images.has('cornBed') && !reclaimed.images.has('cornLocked'));
+  ok(reclaimed.images.has('cornRailL') && reclaimed.images.has('cornRailR'));
   ok([...reclaimed.images.keys()].some(id => id.startsWith('row0ripe')));
   ok(!reclaimed.labels.includes('免费'));
   stand('office');
   await screen.enter();
   const next = draw();
-  ok(next.images.has('stationActive') && farm.station === officeStation);
+  ok(next.images.has('stationActive'));
+  equal(farm.station, officeStation);
   ok(next.labels.includes('员工管理间') && officeStation.y > layout.dispatch.y);
   ok(!next.images.has('stationBasket'));
   ok(!next.labels.some(label => /传送带|装箱机|个人提升/.test(label)));
@@ -1324,19 +1396,17 @@ test('built mill rings only prompt for affordable upgrades, including unlocked g
   equal(mark('millMaster'), undefined);
 });
 
-test('every ingredient shares its icon with the matching field pickups', () => {
+test('the compact inventory row follows the same eight-area order as field pickups', () => {
   deepEqual(harvestKinds, ['corn', 'milk', 'cane', 'berry', 'rice', 'nut', 'wheat', 'cocoa']);
   const icons = new Set<string>();
   for (const [i, kind] of harvestKinds.entries()) {
     const icon = fieldArt['farmCrop' + i];
-    equal(icon.page, 'ingredients');
+    equal(icon.page, 'farm-controls', kind);
+    deepEqual(icon.rect, [4 + 104 * i, 743, 96, 96], kind);
     icons.add(JSON.stringify(icon));
   }
   equal(icons.size, harvestKinds.length);
-  deepEqual(fieldArt.farmCrop5.rect, [576, 0, 192, 192]);
-  deepEqual(fieldArt.farmCrop6.rect, [0, 192, 192, 192]);
-  deepEqual(fieldArt.farmCrop7.rect, [192, 192, 192, 192]);
-  for (const id of ['farm48', 'farm50', 'farm55', 'caneChip']) equal(fieldArt[id].page, 'ingredients');
+  for (const id of ['farm50', 'farm55', 'caneChip']) equal(fieldArt[id].page, 'farm-controls');
 });
 
 test('mixed crop strips never cross a path or borrow a plant from the next row', () => {
@@ -1356,7 +1426,7 @@ test('mixed crop strips never cross a path or borrow a plant from the next row',
           ok(count % plot.cols + width <= plot.cols, id);
           const ripe = id.startsWith(area === 4 ? 'riceRipe' : stripId(area, true));
           // Individual stalks can sway, but the pivot at the root must stay put.
-          const crop = fields[area].crop;
+          const crop = fieldSkins[area].crop;
           const offset = width === 4 || area === 4 ? h / 2 : (pivots[ripe ? crop.ripe : crop.cut][1] - .5) * h;
           const mid = x - Math.sin(angle) * offset, base = y + Math.cos(angle) * offset;
           for (let j = 0; j < width; ++j) {
@@ -1380,14 +1450,14 @@ test('the paddy is a continuous bed with animated water across the former crossi
   Object.assign(farm.player, { x, y });
   await screen.enter();
   const before = draw().images;
-  ok(before.has('fallowMarsh') && !before.has('riceBoardwalk'));
+  ok(before.has('riceLocked') && !before.has('riceBoardwalk'));
   openPlots(farm, farm.fields.length);
   await screen.enter();
   const after = draw().images, bed = after.get('riceBed')!;
-  ok(!after.has('fallowMarsh') && !after.has('riceBoardwalk'));
+  ok(!after.has('riceLocked') && !after.has('riceBoardwalk'));
   ok(bed.w >= width * defaultFarmScale && bed.h >= height * defaultFarmScale);
   equal(bed.x, after.get('farm16')!.x);
-  equal(bed.y, after.get('farm16')!.y + 38.5 * defaultFarmScale);
+  ok(Math.abs(bed.y - after.get('farm16')!.y - (38.5 + plotFrames.rice.height/2 - plotFrames.rice.y) * defaultFarmScale) < .001);
   screen.tick(.4);
   const current = draw().images;
   deepEqual(current.get('riceBed'), bed);
@@ -1441,12 +1511,26 @@ test('rice sprouts, ripens and is reaped into its own basket icon', () => {
   ok(!sprites.has('farmCrop6'));
 });
 
+test('resizing different cut stems to the same width preserves their planting grid and strip', () => {
+  for (const area of [0, 2, 6]) {
+    const { crop, plot } = fieldSkins[area];
+    const { x, y } = plantPosition(area, 0);
+    const width = 32, height = frameHeight(crop.cut, width);
+    const frame = fieldFrame(crop.cut, x, y - (pivots[crop.cut][1] - .5) * height, width, height);
+    equal(frame?.id, stripId(area, false) + '0-0');
+    equal(frame?.w, width * plot.dx / crop.cutWidth);
+  }
+});
+
 test('all crop strips, individual plants and cut stems match across the entire field', () => {
-  for (const { area, plot, crop } of fields) {
-    if (harvestKinds[area] === 'rice') continue;
-    if (plot.dx > 100) { equal(fieldArt.rgTurf.page, 'district-land'); continue; }
+  for (const { area, plot, crop } of fieldSkins) {
     const kind = harvestKinds[area];
-    ok(kind === 'corn' ? atlas.cornBed : fieldArt[kind + 'Soil']);
+    if (kind === 'rice') continue;
+    if (kind === 'milk' || kind === 'nut' || kind === 'cocoa') {
+      equal(atlas[kind + 'Bed'].page, 'district-land');
+      continue;
+    }
+    ok(atlas[kind + 'Bed']);
     for (const ripe of [true, false]) {
       const strip = stripId(area, ripe);
       const [w, h] = cropSizes[strip];
@@ -1520,10 +1604,10 @@ test('milking draws two whole frames with the head pinned to the neck in either 
         equal(flip, body.flip);
         directions.add(flip);
         const side = flip ? -1 : 1, c = Math.cos(angle), s = Math.sin(angle);
-        const dx = (x - body.x) / body.scale - 23 * side;
-        const dy = (y - body.y) / body.scale + 4.5;
-        ok(Math.abs(dx * c + dy * s - side * 9) < 1e-8);
-        ok(Math.abs(dy * c - dx * s + 14) < 1e-8);
+        const dx = (x - body.x) / body.scale + 10 * side;
+        const dy = (y - body.y) / body.scale - .5;
+        ok(Math.abs(dx * c + dy * s + side * 11) < 1e-8);
+        ok(Math.abs(dy * c - dx * s + 8.5) < 1e-8);
         equal(angle !== 0, age !== 0);
         heads++;
         body = undefined;
@@ -1549,7 +1633,7 @@ test('resting cows stay solid, stand up before refill and keep their feet plante
       image(id, x, y, w, h, alpha = 1) {
         if (id === 'farmCrop' + area) bottles++;
         if (['cowKneel', 'cowSit', 'cowNap', 'cowNibble'].includes(id))
-          animals.push({ id, bottom: y + .49 * h, visibility: alpha });
+          animals.push({ id, bottom: y + (pivots[id][1] - .5) * h, visibility: alpha });
       },
     };
     crops(farmBrush(p), f, f.fields[area], area, 0, 0, 0, layout.height, layout.width);
@@ -1576,15 +1660,17 @@ test('resting cows stay solid, stand up before refill and keep their feet plante
 
 test('orchard crowns use the same trees after harvest', () => {
   for (const kind of ['nut', 'cocoa'] as const) {
-    const { area, plot, crop } = fields[harvestKinds.indexOf(kind)];
+    const { area, plot, crop } = fieldSkins[harvestKinds.indexOf(kind)];
     for (let row = 0; row < plot.rows; row++) for (let col = 0; col < plot.cols; col++) {
       const { x, y } = plantPosition(area, row * plot.cols + col);
       const h = frameHeight(crop.ripe, crop.width);
       const ripe = fieldFrame(crop.ripe, x, y - h / 2, crop.width, h, 0, false)!;
       const bareH = frameHeight(crop.cut, crop.cutWidth);
       const bare = fieldFrame(crop.cut, x, y - bareH / 2, crop.cutWidth, bareH, 0, false)!;
-      equal(fieldArt[ripe.id].page, 'grove-dairy');
-      equal(fieldArt[bare.id].rect[0] - fieldArt[ripe.id].rect[0], 168);
+      equal(fieldArt[ripe.id].page, 'field-harvest');
+      equal(bare.id, ripe.id.replace(/(\d)$/, 'Bare$1'));
+      deepEqual(fieldArt[bare.id].rect.slice(2), [200,220]);
+      deepEqual(fieldArt[ripe.id].rect.slice(2), [200,220]);
     }
   }
 });
@@ -1782,18 +1868,19 @@ test('the bag HUD counts raw and processed goods, but feeding a mill never credi
   equal(f.fields[0].line.input + f.fields[0].line.output, 7);
 });
 
-test('working landmarks and planting surfaces replace only their own fallow plots', async () => {
+test('each planting surface replaces only its own fallow plot without a duplicate stall', async () => {
   const {host, screen, draw} = await start();
   const farm = host.game.farm;
   const props = ['cornRack', 'dairyTrough', 'caneSpout', 'berryStand', 'riceRack', 'nutBasket', 'wheatCart', 'cocoaTable'];
-  const surfaces = ['cornBed', 'rgTurf', 'caneSoil', 'berrySoil', 'riceBed', 'nutTurf', 'wheatSoil', 'cocoaTurf'];
-  for (const [i, field] of farm.fields.entries()) {
-    field.open = field.line.mill = true;
+  const surfaces = harvestKinds.map(kind => kind+'Bed');
+  for (let i = -1; i < farm.fields.length; i++) {
+    if (i >= 0) farm.fields[i].open = farm.fields[i].line.mill = true;
     for (const [j, {plot}] of farm.fields.entries()) {
       Object.assign(farm.player, { x: plot.x, y: plot.y });
       screen.view.relocate(farm);
       const {images} = draw();
-      equal(images.has(props[j]), j <= i, props[j]);
+      ok(!images.has(props[j]), props[j]);
+      equal(images.has(harvestKinds[j]+'Locked'), j > i);
       equal(images.has(surfaces[j]), j <= i, surfaces[j]);
     }
   }
@@ -1807,13 +1894,16 @@ test('each gate leaves the rail open on the path to its mill, with no local hiri
     ok(!field.stations.some(s => s.action === 'worker'));
     let rails = 0;
     const check = (id: string, x: number, y: number, width: number) => {
-      if ((id !== 'rgRail' && id !== 'rgWhiteRail') || Math.abs(y - edge.y) > 70) return;
+      if (!id.startsWith(field.plot.kind+'Rail')) return;
       rails++;
-      ok(Math.abs(x - intake.x) - width / 2 >= 50, field.plot.name);
+      if (area < 4) {
+        ok(Math.abs(y - edge.y) <= 70, field.plot.name);
+        ok(Math.abs(x - intake.x) - width / 2 >= 50, field.plot.name);
+      } else ok(y > edge.y + field.plot.height, field.plot.name);
     };
     const p: Brush = {art() {}, image: check, text() {}, box() {}};
-    plotGround(p, field, area, 0, 0, check, 0);
-    ok(rails > 0);
+    plotGround(p, field, 0, 0, check, 0);
+    equal(rails, area < 4 ? 2 : 1);
   }
 });
 
@@ -1827,37 +1917,69 @@ test('rice harvest ripples keep their position when the detailed scene loads', a
   farm.rewards.push({ area, x, y, age: .1, angle: 0 });
   screen.sceneReady = false;
   const before = draw().images;
-  ok(before.has('pondRipplePreview') && !before.has('pondRipple'));
+  ok(before.has('pondRipple') && !before.has('pondRipplePreview'));
   screen.sceneReady = true;
   const after = draw().images;
   ok(after.has('pondRipple') && !after.has('pondRipplePreview'));
-  deepEqual(after.get('pondRipple'), before.get('pondRipplePreview'));
+  deepEqual(after.get('pondRipple'), before.get('pondRipple'));
 });
 
-test('locked plots have individual landmarks, a single active gate and clear corn and rice crossings', () => {
+test('locked plots have individual landmarks aligned to their planting grids and a single active gate', () => {
   const farm = new Game().farm;
-  const types = ['Rake', 'Trough', 'Flume', 'Basket', 'Pond', 'Stump', 'Rake', 'Crate'];
-  for (const [i, type] of types.entries()) {
+  for (const [i, kind] of harvestKinds.entries()) {
     const field = farm.fields[i], seen: string[] = [];
     const p: Brush = {
       art() {}, text() {}, box() {},
-      image(id, x, _y, w, h, _alpha, angle) {
+      image(id, x, y, w, h) {
         ok(atlas[id] ?? resourcesArt[id], id);
         seen.push(id);
-        const {gap, x: middle} = field.plot;
-        if (gap) ok(Math.abs(x - middle) >= (gap + (angle === Math.PI / 2 ? h : w)) / 2, id);
+        if (id === kind + 'Locked') {
+          const anchor = plotFrames[kind];
+          equal(x - w / 2 + anchor.x, field.plot.x, id);
+          equal(y - h / 2 + anchor.y, field.plot.y, id);
+        }
       },
     };
     for (const built of [false, true]) {
       field.line.mill = built;
       seen.length = 0;
-      fallow(p, field, 0, 0);
-      ok(seen.includes('fallow' + type));
-      equal(seen.filter(id => id === 'fallowLock').length, 1);
+      plotGround(p, field, 0, 0, () => {}, 0);
+      equal(seen.filter(id => id === kind+'Locked').length, 1);
+      ok(!seen.includes('fallowLock') && !seen.includes(kind+'Bed'));
       equal(seen.includes('farm37'), built);
       equal(farm.fields.filter(f => f.canUnlock()).length, Number(built));
     }
     field.open = true;
+  }
+});
+
+test('reclamation starts at each gate and covers every row in both texture resolutions', () => {
+  for (const field of new Farm().fields) {
+    const {kind,x,y} = field.plot, id = kind+'Locked';
+    for (const preview of kind === 'corn' ? [false] : [true,false]) {
+      const key = preview ? id+'Preview' : id;
+      const [, , w, h] = atlas[key].rect;
+      let nextRow = 0;
+      const opacity: number[] = [];
+      const ox = 375-x, oy = 490-y;
+      const p = farmBrush({
+        box() {}, text() {}, art() {},
+        image(name, _x, _y, _w, _h, alpha=1, _angle, _flip, _slice, crop) {
+          if (!name.endsWith('Locked') && !name.endsWith('LockedPreview')) return;
+          equal(name,key);
+          ok(crop && crop[0] === 0 && crop[1] === nextRow && crop[2] === w && crop[3] > 0);
+          nextRow += crop[3];
+          opacity.push(alpha);
+        },
+      }, {scale:1,ox,oy,height:H,bleed:0,previews:preview ? new Set([id]) : undefined});
+      revealPlot(p,field,ox,oy,.2);
+      equal(opacity.length,8);
+      equal(nextRow,h);
+      if (field.gate.y < y) ok(opacity[0] < opacity[7],kind);
+      else ok(opacity[0] > opacity[7],kind);
+      revealPlot(p,field,ox,oy,.99);
+      equal(opacity.length,8);
+    }
   }
 });
 
@@ -1874,18 +1996,18 @@ test('reclamation fades after purchase and does not replay on load', async () =>
   screen.tick(.05);
   screen.tick(.12);
   const during = draw().images;
-  ok(during.has('fallowTrough') && during.has('rgCow') && during.has('farm44'));
-  ok(during.has('fallowOpen'));
+  ok(during.has('milkLocked') && during.has('rgCow') && during.has('farm44'));
+  ok(during.has('milkBed') && during.has('milkRailL'));
   const saved = host.game.save();
   screen.tick(1);
-  ok(!draw().images.has('fallowTrough'));
+  ok(!draw().images.has('milkLocked'));
   host.game = new Game(saved);
   ok(!host.game.loadFailed);
   await screen.enter();
   equal(draw().images.get('farm16')!.w, 84 * defaultFarmScale);
   screen.tick(.12);
   const loaded = draw().images;
-  ok(loaded.has('rgCow') && !loaded.has('fallowTrough') && !loaded.has('farm44'));
+  ok(loaded.has('rgCow') && !loaded.has('milkLocked') && !loaded.has('farm44'));
 });
 
 test('dairy is buildable immediately after opening corn, but remains fallow until its own gate is paid', async () => {
@@ -1999,7 +2121,7 @@ test('right-edge drags and keyboard movement work across fields and after an upg
       await screen.enter();
       const { images, labels } = draw();
       equal(images.get('farm16')!.w, 84 * defaultFarmScale);
-      ok(images.has('rgLand'));
+      ok(mapTiles.some(tile => images.has(tile.id)));
       deepEqual(images.get('farm34'), controls.get('farm34'));
       ok(!labels.includes(field.plot.name));
     }
@@ -2057,7 +2179,7 @@ test('walking eases the camera out over .30s and stopping eases it back over .36
       screen.tick(dt);
       const current = draw(), ratio = 1 - .06 * t * t * (3 - 2 * t);
       ok(Math.abs(sideWidth(current) / width - ratio) < 1e-6);
-      ok(Math.abs(current.images.get('rgLand')!.w / initial.images.get('rgLand')!.w - ratio) < 1e-6);
+      ok(Math.abs(current.images.get('rgLandNW')!.w / initial.images.get('rgLandNW')!.w - ratio) < 1e-6);
       for (const id of ['farm34', 'farm35', 'packLeather'])
         deepEqual(current.images.get(id), initial.images.get(id));
     };
@@ -2167,7 +2289,7 @@ test('off-screen stock is culled and a visible pile draws once without changing 
   screen.view.relocate(farm);
   const count = () => {
     let images = 0;
-    const brush: Brush = { image(id) { if (id === 'farmCrop0') images++; }, art() {}, box() {}, path() {}, text() {} };
+    const brush: Brush = { image(id) { if (id === 'cornRaw') images++; }, art() {}, box() {}, path() {}, text() {} };
     screen.render(brush as Drawing);
     return images;
   };
@@ -2226,26 +2348,72 @@ test('the truck, dock and eight mills render without legacy packing equipment', 
   ok(labels.includes('待发货 0') && labels.includes('发货区'));
   for (const [i, site] of layout.fields.entries()) {
     visit(site.pickup);
-    ok(seen.has('cropMill' + i) && seen.has('farmCrop' + i), String(i));
+    ok(seen.has('cropMill' + i), String(i));
+    ok(seen.has('produceStand'));
+    ok(!seen.has(harvestKinds[i]+'Site'));
     ok(!seen.has('boxPress') && !seen.has('conveyor'));
   }
 });
 
-test('scene previews line up with detailed sprites at the fallow pasture and shipping plaza', async () => {
-  const { host, screen, draw } = await start();
-  const farm = host.game.farm;
-  const pasture = layout.fields[1].plot, plaza = layout.dispatch;
-  for (const [x, y, id] of [[pasture.x, pasture.y, 'fallowMeadow'], [plaza.x, plaza.y, 'harvestPlaza']] as const) {
-    Object.assign(farm.player, { x, y });
-    screen.view.relocate(farm);
-    screen.sceneReady = false;
-    const before = draw().images;
-    ok(before.has(id + 'Preview') && !before.has(id));
-    screen.sceneReady = true;
-    const after = draw().images;
-    ok(after.has(id) && !after.has(id + 'Preview'));
-    deepEqual(after.get(id), before.get(id + 'Preview'));
-    deepEqual(after.get('farm16'), before.get('farm16'));
+function compareGround(scene: Awaited<ReturnType<typeof start>>) {
+  const { screen, draw, row, extra } = scene;
+  screen.sceneReady = false;
+  const before = draw().images, preview = before.get('rgLandPreview')!;
+  const bottom = tabTop(extra, row), bleed = row?.bleed ?? 0;
+  const x = preview.x - preview.w / 2, y = preview.y - preview.h / 2;
+  ok(x <= .001 && x + preview.w >= W - .001);
+  ok(y <= .001 - bleed && y + preview.h >= bottom - .001);
+  screen.sceneReady = true;
+  const after = draw().images;
+  ok(!after.has('rgLandPreview'));
+  deepEqual(after.get('farm16'), before.get('farm16'));
+  const sx = preview.w / mapPixels.width, sy = preview.h / mapPixels.height;
+  for (const {id, left, top} of mapTiles) {
+    ok(!before.has(id));
+    const tile = after.get(id), [, , w, h] = atlas[id].rect;
+    const u = x + left * sx, v = y + top * sy;
+    if (!tile) {
+      ok(u + w * sx <= 0 || u >= W || v + h * sy <= -bleed || v >= bottom, id + ' missing');
+      continue;
+    }
+    ok(Math.abs(tile.w - w * sx) < .001 && Math.abs(tile.h - h * sy) < .001, id);
+    ok(Math.abs(tile.x - tile.w / 2 - u) < .001 && Math.abs(tile.y - tile.h / 2 - v) < .001, id);
+  }
+  return {before, after};
+}
+
+test('the pasture, shipping plaza and centre keep their framing during a complete map swap', async () => {
+  const scene = await start(), farm = scene.host.game.farm;
+  const pasture = layout.fields[1].plot;
+  for (const point of [pasture, layout.dispatch, {x:1245.25,y:1005.75}]) {
+    Object.assign(farm.player, {x: point.x, y: point.y});
+    scene.screen.view.relocate(farm);
+    const {before, after} = compareGround(scene);
+    if (point === pasture) {
+      ok(before.has('milkLockedPreview') && !before.has('milkLocked'));
+      ok(after.has('milkLocked') && !after.has('milkLockedPreview'));
+      deepEqual(after.get('milkLocked'), before.get('milkLockedPreview'));
+    } else if (point !== layout.dispatch) {
+      for (const tile of mapTiles) ok(after.has(tile.id),tile.id);
+    }
+  }
+});
+
+test('both farm backgrounds cover the safe area at every corner, even while zooming out', async () => {
+  for (const h of [H, H + 466]) {
+    const scene = await start(h, {left: 548, right: 730, top: 68, bottom: 132});
+    const {host, screen} = scene, farm = host.game.farm;
+    for (const x of [0, layout.width]) for (const y of [0, layout.height]) {
+      Object.assign(farm.player, {x,y});
+      screen.view.relocate(farm);
+      const key = x ? 'a' : 'd';
+      screen.key(key, true);
+      for (let step = 0; step <= 4; ++step) {
+        if (step) screen.tick(.08);
+        compareGround(scene);
+      }
+      screen.key(key, false);
+    }
   }
 });
 
@@ -2401,6 +2569,35 @@ test('building lands in fixed pieces, then the active machine takes over', () =>
   const still = draw(.5);
   equal(still.filter(id => id === 'cropMill0').length, 1);
   ok(!still.includes('soilDust') && !still.includes('farm44') && !still.includes('farm37'));
+});
+
+test('the loaded truck keeps wheels below the arches and parcels inside the moving rail', () => {
+  const load = [1,4,7].map(area => ({area,at:0,byHand:false}));
+  for (const phase of [0,.27,.42,.60,.81]) {
+    const parts: {id:string,x:number,y:number,w:number,h:number}[] = [];
+    const p: Brush = { art() {}, text() {}, box() {},
+      image(id,x,y,w,h) { parts.push({id,x,y,w,h}); } };
+    truck(p,288,620,load,phase,.43,1);
+    const ids = parts.map(s => s.id), body = parts[ids.indexOf('truckBody')];
+    const wheels = parts.filter(s => s.id === 'truckWheel');
+    equal(wheels.length,2);
+    ok(ids.lastIndexOf('truckWheel') < ids.indexOf('truckBody'));
+    ok(wheels[0].x < body.x && wheels[1].x > body.x);
+    const driver = parts.find(s => s.id.startsWith('driver'))!;
+    ok(driver.x < body.x && driver.x > body.x-body.w/4);
+    const parcels = parts.filter(s => s.id === 'linenBag');
+    if (phase > .65) {
+      equal(parcels.length,0);
+      ok(!ids.includes('truckRail'));
+      continue;
+    }
+    const rail = parts[ids.indexOf('truckRail')];
+    equal(parcels.length,3);
+    ok(ids.indexOf('truckRail') > ids.lastIndexOf('linenBag'));
+    for (const bag of parcels) ok(Math.abs(bag.x-rail.x) + bag.w/2 < rail.w/2 && bag.y < rail.y);
+    ok(Math.abs((rail.x-body.x)/body.w - 91/576) < .0001);
+    ok(Math.abs((rail.y-body.y)/body.h - 42/228) < .0001);
+  }
 });
 
 test('loading visualizes real stock, unit payments and a single departure without replay', () => {

@@ -192,6 +192,37 @@ test('corrupt dock state and retired versions cannot pay out', () => {
     }
 });
 
+test('each construction payment can be saved immediately without a screen or a second purchase', t => {
+    t.mock.method(Date, 'now', () => 100000);
+    let game = new Game();
+    game.cash = 2 * construction.mill + construction.unlock[1];
+    for (const area of [0, 1]) {
+        for (const action of ['mill', 'unlock'] as const) {
+            const farm = game.farm;
+            const station = farm.fields[area].stations.find(s => s.action === action)!;
+            Object.assign(farm.player, { x: station.x, y: station.y });
+            const balance = game.cash, price = farm.price(station)!;
+            equal(farm.control(.9).completed, undefined);
+            equal(farm.paid(station), price / 2);
+            const partial = new Game(game.save());
+            ok(!partial.loadFailed);
+            equal(partial.cash, balance - price / 2);
+            const result = farm.control(.6);
+            equal(result.completed, station);
+            equal(result.outcome, 'constructed');
+            game = new Game(game.save());
+            ok(!game.loadFailed);
+            equal(game.cash, balance - price);
+            equal(game.farm.snapshot().deposits, undefined);
+            ok(game.farm.fields[area].line.mill);
+            equal(game.farm.fields[area].open, action === 'unlock');
+            equal(game.farm.control(2).completed, undefined);
+            equal(game.cash, balance - price);
+        }
+    }
+    equal(game.cash, 0);
+});
+
 test('legacy hire credits survive reloads and are applied once, independently of construction payments', t => {
     t.mock.method(Date, 'now', () => 100000);
     const game = new Game(), f = game.farm;
@@ -230,7 +261,8 @@ test('legacy hire credits survive reloads and are applied once, independently of
         equal(farm.price(s), due);
         if (source === mill) {
             equal(farm.control(1.5).completed, s);
-            equal(farm.price(s), 0);
+            ok(farm.fields[s.area].line.mill);
+            ok(!farm.purchase(s));
         } else {
             equal(farm.funding, undefined);
             restored.cash = due - 1;
@@ -238,8 +270,8 @@ test('legacy hire credits survive reloads and are applied once, independently of
             equal(restored.cash, due - 1);
             equal(farm.paid(s), due);
             restored.cash = balance;
+            ok(farm.purchase(s));
         }
-        ok(farm.purchase(s));
         equal(farm.paid(s), 0);
         equal(restored.cash, balance - due);
     }

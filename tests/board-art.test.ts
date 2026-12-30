@@ -149,13 +149,13 @@ test('both plain factory machines use distinct unflavoured sprites even when loc
 });
 
 test('the factory keeps plain outputs and machines separate from milk rice', () => {
-    const { p } = recorder(), keys: string[] = [];
-    p.workshopArt = key => { keys.push(key); };
+    const { p, images } = recorder();
     for (const id of [0, 1, 8]) {
         machineIcon(p, id, 60, 60, 68);
         factoryGoodsArt(p, id, 1, 60, 60, 68);
     }
-    deepStrictEqual(keys, ['popper', 'plainPopcorn', 'steamer', 'plainRice', 'press0-1', 'rice0-1']);
+    deepStrictEqual(images, ['works/machine0', 'works/plainPopcorn', 'works/machine1',
+        'works/plainRice', 'works/machine8', 'riceCakes0']);
 });
 
 function pieceView(p: Paint) {

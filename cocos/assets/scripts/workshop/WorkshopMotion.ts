@@ -1,111 +1,80 @@
 import type { Factory } from './Factory';
-import { machineModel, outletTier } from './WorkshopLayout';
+import { flavour } from './WorkshopLayout';
 
-export const clamp01 = (t: number) => Math.max(0, Math.min(1, t));
-export function ease(t: number) {
-    t = clamp01(t);
-    return t * t * (3 - 2 * t);
+// Seconds per round trip, in flavour order. The outer aisles are longer.
+const tripSeconds=[4.8,5.6,7.2,5.6,7.2,8.4];
+
+export const clamp01 = (t:number) => Math.max(0,Math.min(1,t));
+export function ease(t:number) {
+    t=clamp01(t);
+    return t*t*(3-2*t);
 }
 
-type Change = { age: number; kind: 'build' | 'speed'; previous: number };
-
-// The floor and the portrait share a single installation, even if the player
-// closes the console before the new machine touches down.
+// Installation and tap effects are transient. A machine's model is fixed by
+// its id, including for saves that still have a purchased motor level.
 export class WorkshopMotion {
-    private serviced = Infinity;
-    get serviceAge() { return this.serviced; }
-    private readonly changes: (Change | undefined)[] = [];
-    lastTap = -1;
-    private readonly taps: (number | undefined)[] = [];
-    private readonly cycles: (number | undefined)[] = [];
-    readonly turns = Array<number>(16).fill(0);
-    private pressure = 0;
-    private exhaust = 0;
-    get boilerPressure() { return this.pressure; }
-    get steamPhase() { return this.exhaust; }
+    private readonly arrivals:(number|undefined)[]=[];
+    private readonly taps:(number|undefined)[]=[];
+    readonly turns=Array<number>(16).fill(0);
+    readonly supply:({id:number;phase:number}|undefined)[]=[];
+    private readonly next=[0,0];
+    lastTap=-1;
 
     clear() {
-        this.changes.length = this.taps.length = this.cycles.length = 0;
-        this.lastTap = -1;
+        this.arrivals.length=this.taps.length=0;
+        this.lastTap=-1;
         this.turns.fill(0);
-        this.pressure = this.exhaust = 0;
-        this.serviced = Infinity;
+        this.supply.length=0;
+        this.next.fill(0);
     }
 
-    install(id: number, kind: Change['kind'], previous = 0, delay = 0) {
-        this.changes[id] = { age: -delay, kind, previous };
-        // A packer can arrive alongside its first mixer. Greet them only once.
-        if (id < 14) this.serviced = -delay;
-    }
+    install(id:number,delay=0) { this.arrivals[id]=-delay; }
+    tap(id:number) { this.lastTap=id; this.taps[id]=0; }
+    impulse(id:number) { return 1-clamp01((this.taps[id] ?? .26)/.26); }
 
-    tap(id: number) { this.lastTap = id; this.taps[id] = 0; }
-    impulse(id: number) { return 1 - clamp01((this.taps[id] ?? .26) / .26); }
-    cycle(id: number, progress: number) { return this.cycles[id] ?? progress; }
-
-    slideTier(id: number, speed: number) {
-        const change = this.changes[id], tier = outletTier(speed);
-        if (change?.kind !== 'speed') return tier;
-        const from = outletTier(change.previous);
-        return from + (tier - from) * ease((change.age - .08) / .30);
-    }
-
-    advance(factory: Factory, dt: number, speed: number) {
-        this.serviced += dt;
-        const units = factory.state.units;
-        let active = 0;
-        for (let id = 0; id < units.length; ++id) {
-            const change = this.changes[id];
-            if (change && (change.age += dt) >= .86) this.changes[id] = undefined;
-            const tap = this.taps[id];
-            if (tap !== undefined) this.taps[id] = tap + dt < .26 ? tap + dt : undefined;
-            const { job, speed: motor } = units[id];
-            if (!job || job.progress >= 1) {
-                this.cycles[id] = undefined;
-                continue;
+    advance(factory:Factory,dt:number,speed:number) {
+        // Finish the return leg before choosing another active workstation.
+        // A cart must never switch aisles when a different job starts.
+        for (let s=0;s<2;s++) {
+            const trip=this.supply[s];
+            let seconds=dt*Math.min(2,speed);
+            if (trip) {
+                const duration=tripSeconds[flavour(trip.id)];
+                const remaining=duration*(1-trip.phase/24);
+                if (seconds<remaining) { trip.phase+=seconds*24/duration; continue; }
+                seconds-=remaining;
             }
-            ++active;
-            const spin = tap === undefined ? 0 : 1.65 * Math.min(dt, .26 - tap);
-            this.turns[id] = (this.turns[id] + spin + dt * Math.min(1.6, (.54 + motor * .08) * speed)) % 1;
-            // Normally a stroke follows the actual job. Merge very short jobs
-            // into one legible stroke instead of flashing at the debug rate.
-            this.cycles[id] = speed / factory.rate(id) > 1.6 ?
-                ((this.cycles[id] ?? job.progress) + dt * 1.6) % 1 : undefined;
+            this.supply[s]=undefined;
+            for (let i=0;i<6;i++) {
+                const slot=(this.next[s]+i)%6, id=2+6*s+slot;
+                const job=factory.state.units[id].job;
+                if (!job || job.progress>=1) continue;
+                this.supply[s]={id,phase:seconds%tripSeconds[slot]*24/tripSeconds[slot]};
+                this.next[s]=(slot+1)%6;
+                break;
+            }
         }
-        // Steam follows productive strokes. Blocked outlets don't keep
-        // the boiler running. Integrate the smoothed rate so an abrupt load
-        // change never teleports a puff or a dial hand.
-        const demand = Math.sqrt(active / this.turns.length);
-        const tau = demand > this.pressure ? .37 : .74;
-        const rise = (demand - this.pressure) * (1 - Math.exp(-dt / tau));
-        this.pressure += rise;
-        this.exhaust = (this.exhaust + .41 * dt + .79 * (demand * dt - rise * tau)) % 1;
+        for (let id=0;id<this.turns.length;id++) {
+            const age=this.arrivals[id], tap=this.taps[id];
+            if (age!==undefined) this.arrivals[id]=age+dt<.86 ? age+dt : undefined;
+            if (tap!==undefined) this.taps[id]=tap+dt<.26 ? tap+dt : undefined;
+            const job=factory.state.units[id].job;
+            if (!job || job.progress>=1) continue;
+            // 36 source frames at 24 fps. Cap only the presentation rate
+            // during debug fast-forward, never the production clock.
+            const spin=tap===undefined ? 0 : 1.45*Math.min(dt,.26-tap);
+            this.turns[id]=(this.turns[id]+spin+dt*Math.min(2,speed)/1.5)%1;
+        }
     }
 
-    pose(id: number, speed: number, target: 'floor' | 'portrait' = 'floor') {
-        const change = this.changes[id];
-        if (!change) return;
-        const { age, previous, kind } = change;
-        const swap = kind === 'speed' && id < 16 && machineModel(id, previous) !== machineModel(id, speed);
-        if (swap && age < .2) {
-            const t = ease(age / .2);
-            return { speed: previous, scale: 1 - .82*t, lift: 0, shine: 0, landing: 0 };
-        }
-        const drop = swap || kind === 'build';
-        const start = swap ? .2 : 0;
-        const t = clamp01((age - start) / .30);
-        const since = age - start - (drop ? .3 : .10);
-        const rebound = Math.sin(Math.PI * clamp01(since / .15));
-        // A blueprint may wait for a new bay. Its header must identify
-        // the machine while the larger model is still out of sight.
-        const shine = Math.sin(Math.PI * clamp01((since + .06) / .39));
-        if (kind === 'build' && target === 'portrait')
-            return { speed, scale: 1, lift: 0, shine, landing: 0 };
+    pose(id:number) {
+        const age=this.arrivals[id];
+        if (age===undefined) return;
+        const t=clamp01(age/.30), since=age-.30;
         return {
-            speed,
-            scale: drop ? .18 + .82 * ease(t * 1.5) : 1 + .09 * Math.sin(Math.PI * clamp01(age / .3)),
-            lift: drop ? 55 * (1 - t*t) + 7 * rebound : 0,
-            shine,
-            landing: drop ? clamp01(since / .32) : 0,
+            scale:.18+.82*ease(t*1.5),
+            lift:55*(1-t*t)+7*Math.sin(Math.PI*clamp01(since/.15)),
+            shine:Math.sin(Math.PI*clamp01((since+.06)/.39)),
         };
     }
 }

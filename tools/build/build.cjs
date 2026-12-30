@@ -44,8 +44,10 @@ if (engine.debug !== false || engine.platform !== platform || !project.setting?.
 }
 const packs = game.subPackages ?? game.subpackages ?? [];
 const budgets = {
-    '主包': 3.0, farm: 2.5, 'farm-work': .45, 'farm-scene': 1.35, 'farm-extra': 1.40,
-    production: 1.20, workshop: 2.30, 'workshop-extra': 1.95, board: 1.75, 'board-rice': .60,
+    '主包': 3.0, farm: 1.15, 'farm-work': .45, 'farm-scene': 1.60, 'farm-extra': 1.40,
+    production: 1.20, board: 1.75, 'board-rice': .60,
+    workshop: .68, 'workshop-extra': .81, 'workshop-late': .36,
+    'workshop-0': .75, 'workshop-1': .43, 'workshop-2': .40, 'workshop-3': .41,
     collection: 1.00, audio: .80, 'audio-indoor': .85,
 };
 const expected = Object.keys(budgets).filter(name => name !== '主包');
@@ -67,6 +69,13 @@ for (const { name, root: packRoot } of packs) {
     if (packRoot !== 'subpackages/' + name + '/' || !fs.existsSync(path.join(folder, 'game.js')) ||
         bundle.name !== name || bundle.debug !== false || bundle.deps?.length) {
         throw new Error('抖音分包配置或入口异常 ' + name);
+    }
+    if (name.startsWith('workshop')) {
+        const atlas = JSON.parse(fs.readFileSync(path.join(root, 'assets', name, 'atlas.json'), 'utf8'));
+        const paths = Object.values(bundle.paths).map(([p]) => p);
+        const pages = new Set(Object.values(atlas).map(frame => frame.page + '/texture'));
+        if (!paths.includes('atlas') || paths.filter(p => p.endsWith('/texture')).length !== pages.size ||
+            [...pages].some(page => !paths.includes(page))) throw new Error('工厂分包贴图和图集不一致 ' + name);
     }
 }
 game.subPackages = packs;
@@ -117,13 +126,20 @@ function report(name, bytes, budget) {
     if (mib > budget) console.warn(name + ' 超出项目预算 ' + budget + ' MiB');
 }
 for (const [name, bytes] of sizes) report(name, bytes, budgets[name]);
-report('新档首次可操作（主包 + farm）', startup, 5.45);
+report('新档首次可操作（主包 + farm）', startup, budgets['主包'] + budgets.farm);
 report('已开地存档（含作业包）', startup + sum('farm-work'));
+report('农庄四个分包', sum('farm', 'farm-work', 'farm-scene', 'farm-extra'));
 report('新档含后台环境及音乐', startup + sum('farm-work', 'farm-scene', 'audio'));
 report('待结算存档直接启动', sum('主包') + board);
 report('米饼解锁后待结算存档直接启动', sum('主包', 'board-rice') + board);
 report('合成首次进入（含共享生产包）', board);
-report('工厂首次进入（含共享生产包）', factory);
-report('扩建工厂首次进入（含共享生产包）', factory + sizes.get('workshop-extra'));
+report('初始工厂首次进入（含共享生产包）', factory + sum('workshop-0'), 2.60);
+report('首次扩建（解锁米饼前）', factory + sum('workshop-extra', 'workshop-1'));
+for (const stage of [1, 2, 3]) {
+    report('扩建 ' + stage + ' 次后冷进入工厂（含共享生产包和米饼）',
+        factory + sum('workshop-extra', 'workshop-' + stage, 'board-rice') +
+        (stage > 1 ? sum('workshop-late') : 0), stage > 1 ? 3.95 : 3.60);
+}
+report('工厂各阶段独有资源合计', sum(...expected.filter(name => name.startsWith('workshop'))), 3.65);
 report('合计', total, 18.75);
 console.log('完成', dir);

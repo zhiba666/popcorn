@@ -131,8 +131,8 @@ test('first real harvest to day two, with no preset, free goods or debug actions
         let completed;
         for (let i = 0; i < 16 && !completed; i++) completed = farmFrame(g);
         equal(completed, site);
-        equal(f.price(site), 0);
-        ok(f.purchase(site));
+        equal(f.paid(site), 0);
+        ok(!f.purchase(site));
     };
     visit('mill');
     const afterPurchase = startingCash - construction.mill;

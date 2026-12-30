@@ -73,16 +73,13 @@ function control(c: Card, label: string, x: number, y: number, w: number, run: (
 }
 
 function portrait(c: Card, id: number, x: number, y: number, size: number) {
-    const { p, g, actions: { motion } } = c, speed = g.factory.state.units[id]?.speed ?? 0;
-    const pose = motion?.pose(id, speed, 'portrait');
-    const w = size * (pose?.scale ?? 1);
-    const cy = y + (size-w)/2 - (pose?.lift ?? 0)*.44;
-    if (p.workshopArt && (id === 16 || id === 17)) p.workshopArt('parcelBelt', x, cy, w, w*.88, true);
-    else machineIcon(p, id, x, cy, w, pose?.speed ?? speed);
-    if (pose && pose.shine > .01 && p.workshopArt) {
-        const r = pose.shine * 56;
-        p.workshopArt('spark', x + size*.34, y - size*.31, r, r);
-        p.workshopArt('spark', x - size*.42, y + size*.16, r*.65, r*.65);
+    const { p, actions: { motion } } = c;
+    const shine = motion?.pose(id)?.shine ?? 0;
+    machineIcon(p, id, x, y, size);
+    if (shine > .01 && p.image) {
+        const r = shine * 56;
+        p.image('uiSpark', x + size*.34, y - size*.31, r, r);
+        p.image('uiSpark', x - size*.42, y + size*.16, r*.65, r*.65);
     }
 }
 
@@ -273,7 +270,7 @@ function arrival(c: Card, id: number, x: number, y: number) {
     if (t < 0 || t >= 1) return 0;
     const flash = Math.sin(t * Math.PI);
     const d = 4 + 24 * flash;
-    p.workshopArt('spark', x + 28, y - 19 - 16 * t, d, d);
+    p.image?.('uiSpark', x + 28, y - 19 - 16 * t, d, d);
     return Math.sin(Math.min(1, t * 1.36) * Math.PI);
 }
 

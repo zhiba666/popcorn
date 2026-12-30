@@ -1,7 +1,7 @@
 import { Factory, maxGene, type FactorySave } from './workshop/Factory';
-import { capacityByStage, flavour } from './workshop/WorkshopLayout';
+import { capacityByStage, flavour } from './workshop/FactoryRoutes';
 import { farmToSupply, type Farm } from './farm/Farm';
-import { launchDays, productRoute, productTitles, machineProducts, machineNames, supplies } from './Config';
+import { currentCalendar, machineRoute, productTitles, machineProducts, machineNames, supplies } from './Config';
 
 export const PRODUCTS = productTitles.map((_, i) => i);
 export const machineTitles = [...machineProducts, ...machineNames.slice(14, 18)];
@@ -33,16 +33,11 @@ function rollShot(rank: number) {
 
 export const offlineLimit = 8 * 3600;
 export const counterpart = (p: number) => (p + 6) % 12;
-export const machineRoute = [0, ...productRoute.map(p => p + 2)];
-const dates: number[] = [1, ...launchDays];
-// Ordinary rice cakes have their own blueprint before the first finished rice cake.
-const rice = machineRoute.indexOf(8);
-machineRoute.splice(rice, 0, 1);
-dates.splice(rice, 0, dates[rice] - 1);
-export const firstDay = (id: number) => dates[machineRoute.indexOf(id)];
+export { machineRoute };
+export const firstDay = currentCalendar.firstDay;
 
 export class BoardSupply extends Factory {
-    constructor(private readonly farm: Farm, save?: FactorySave) {
+    constructor(private readonly farm: Farm, save?: FactorySave, readonly calendar = currentCalendar) {
         super(save);
         for (const [area, ingredient] of farmToSupply.entries()) {
             const line = farm.fields[area].line;
@@ -73,7 +68,7 @@ export class BoardSupply extends Factory {
     stageAt(day: number) {
         const built = this.state.open.slice(2, 14).filter(Boolean).length;
         const id = this.next;
-        const reserved = built + Number(built < 10 && id !== undefined && id >= 2 && firstDay(id) <= day);
+        const reserved = built + Number(built < 10 && id !== undefined && id >= 2 && this.calendar.firstDay(id) <= day);
         return capacityByStage.findIndex(count => reserved <= count);
     }
 
@@ -82,7 +77,7 @@ export class BoardSupply extends Factory {
         if (this.stageAt(day) !== s.stage) return false;
         let gap = false;
         for (const id of machineRoute) {
-            const debut = firstDay(id);
+            const debut = this.calendar.firstDay(id);
             if (s.open[id]) {
                 if (gap || day < debut || this.requiredField(id)?.open === false) return false;
                 continue;

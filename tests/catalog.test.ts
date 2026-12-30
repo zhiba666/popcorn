@@ -46,7 +46,7 @@ test('goods, dispensers, farm supplies, storage and customers use distinct atlas
         ok(seen.has('harvest/' + (72 + i)));
     }
     for (const id of [14, 15, 18, 19]) machineIcon(paint, id, 0, 0, 80);
-    for (const key of ['bucketPack', 'ricePack', 'granary', 'shipping']) ok(seen.has('works/' + key));
+    for (const key of ['machine14', 'machine15', 'granary', 'shipping_0']) ok(seen.has('works/' + key));
     for (let i = 0; i < customerCodes.length; ++i) portrait(paint, i, 0, 0, 160);
     equal(seen.size, 144 + 12 + 8 + 4 + 18);
     equal(productInk.length, 12);

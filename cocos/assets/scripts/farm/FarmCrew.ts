@@ -1,16 +1,11 @@
-import type { SkinAtlas } from '../Decor';
+import { workerBoot } from './FarmRenders';
+import { millSkins } from './FarmConstruction';
 import { handoffSeconds, workerStep, type Farm, type Worker } from './Farm';
 import { drawCargo } from './FarmCargo';
 import { layout, type Spot } from './FarmMap';
 import { produce, shadow, sprite, type Brush } from './FarmSprites';
 
-const page = 'bear-crew';
-export const crewArt: SkinAtlas = {};
-for (let i = 0; i < 28; i++) {
-    crewArt['farmWorker' + i] = {
-        page, rect: [4 + i % 4 * 168, 4 + Math.floor(i / 4) * 168, 160, 160],
-    };
-}
+export const crewFoot = workerBoot.y / workerBoot.cell - .5;
 
 const walk = [1, 2, 3, 2];
 const size = 73;
@@ -133,7 +128,7 @@ export function drawWorker(p: Brush, w: Worker, area: number, x: number, y: numb
         drawCargo(p, area, false, x - side * (25 + sway), y - backY - lift,
             30, layers, side * (picking ? .23 : .045 * sway));
     }
-    sprite(p, 'farmWorker' + pose, x, y - 35 - lift, size, size, 1, 0, side < 0);
+    sprite(p, 'farmWorker' + pose, x, y - size * crewFoot - lift, size, size, 1, 0, side < 0);
 
     if (loaded && away) {
         drawCargo(p, area, false, x - side * (6 + sway), y - 26 - lift, 31,
@@ -145,7 +140,8 @@ export function drawWorker(p: Brush, w: Worker, area: number, x: number, y: numb
         const reach = Math.min(1, handoff / .28);
         const t = Math.max(0, (handoff - .28) / .72);
         const dx = side * (10 + reach * 19), dy = -20 - reach * 10;
-        produce(p, area, x + dx * (1 - t) + (mill.x - intake.x - (strideInfo?.offset ?? 0)) * t,
-            y + dy * (1 - t) + (mill.y - intake.y - 82) * t - 86 * t * (1 - t), 22);
+        const port = millSkins[area];
+        produce(p, area, x + dx * (1 - t) + (mill.x + port.inletX - intake.x - (strideInfo?.offset ?? 0)) * t,
+            y + dy * (1 - t) + (mill.y - intake.y + port.inlet) * t - 86 * t * (1 - t), 22);
     }
 }

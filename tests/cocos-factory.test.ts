@@ -8,7 +8,7 @@ import { goodsFrame, goodsScale, ingredientStart } from '../cocos/assets/scripts
 import { controlsAt, expansionSeconds, stations } from '../cocos/assets/scripts/workshop/FactoryMap';
 import type { Point } from '../cocos/assets/scripts/workshop/FactoryMap';
 import { lineLayout, machineModel } from '../cocos/assets/scripts/workshop/WorkshopLayout';
-import { recorder } from './cocosDrawing';
+import { recorder, workshopArt } from './cocosDrawing';
 
 function dayStart(day: number, openFields = 1) {
     const g = new Game();
@@ -76,6 +76,10 @@ function screen(game = new Game(), pad = 0) {
         get visits() { return farmVisits; } };
 }
 
+function assertPanelClosed(play: Play) {
+    equal(play.floor.panel, undefined);
+}
+
 test('board and factory share close feedback, without shrinking the hit area on tall screens', () => {
     for (const pad of [0, 466]) {
         const h = screen(Game.preset('middle'), pad), { play, draw, tap, sprites } = h;
@@ -125,7 +129,7 @@ test('outgoing dialogs draw once without registering buttons, sliders or a secon
         const { x, y } = close()!;
         h.tap([x, y], .36);
         ok(h.play.headerVisible);
-        const hits = h.play['areas'];
+        const hits = h.play['input'].areas;
         ok(!hits.some(hit => hit.control || 'slide' in hit));
         h.draw(.07);
         ok(close()!.y > y);
@@ -135,7 +139,7 @@ test('outgoing dialogs draw once without registering buttons, sliders or a secon
         h.tap(label);
         equal(h.g.coins, coins);
         equal(h.g.music, music);
-        ok(!h.play.floor.dismissing && !h.play['dismissing']);
+        ok(!h.play.floor.dismissing && !h.play['overlays'].dismissing);
         equal(alpha.length, 2);
     }
 });
@@ -166,15 +170,15 @@ test('the demand summary still reaches free construction and the correct machine
     g.farm.fields[0].open = true;
     h.draw();
     ok(g.buildReady);
-    ok(!h.images.includes('works/track0'));
+    ok(!h.images.some(k=>k.startsWith('works/belt_0_16_')));
     tap('免费建造');
     equal(g.blueprint, 2);
     ok(!g.farm.fields[1].open && g.buildReady);
-    equal(play.floor.panel, undefined);
+    assertPanelClosed(play);
     tap('免费建造');
     equal(g.blueprint, undefined);
     equal(play.floor.panel?.id, 2);
-    ok(h.images.includes('works/track0'));
+    ok(h.images.some(k=>k.startsWith('works/belt_0_16_')));
     ok(g.sourceFor(0) >= 0);
     equal(f.totalStock, 0);
     equal(g.coins, 0);
@@ -184,7 +188,7 @@ test('the demand summary still reaches free construction and the correct machine
     equal(play.floor.panel?.id, 2);
     tap('定位发射器');
     equal(play.currentPage, 'board');
-    equal(play.floor.panel, undefined);
+    assertPanelClosed(play);
     tap('今日需求');
     tap('黄油爆米花');
     equal(play.floor.panel?.id, 2);
@@ -474,7 +478,7 @@ test('product trays stagger the painted samples while odds and the emitter chang
     h.draw(.094);
     equal(count('riceShelf'), 4);
     equal(count('cornShelf'), 0);
-    const sample = (level: number) => h.sprites.find(s => s.sprite === 'works/rice5-' + level &&
+    const sample = (level: number) => h.sprites.find(s => s.sprite === 'riceCakes' + goodsFrame(5, level) &&
         s.y > h.labels.get(level + '级')![1] && s.y < h.labels.get('定位发射器')![1])!;
     const slot = (level: number) => sample(level).width / goodsScale(11, level);
     ok(slot(1) > slot(2) && slot(2) > slot(3));
@@ -499,7 +503,7 @@ test('the factory pin waits for the board, does not wrap a row and yields to the
     h.open(19);
     h.tap(machineProducts[8]);
     const pin = () => h.sprites.find(a => a.sprite === 'uiBeacon');
-    ok(pin() && h.images.includes('works/rice0-1') && !h.images.includes('riceCakes0'));
+    ok(pin() && h.images.includes('riceCakes0') && !h.images.includes('works/rice0-1'));
     h.tap('定位发射器');
     const b = h.g.board, source = h.g.sourceFor(6);
     equal(b[source]?.product, 6);
@@ -564,7 +568,7 @@ test('a new batch lifts only its own sample and the counters stay put across sto
     deepStrictEqual(berries(), fruit);
     h.open(19);
     h.draw(.6);
-    const rice = () => item('works/rice5-1');
+    const rice = () => item('riceCakes' + goodsFrame(5, 1));
     const serving = rice(), label = h.labels.get(machineProducts[13]);
     h.f.state.units[15].job = { id: 13, rank: 1, progress: .99 };
     const count = h.f.totalStock;
@@ -598,7 +602,7 @@ test('no placement or stock shortcuts bypass the main board or the farm', () => 
     const chances = ['20%', '40%', '25%', '15%'];
     for (let i = 1; i <= chances.length; i++) {
         ok(h.labels.has(i + '级'));
-        ok(h.images.includes('works/rice5-' + i));
+        ok(h.images.includes('riceCakes' + goodsFrame(5, i)));
         equal(h.labels.get(chances[i - 1])?.[0], h.labels.get(i + '级')![0]);
     }
     ok(!h.labels.has('5级') && !h.labels.has('6级'));
@@ -635,7 +639,7 @@ test('returning from the board requests both floors only during a consecutive ex
     deepStrictEqual(resumed.images.filter(id => id.startsWith('works/ground')), ['works/ground2']);
 });
 
-test('the circular expansion blueprint opens the correct panel without dropping an in-flight batch', () => {
+test('the last rectangular expansion blueprint opens the correct panel without dropping an in-flight batch', () => {
     const g = dayStart(27, 8);
     equal(g.blueprint, 7);
     g.supply.state.supplies.fill(10);
@@ -652,17 +656,17 @@ test('the circular expansion blueprint opens the correct panel without dropping 
     equal(h.play.floor.panel?.id, 7);
     equal(h.play.floor.previousStage(h.f), 2);
     h.play.tick(expansionSeconds * 2, true);
-    equal(h.view().expansion?.progress, 0, 'waiting for the ring texture must not skip the animation');
+    equal(h.view().expansion?.progress, 0, 'waiting for the final hall must not skip the animation');
     ok(h.images.includes('works/ground2'));
-    ok(!h.images.includes('works/powerTower'));
+    ok(!h.images.some(k=>k.startsWith('works/clock_')));
     h.draw(expansionSeconds / 2);
     ok(h.images.includes('works/ground2') && h.images.includes('works/ground3'));
-    ok(h.images.includes('works/powerTower'));
+    ok(h.images.some(k=>k.startsWith('works/clock_')));
     h.draw(expansionSeconds / 2);
     ok(h.images.includes('works/ground3') && !h.images.includes('works/ground2'));
-    const tower=h.images.indexOf('works/powerTower');
-    ok(h.images.indexOf('works/track2Right')>=0 && h.images.indexOf('works/track2Right')<tower);
-    ok(tower<h.images.indexOf('works/towerWheel') && h.images.indexOf('works/towerWheel')<h.images.indexOf('works/front3'));
+    const belt=h.images.findIndex(k=>k.startsWith('works/belt_3_17_'));
+    const packer=h.images.findIndex(k=>k==='works/machine15'||k.startsWith('works/run15_'));
+    ok(belt>=0 && belt<packer && packer<h.images.indexOf('works/front3'));
     equal(h.play.floor.previousStage(h.f), undefined);
     h.draw(60);
     equal(h.f.totalStock, 2);
@@ -688,7 +692,7 @@ test('a deferred ordinary rice cake blueprint is built before the first rice ord
     h.draw();
     h.tap('使用蓝图');
     equal(h.g.blueprint, 8);
-    equal(h.play.floor.panel, undefined);
+    assertPanelClosed(h.play);
     ok(!h.f.state.open[15]);
     h.tap('使用蓝图');
     equal(h.play.floor.panel?.id, 8);
@@ -734,7 +738,7 @@ test('entering each hall restores a close view and keeps each earned build actio
                 h.play.selectPage('factory');
                 h.draw();
                 deepStrictEqual(h.view(), entry);
-                // The round hall is expanded from the blueprint card, before its bay exists.
+                // The final hall is expanded from the blueprint card, before its bay exists.
                 const action = id === 7 ? '使用蓝图' : '建造';
                 const [x, y] = h.labels.get(action)!;
                 ok(x >= 60 && x <= 690 && y >= 125 && y < 1211 + pad, 'day ' + day);
@@ -769,7 +773,7 @@ test('only holding a fillable housing or tapping a store opens a panel in all fo
             ok(entry > h.view().scale * 1.2);
             for (const { id } of stations(h.f)) {
                 const body = id >= 18 ? h.geometry(id) :
-                    h.sprites.find(s => s.sprite === 'works/' + machineModel(id, h.f.state.units[id].speed));
+                    h.sprites.find(s => s.sprite === 'works/' + machineModel(id) || s.sprite.startsWith('works/run'+id+'_'));
                 ok(body);
                 const fillable = id >= 2 && id < 14;
                 h.tap([body.x, body.y], id < 18 ? .25 : 0);
@@ -852,7 +856,7 @@ test('a 250 ms hold opens a mixer once and consumes release over the new control
         h.play.down(x, sy);
         h.play.move(x + 4, sy);
         h.draw(.249);
-        equal(h.play.floor.panel, undefined);
+        assertPanelClosed(h.play);
         ok(h.images.includes('works/hopper'));
         h.draw(.001);
         const panel = h.play.floor.panel;
@@ -905,7 +909,7 @@ test('an idle mixer denies a tap and accepts a hold without sending any cargo', 
     const { x, y } = h.geometry(2);
     equal(h.f.state.units[2].job, undefined);
     h.tap([x, y]);
-    equal(h.play.floor.panel, undefined);
+    assertPanelClosed(h.play);
     equal(h.sounds.filter(s => s === 'denied').length, 1);
     h.tap([x, y], .8);
     ok(!h.sounds.includes('boost'));
@@ -947,8 +951,10 @@ test('two busy lines use their actual food frames and feedback records one produ
     h.draw(f.rate(13));
     equal(f.state.lanes[0][0].id, 7);
     equal(f.state.lanes[1][0].id, 13);
-    ok(h.images.includes('harvest' + goodsFrame(5, 1)));
-    ok(h.images.includes('works/rice5-1'));
+    h.play.pinch(375,600,.1);
+    h.draw();
+    ok(h.images.includes('works/food7') && h.images.includes('works/food13'));
+    ok(h.images.includes('works/tray0_0') && h.images.includes('works/tray1_0'));
     equal(f.state.supplies[8] - base, 7);
     h.draw(3);
     equal(f.totalStock - before, 2);
@@ -965,17 +971,18 @@ test('the first workbench uses the same build path as the blueprint card', () =>
     for (const pad of [0, 466]) {
         const h = screen(dayStart(1), pad);
         h.tap('工 厂');
-        ok(h.images.includes('works/timber') && h.images.includes('works/plan'));
+        ok(h.images.includes('works/machine0') && !h.images.includes('works/machine2'));
+        ok(!h.images.some(k=>k.startsWith('works/inlet_')));
         h.tap('建造');
         equal(h.play.floor.panel?.id, 0);
-        ok(!h.images.includes('works/timber'));
-        ok(h.images.includes('works/popper') && h.images.includes('ledgerPage'));
+        ok(h.images.some(k=>k.startsWith('works/inlet_0_00_')));
+        ok(h.images.includes('works/machine0') && h.images.includes('ledgerPage'));
         equal(h.g.blueprint, 2);
         const close = h.sprites.find(s => s.sprite === 'uiClose')!;
         h.tap([close.x, close.y]);
         h.tap('建造');
         equal(h.play.floor.panel?.id, 2);
-        ok(h.images.includes('works/bucketPack') && !h.images.includes('works/ricePack'));
+        ok(h.images.includes('works/machine14') && !h.images.includes('works/machine15'));
         ok(h.g.sourceFor(0) >= 0);
     }
 });
@@ -990,10 +997,11 @@ test('manual installation leaves the floor in view and only the painted title ca
         tap('工 厂');
         tap('免费建造');
         const first = panel().y;
-        const icon = () => sprites.find(s => s.sprite === 'works/popper' && s.x === 128)!;
-        equal(icon().width, 101);
+        const icon = () => sprites.find(s => s.sprite === 'works/machine0' && s.x === 128)!;
+        const [,,w,h0]=workshopArt['works/machine0'].rect;
+        equal(icon().width, w*(101/Math.max(w,h0)));
         ok(Math.abs(icon().y - first) < 25);
-        ok(first > bottom - 200 && close().y < first && images.includes('works/popper'));
+        ok(first > bottom - 200 && close().y < first && images.includes('works/machine0'));
         ok(!labels.has('加工速度') && !labels.has('长按加速') && !labels.has('建造'));
         h.draw(.29);
         equal(panel().y, first);
@@ -1018,7 +1026,7 @@ test('manual installation leaves the floor in view and only the painted title ca
     }
 });
 
-test('all motor levels use their own equipment and show base products before firing', () => {
+test('legacy motor levels keep one model per id and retain the correct base food', () => {
     const h = screen(Game.preset('complete'));
     h.tap('工 厂');
     ok(h.f.fill(2, 1) && h.f.fill(8, 1));
@@ -1026,106 +1034,96 @@ test('all motor levels use their own equipment and show base products before fir
     for (let speed = 0; speed <= 10; ++speed) {
         for (const unit of h.f.state.units) unit.speed = speed;
         h.draw();
-        const tier = 1 + Math.floor(speed / 2);
-        for (const kind of ['machine', 'press']) for (let i = 0; i < 6; ++i)
-            ok(h.images.includes('works/' + kind + i + '-' + tier));
-        for (const name of ['popper', 'steamer', 'bucketPack', 'ricePack']) {
-            const deluxe = speed >= (name === 'popper' ? 4 : 6);
-            ok(h.images.includes('works/' + name + (deluxe ? 'Deluxe' : '')));
+        for (let id=0;id<16;id++) {
+            const active=h.f.state.units[id].job;
+            const kind=active ? 'run'+id+'_0' : machineModel(id);
+            equal(h.images.filter(k=>k==='works/'+kind).length,1,kind+' on save level '+speed);
         }
-        ok(h.images.includes('works/rice0-1') && h.images.includes('harvest' + goodsFrame(0, 1)));
+        ok(!h.images.some(key=>key.includes('Deluxe') || /^works\/(press|machine)\d+-/.test(key)));
+        ok(h.images.includes('riceCakes0') && h.images.includes('harvest' + goodsFrame(0, 1)));
     }
 });
 
-test('a legacy upgraded rice press changes on the panel and floor in sync, even when closed mid-animation', () => {
-    const h = screen(Game.preset('complete'));
+test('an old rice press keeps its model on the panel and floor after a save round-trip', () => {
+    const g = Game.preset('complete');
+    g.factory.state.units[8].speed = 9;
+    const h = screen(g);
     h.tap('工 厂');
-    h.f.state.units[8].speed = 2;
-    h.play.floor.motion.install(8, 'speed', 1);
     h.open(8);
+    equal(h.f.state.units[8].speed,9);
+    equal(h.f.rate(8),g.factory.rate(8));
     ok(!h.labels.has('提速'));
-    h.draw(.1);
-    equal(h.images.filter(key => key === 'works/press0-1').length, 2);
-    ok(!h.images.includes('works/press0-2'));
-    const close = h.sprites.find(s => s.sprite === 'uiClose')!;
-    h.tap([close.x, close.y]);
-    h.draw(.22);
-    equal(h.images.filter(key => key === 'works/press0-2').length, 1);
-    h.draw(.21);
-    ok(h.images.includes('works/spark'));
-    h.draw(.5);
-    ok(!h.images.includes('works/spark'));
+    equal(h.images.filter(key=>key==='works/machine8').length,2);
+    ok(h.f.fill(8,1));
+    h.draw(.19);
+    equal(h.images.filter(key=>key==='works/machine8').length,1);
+    ok(h.images.some(k=>k.startsWith('works/run8_')));
+    const close=h.sprites.find(s=>s.sprite==='uiClose')!;
+    h.tap([close.x,close.y]);
+    h.draw(.4);
+    ok(!h.images.includes('works/machine8') && !h.labels.has('提速'));
 });
 
-test('working parts and badges stop with their jobs after a burst of production', () => {
+test('working frames, supply crews and badges stop after a burst of production', () => {
     const h = screen(Game.preset('middle'));
     h.tap('工 厂');
     ok(h.f.state.units[0].job && h.f.state.units[1].job && h.f.fill(8, 1));
     h.f.state.supplies[0] = h.f.state.supplies[1] = 0;
     h.draw(.05);
-    for (const key of ['flywheel', 'kernel', 'piston', 'die0', 'badgeCorn', 'badgeRice'])
-        ok(h.images.includes('works/' + key), key);
-    const { x, y } = h.geometry(8);
-    h.tap([x, y]);
-    ok(h.images.includes('works/spark'));
+    for (const key of ['run0_', 'run1_', 'run8_', 'supply1_', 'badgeCorn', 'badgeRice'])
+        ok(h.images.some(k=>k.startsWith('works/'+key)),key);
+    const {x,y}=h.geometry(8);
+    h.tap([x,y]);
+    ok(h.labels.has('+10%'));
     h.draw(60);
-    h.draw(1);
-    h.tap([x, y]);
-    for (const key of ['flywheel', 'spark', 'piston', 'die0', 'jaw', 'kernel'])
-        ok(!h.images.includes('works/' + key), key);
-    ok(h.images.includes('works/badgeIdle'));
+    h.draw(4);
+    h.tap([x,y]);
+    ok(!h.images.some(k=>/^works\/(run\d+|supply\d+|delivery\d+)_/.test(k)));
+    ok(h.images.includes('works/badgeIdle') && h.images.includes('works/machine8'));
 });
 
-test('the mechanic puts down the spanner and celebrates a real installation only once', () => {
+test('installation lands once and returning to the factory never replays the effect', () => {
     const h = screen();
     h.tap('工 厂');
-    ok(h.images.includes('works/draftingBoard') && h.images.includes('works/delivery'));
-    const pose = (i: number) => deepStrictEqual(h.images.filter(id => /^works\/tech\d$/.test(id)), ['works/tech' + i]);
-    pose(0);
-    h.draw(1.07);
-    pose(4);
-    h.draw(.17);
-    pose(5);
-    h.draw(.17);
-    pose(6);
-    h.draw(.23);
-    pose(7);
     h.g.farm.fields[0].open = true;
     h.draw();
     h.tap('免费建造');
-    pose(2);
-    ok(!h.images.includes('works/draftingBoard'));
+    const pose=()=>h.play.floor.motion.pose(0);
+    ok(pose()!.scale < .2 && pose()!.lift>40);
     h.draw(.41);
-    pose(3);
+    const flashes=()=>h.images.slice(h.images.indexOf('works/front0'),h.images.indexOf('works/vignette'))
+        .filter(id=>id==='uiSpark').length;
+    ok(pose()!.shine>.9);
+    equal(flashes(),2);
     const close = h.sprites.find(s => s.sprite === 'uiClose')!;
     h.tap([close.x, close.y]);
     h.tap('合 成');
     equal(h.play.currentPage, 'board');
     h.tap('工 厂');
-    equal(h.play.floor.motion.serviceAge, Infinity);
-    ok(!h.images.includes('works/tech3'));
-    const { x, y } = h.geometry(0);
-    h.tap([x, y]);
-    equal(h.play.floor.panel, undefined);
+    equal(pose(),undefined);
+    equal(flashes(),0);
+    const {x,y}=h.geometry(0);
+    h.tap([x,y]);
+    equal(h.play.floor.panel,undefined);
     ok(h.sounds.includes('denied'));
 });
 
-test('the clock hands and marked belt slats move independently of the fixed structure', () => {
-    const h = screen(dayStart(2));
+test('belt slats and clock advance independently without moving the hall', () => {
+    const h=screen(Game.preset('complete'));
     h.tap('工 厂');
-    const at = (id: string) => h.sprites.filter(s => s.sprite === 'works/' + id);
-    const dial = at('hallClock'), hands = at('clockHand'), slats = at('beltMarker');
-    equal(dial.length, 1);
-    equal(hands.length, 2);
-    ok(slats.length && at('beltRib').length > slats.length);
-    h.draw(.35);
-    deepStrictEqual(at('hallClock'), dial);
-    ok(at('beltMarker').some((s, i) => s.x !== slats[i]?.x || s.y !== slats[i]?.y));
-    const [hub] = dial;
-    at('clockHand').forEach(({ x, y, width }, i) => {
-        ok(Math.abs(Math.hypot(x-hub.x, y-hub.y) - width * (.5 - 17 / 158)) < 1e-6);
-        ok(Math.hypot(x-hands[i].x, y-hands[i].y) > 0);
-    });
+    const at=(key:string)=>h.sprites.filter(s=>s.sprite.startsWith('works/'+key));
+    const floor=at('ground3'),front=at('front3');
+    equal(floor.length,1);
+    equal(front.length,1);
+    equal(at('belt_').length,2);
+    equal(at('clock_0').length,1);
+    h.draw(.15);
+    equal(at('belt_3_16_1').length,1);
+    equal(at('clock_0').length,1);
+    h.draw(2);
+    equal(at('clock_1').length,1);
+    deepStrictEqual(at('ground3'),floor);
+    deepStrictEqual(at('front3'),front);
 });
 
 test('a slider caught on the first frame keeps the drag while its sheet settles', () => {

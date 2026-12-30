@@ -310,7 +310,7 @@ export class FarmUpgrades {
         plate(p, 'upgradeWallet', 499, y, 236, 64);
         closeButton(p, closeX, y, pressed === 'close');
         const clock = game.farm.visualClock, cheer = this.response?.bought ? this.response.age : undefined;
-        if (layout.research) sprite(p, 'researchInstitute', 88, y, 86);
+        if (layout.research) sprite(p, 'researchInstitute', 88, y, 67, 86);
         else if (layout.office) staffPortrait(p, 88, y, 72, clock + 1.63);
         else produce(p, area, 88, y, 70);
         p.text(title, 143, y, 36, cream, true, 'left', 226);

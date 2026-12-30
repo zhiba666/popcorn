@@ -1,4 +1,4 @@
-import { BoardSupply, firstDay, counterpart, geneCost, offlineLimit, PRODUCTS } from './BoardSupply';
+import { BoardSupply, counterpart, geneCost, offlineLimit, PRODUCTS } from './BoardSupply';
 import { center, initialBoard, lastLaunchDay, maxGoodsLevel } from './Config';
 import type { Item, Order } from './Config';
 import { capacityOn, dayOrders, dayReward } from './orders/OrderProgress';
@@ -9,7 +9,7 @@ import { Farm } from './farm/Farm';
 import { researchCost, startingCash, startingCoins } from './farm/FarmGrowth';
 
 export { offlineLimit };
-import { readSave, saveVersion, type Save } from './SaveData';
+import { readSave, writeSave } from './SaveData';
 
 export type { Item, Order };
 export type Preset = 'start' | 'middle' | 'late' | 'complete';
@@ -20,6 +20,7 @@ export class Game {
     private wallet = { coins: startingCoins, cash: startingCash };
     farm = new Farm(this.wallet);
     supply = new BoardSupply(this.farm);
+    get calendar() { return this.supply.calendar; }
     get factory() { return this.supply; }
     get supplies() { return this.factory.state.supplies; }
     get elapsed() { return this.farm.clock; }
@@ -80,13 +81,12 @@ export class Game {
 
     save() {
         this.accountedAt = Math.max(this.accountedAt, Date.now());
-        const data: Save = {
-            v: saveVersion, farm: this.farm.snapshot(), cash: this.cash,
+        return writeSave(this.calendar, {
+            farm: this.farm.snapshot(), cash: this.cash,
             warehouse: this.warehouse, catalog: this.catalogSnapshot(), day: this.day, genes: this.genes,
             at: this.accountedAt, factory: this.supply.state, board: this.board,
             coins: this.coins, done: this.done, sound: this.sound, music: this.music,
-        };
-        return JSON.stringify(data);
+        });
     }
 
     private flushSupplies(farm = this.farm, factory = this.supply) {
@@ -140,7 +140,7 @@ export class Game {
         const s = g.supply;
         s.state.supplies.fill(1000, 0, 8);
         s.state.supplies[8] = 100;
-        while (s.next !== undefined && firstDay(s.next) <= g.day) {
+        while (s.next !== undefined && s.calendar.firstDay(s.next) <= g.day) {
             s.expand(s.stageAt(g.day));
             if (!g.build(s.next)) throw Error('预设机器无法建造');
         }
@@ -157,12 +157,12 @@ export class Game {
     get orderList() { return this.today; }
     current() { return this.today.filter(o => !this.done.includes(o.id)); }
     get settling() { return this.done.length === this.today.length; }
-    get capacity() { return capacityOn(this.day); }
+    get capacity() { return capacityOn(this.day, this.calendar); }
     get warehouseIndex() { return this.board.findIndex(c => c?.kind === 'warehouse'); }
     get orderGold() { return this.today.reduce((n, o) => n + o.gold, 0); }
     reward(day = this.day) {
-        const orders = day === this.day ? this.today : dayOrders(day);
-        const r = dayReward(day, orders);
+        const orders = day === this.day ? this.today : dayOrders(day, this.calendar);
+        const r = dayReward(day, orders, this.calendar);
         if (!this.supply.maxed || !r.genes) return r;
         const gold = orders.reduce((sum, o) => sum + o.gold, 0);
         return { ...r, genes: 0, gold: Math.max(gold, r.gold) };
@@ -176,7 +176,7 @@ export class Game {
         this.genes += r.genes;
         this.day++;
         this.done = [];
-        this.today = dayOrders(this.day);
+        this.today = dayOrders(this.day, this.calendar);
         this.supply.expand(this.supply.stageAt(this.day));
         return true;
     }
@@ -188,7 +188,7 @@ export class Game {
     get freeBuild() { return !this.supply.state.open[2]; }
     get blueprint() {
         const id = this.supply.next;
-        return id !== undefined && firstDay(id) <= this.day ? id : undefined;
+        return id !== undefined && this.calendar.firstDay(id) <= this.day ? id : undefined;
     }
     get missingField() {
         const id = this.blueprint;
@@ -243,7 +243,7 @@ export class Game {
         return tile;
     }
 
-    visible(i: number) { return visible(this.board, i, this.day); }
+    visible(i: number) { return visible(this.board, i, this.day, this.calendar); }
 
     // A shot may skip levels. Count only actual goods, including those in older saves.
     private catalogSnapshot() {
@@ -291,7 +291,7 @@ export class Game {
     }
 
     previewDrag(from: number, to: number): DragAction {
-        return this.settling ? '' : previewDrag(this.board, from, to, this.warehouse.length, this.day, this.capacity);
+        return this.settling ? '' : previewDrag(this.board, from, to, this.warehouse.length, this.day, this.capacity, this.calendar);
     }
 
     drag(from: number, to: number): DragAction {

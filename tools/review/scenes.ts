@@ -1,4 +1,4 @@
-import { createCanvas } from '@napi-rs/canvas';
+import { createCanvas, type Canvas } from '@napi-rs/canvas';
 import { mkdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { decorated } from '../../cocos/assets/scripts/Decor';
@@ -10,8 +10,7 @@ import { layout } from '../../cocos/assets/scripts/farm/FarmMap';
 import { FarmScreen } from '../../cocos/assets/scripts/farm/FarmScreen';
 import { defaultFarmScale } from '../../cocos/assets/scripts/farm/FarmView';
 import { tabTop } from '../../cocos/assets/scripts/ui/Navigation';
-import { maxSpeed } from '../../cocos/assets/scripts/workshop/Factory';
-import { createStage, setFarmScale } from './stage';
+import { createStage, farmPhoto } from './stage';
 import type { Recordings } from './flows';
 import type { Textures } from './textures';
 
@@ -20,7 +19,7 @@ const farmViews = [
     ['start', layout.spawn, defaultFarmScale, false, true],
     ['production', layout.fields[1].pickup, defaultFarmScale, true, true],
     ['harvest', layout.fields[2].plot, defaultFarmScale, true, true],
-    ['map', { x: layout.width / 2, y: layout.height / 2 }, W / (layout.width + 2 * 158), true, true],
+    ['map', { x: layout.width / 2, y: layout.height / 2 }, 'map', true, true],
     ['land', layout.fields[0].plot, defaultFarmScale, true, true],
     ['road', layout.dispatch, defaultFarmScale, true, true],
     ['close', layout.fields[0].pickup, 1.9, true, true],
@@ -60,13 +59,13 @@ export async function renderScenes(textures: Textures, root: string, rec?: Recor
         play.openFarm = () => {};
         return play;
     }
-    function draw(dir: string, name: string, render: () => void) {
+    function draw(dir: string, name: string, render: () => void | Canvas) {
         ctx.fillStyle = '#352324';
         ctx.fillRect(0, 0, W, H);
         seen.clear();
-        render();
+        const output = render() || canvas;
         if (!seen.size) throw Error('No art drawn in ' + name);
-        writeFileSync(join(dir, name + '.png'), canvas.toBuffer('image/png'));
+        writeFileSync(join(dir, name + '.png'), output.toBuffer('image/png'));
         const group = dir === farm ? 'farm' : 'workshop';
         if (rec) rec[group + '/' + name] = { frames: [...seen], logs: [] };
         shots[group].push(name);
@@ -83,9 +82,9 @@ export async function renderScenes(textures: Textures, root: string, rec?: Recor
         }
         const screen = new FarmScreen(viewport, session(game, name), async () => {});
         await screen.enter();
-        setFarmScale(screen, scale);
         screen.sceneReady = ready;
-        draw(farm, name, () => screen.render(stage, paint));
+        draw(farm, name, () => name === 'start' || name === 'intro'
+            ? screen.render(stage, paint) : farmPhoto(screen, stage, canvas, position, scale));
     }
 
     for (const day of [2, 12, 24, 30]) {
@@ -102,9 +101,11 @@ export async function renderScenes(textures: Textures, root: string, rec?: Recor
             capture('zoom');
         }
         if (day === 30) {
-            const { units, open } = play.game.factory.state;
-            units.forEach((unit, id) => { if (open[id]) unit.speed = maxSpeed; });
-            capture('max');
+            const f = play.game.factory;
+            f.state.supplies.fill(200);
+            for (let id=2; id<14; id++) f.fill(id,8);
+            play.tick(8);
+            capture('production');
             play.floor.panel = { id: 8 };
             capture('card');
             play.floor.panel = { id: 19 };

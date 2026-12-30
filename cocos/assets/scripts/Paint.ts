@@ -1,7 +1,7 @@
 import { ingredients, maxGoodsLevel, productTitles } from './Config';
 import type { Vibrate } from './engine/Vibration';
 import type { GameCue } from './SoundDesign';
-import { machineModel, riceCake, storeModel } from './workshop/WorkshopLayout';
+import { machineModel, storeModel } from './workshop/WorkshopLayout';
 import type { Point, Scenery } from './workshop/FactoryMap';
 
 export type { Point };
@@ -135,15 +135,10 @@ export function factoryGoodsArt(p: Paint, id: number, level: number, x: number, 
         if (p.workshopArt) return p.workshopArt(id ? 'plainRice' : 'plainPopcorn', x, y, size, size);
         return goodsArt(p, id ? ingredients.length : 0, id ? 1 : 3, x, y, size, opacity);
     }
-    if (id >= 8 && p.workshopArt && opacity === 1 && level <= 6) {
-        const width = size * goodsScale(id - 2, level);
-        return p.workshopArt(riceCake(id - 8, level), x, y, width, width);
-    }
     goodsArt(p, id - 2, level, x, y, size, opacity);
 }
 
-// Only the enamel pin is shared. Each tab must use the food artwork in
-// its own loaded bundles, even when the other tab's textures were trimmed.
+// Both tabs use the same product grids, even when one tab has been evicted.
 export function productPin(p: Paint, page: 'factory' | 'board', product: number, x: number, y: number,
                            size: number, angle = 0, opacity = 1) {
     if (!p.image || size <= 0 || opacity <= 0) return;
@@ -158,15 +153,13 @@ export function supplyIcon(p: Paint, id: number, x: number, y: number, size: num
     p.art('harvest', ingredientStart + id, x, y, size);
 }
 
-export function machineIcon(p: Paint, id: number, x: number, y: number, size: number, speed = 0) {
+export function machineIcon(p: Paint, id: number, x: number, y: number, size: number) {
     if (p.workshopArt && (id === 18 || id === 19))
         return p.workshopArt(storeModel(id), x, y, size, size, true);
     if (p.workshopArt && id < 16)
-        return p.workshopArt(machineModel(id, speed), x, y, size, size, true);
-    if (p.workshopArt && (id === 16 || id === 17)) {
-        p.workshopArt('spur', x, y, size * .82, size);
-        return factoryGoodsArt(p, id - 16, 1, x, y, size * .74);
-    }
+        return p.workshopArt(machineModel(id), x, y, size, size, true);
+    if (p.workshopArt && (id === 16 || id === 17))
+        return p.workshopArt('parcelBelt', x, y, size, size, true);
     if (id < 2) return baseMachineArt(p, id, x, y, size);
     if (id < 14) return machineArt(p, id - 2, x, y, size);
     if (id === 18) p.art('navigation', 3, x, y, size);

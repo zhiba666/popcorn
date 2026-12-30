@@ -1,17 +1,27 @@
 {
   "name": "popcorn",
   "private": true,
+  "engines": {
+    "node": ">=20.9.0"
+  },
   "scripts": {
     "test": "node tools/test.cjs",
+    "typecheck": "npm run typecheck:tests && npm run typecheck:cocos",
+    "typecheck:tests": "tsc -p tests",
+    "typecheck:cocos": "node tools/typecheck-cocos.cjs",
+    "farm:art": "node tools/farm/import.cjs",
+    "factory:art": "node tools/factory/import.cjs",
     "fonts": "node tools/fonts/subset.cjs",
     "review:art": "node tools/review/audit-run.cjs",
     "build": "node tools/build/build.cjs",
     "build:douyin": "node tools/build/build.cjs douyin"
   },
   "devDependencies": {
-    "esbuild": "^0.28.2",
     "@napi-rs/canvas": "0.1.100",
+    "@types/node": "24.19.5",
+    "esbuild": "0.28.2",
     "fonteditor-core": "2.6.3",
-    "sharp": "0.35.5"
+    "sharp": "0.35.5",
+    "typescript": "5.8.2"
   }
 }

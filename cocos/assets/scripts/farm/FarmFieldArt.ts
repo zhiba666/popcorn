@@ -1,39 +1,30 @@
 import type { SkinAtlas } from '../Decor';
 import { W } from '../Viewport';
 import { harvestKinds } from './Farm';
-import { cropSizes, pivots } from './FarmData';
+import { cropSizes, cropSkins, pivots } from './FarmData';
+import { renderArt } from './FarmRenders';
 import { fields, gridIndex } from './FarmMap';
-import { orchardArt } from './FarmOrchard';
-import { registerRows } from './FarmRows';
 import type { Brush } from './FarmSprites';
 
 type Rect = [number, number, number, number];
-type Field = typeof fields[number];
+export const fieldSkins = fields.map(field => ({ ...field, crop: cropSkins[harvestKinds[field.area]] }));
+type Field = typeof fieldSkins[number];
 type Frame = { id: string; x: number; y: number; w: number; h: number; flip: boolean; crop?: Rect };
 
-// Extra crops load once the first non-corn field opens. All UI icons stay in the base bundle.
-export const extraFarmPages = new Set(['district-land', 'rice-land', 'field-harvest', 'picking']);
+// Later fields and their full-size machinery arrive together.
+export const extraFarmPages = new Set(['district-land', 'rice-land', 'field-harvest', 'picking', 'production-line']);
 
-// One ingredient is shared by every flight, worker, basket and
-// inventory indicator. Other screens can load without the farm bundle.
+// Inventory retains the shared icons. In-world crops use the matching Blender props.
 export const fieldArt: SkinAtlas = {
   fullPack: { page: 'farm-hud', rect: [4, 4, 112, 116] },
   farmToast: { page: 'farm-hud', rect: [4, 128, 76, 84], corner: 36 },
-  ...orchardArt,
-  rgTurf:    { page: 'district-land', rect: [0, 0, 384, 512] },
-  nutTurf:   { page: 'district-land', rect: [384, 0, 384, 512] },
-  cocoaTurf: { page: 'district-land', rect: [768, 0, 384, 512] },
-  caneSoil:  { page: 'district-land', rect: [0, 512, 384, 512] },
-  berrySoil: { page: 'district-land', rect: [384, 512, 384, 512] },
-  wheatSoil: { page: 'district-land', rect: [768, 512, 384, 512] },
+  farm50: { page: 'farm-controls', rect: [756, 356, 64, 64] },
+  farm55: { page: 'farm-controls', rect: [336, 332, 64, 64] },
+  caneChip: { page: 'farm-controls', rect: [4, 448, 64, 64] },
 };
 export const milkOffset = { x: 61, y: -28 };
-const ingredients = ['corn', 'milk', 'cane', 'nut', 'wheat', 'cocoa', 'rice', 'farm55', 'farm50', 'caneChip', 'farm48', 'berry'];
-ingredients.forEach((name, i) => {
-  const area = harvestKinds.findIndex(kind => kind === name);
-  fieldArt[area < 0 ? name : 'farmCrop' + area] = {
-    page: 'ingredients', rect: [i % 4 * 192, Math.floor(i / 4) * 192, 192, 192],
-  };
+harvestKinds.forEach((_, i) => {
+  fieldArt['farmCrop' + i] = { page: 'farm-controls', rect: [4 + 104 * i, 743, 96, 96] };
 });
 
 const riceArea = harvestKinds.indexOf('rice');
@@ -46,45 +37,33 @@ export function stripId(area: number, ripe: boolean) {
 
 const rows = new Map<string, Field>();
 const trees = new Map<string, Field>();
-const beds: Field[] = [];
 
-// Each four-plant strip doubles as four individual sprites for harvesting.
-function registerStrip(id: string, page: string, x: number, y: number, cell: number, h: number) {
-  fieldArt[id] = { page, rect: [x, y, 4 * cell, h] };
+// The same four-plant strip supplies batch draws and individual swaying stems.
+for (const [id, frame] of Object.entries(renderArt)) {
+  if (frame.page !== 'corn-stalks' && frame.page !== 'field-harvest') continue;
+  fieldArt[id] = frame;
+  if (!/^(row\d+(ripe|cut)|rice(Ripe|Cut))\d+$/.test(id)) continue;
+  const { page, rect: [x,y,w,h] } = frame, cell = w / 4;
   for (let i = 0; i < 4; i++) fieldArt[id + '-' + i] = { page, rect: [x + i * cell, y, cell, h] };
 }
 
-for (let v = 0; v < 3; v++) {
-  const page = 'rice-stalks';
-  registerStrip('riceRipe' + v, page, 6, 6 + v * 110, 100, 110);
-  registerStrip('riceCut' + v, page, 6, 342 + v * 34, 100, 34);
-  if (v < 2) fieldArt['riceSprout' + v] = { page, rect: [6 + v * 100, 450, 100, 84] };
-}
-
-registerRows(registerStrip, fieldArt);
-for (let v = 0; v < 3; v++) {
-  const page = 'corn-stalks';
-  const ripe = stripId(0, true) + v, cut = stripId(0, false) + v;
-  registerStrip(ripe, page, 6, 6 + v * 154, 100, 154);
-  registerStrip(cut, page, 6, 474 + v * 42, 100, 42);
-  fieldArt['cornSprout' + v] = { page, rect: [6 + v * 100, 606, 100, 84] };
-}
-
-// Resolve legacy plant identifiers to the current planting grids. Corn, cane
-// and wheat share rgStubble and are distinguished by their cut widths.
-for (const field of fields) {
+// Keep the planting grid fixed even when a single stem is resized or tilted.
+for (const field of fieldSkins) {
   const { area, crop } = field, kind = harvestKinds[area];
   if (kind === 'milk' || kind === 'rice') continue;
   if (kind === 'nut' || kind === 'cocoa') {
     trees.set(crop.ripe, field);
     trees.set(crop.cut, field);
   } else {
-    beds.push(field);
     rows.set(stripId(area, true), field);
     rows.set(stripId(area, false), field);
     rows.set(crop.ripe, field);
-    if (kind === 'berry') rows.set(crop.cut, field);
+    rows.set(crop.cut, field);
   }
+}
+
+export function treeVariant(row: number, col: number) {
+  return ((row * 13) ^ (col * 7)) % 3;
 }
 
 export function fieldFrame(id: string, x: number, y: number, w: number, h: number,
@@ -94,10 +73,10 @@ export function fieldFrame(id: string, x: number, y: number, w: number, h: numbe
     const [width, height] = cropSizes[id];
     const [, top, , partHeight] = crop ?? [0, 0, width, height];
     const rootY = y + (height * pivots[id][1] - top - partHeight / 2) * h / partHeight;
-    const { row, col } = gridIndex(tree.area, x, rootY);
-    return { id: id + ((row * 13 ^ col * 7) % 3), x, y, w, h, flip, crop };
+    const { row, col } = gridIndex(tree.area, x - (rootY-y)*Math.sin(angle), y + (rootY-y)*Math.cos(angle));
+    return { id: id + treeVariant(row, col), x, y, w, h, flip, crop };
   }
-  const field = id === 'rgStubble' ? beds.find(f => f.crop.cut === id && f.crop.cutWidth === w) : rows.get(id);
+  const field = rows.get(id);
   if (!field) return;
   const { plot, area } = field;
   const strip = id.startsWith('row'), ripe = id === field.crop.ripe || id === stripId(area, true);
@@ -129,6 +108,8 @@ export function farmBrush(p: Brush, clip?: WorldView): Brush {
     },
     art(sheet, i, x, y, w, h = w, alpha, flip) {
       if (clip && outside(x, y, w / 2, h / 2)) return;
+      if (clip && sheet === 'harvest' && harvestKinds[i - 72])
+        return p.image(harvestKinds[i - 72] + 'Raw', x * scale, y * scale, w * scale, h * scale, alpha, 0, flip);
       const id = sheet === 'harvest' ? 'farmCrop' + (i - 72) : sheet + i;
       if (fieldArt[id]) p.image(id, x * scale, y * scale, w * scale, h * scale, alpha, 0, flip);
       else p.art(sheet, i, x * scale, y * scale, w * scale, h * scale, alpha, flip);
@@ -151,12 +132,13 @@ export function farmBrush(p: Brush, clip?: WorldView): Brush {
         if (outside(x, y, radius || w / 2, radius || h / 2)) return;
       }
       if (clip?.previews?.has(id)) {
-        id += 'Preview';
         if (crop) {
-          // Match adjacent edges during the eight-strip reclamation animation.
-          const [u,v,a,b] = crop, l = Math.round(u/4), t = Math.round(v/4);
-          crop = [l,t,Math.round((u+a)/4)-l,Math.round((v+b)/4)-t];
+          // Match the edges of adjacent slices, including odd-sized plots.
+          const [, , sw, sh] = renderArt[id].rect, [, , pw, ph] = renderArt[id + 'Preview'].rect;
+          const [u,v,a,b] = crop, l = Math.round(u*pw/sw), t = Math.round(v*ph/sh);
+          crop = [l,t,Math.round((u+a)*pw/sw)-l,Math.round((v+b)*ph/sh)-t];
         }
+        id += 'Preview';
       }
       const corner = fieldArt[id]?.corner;
       if (corner) slice = [corner, corner, Math.min(.5, Math.min(w, h) / (2 * corner + 8)) * corner * scale];

@@ -1,3 +1,4 @@
+import { PageRouter } from '../ui/PageRouter';
 import type { Game } from '../Game';
 import type { GameCue } from '../SoundDesign';
 import { ArtTask } from '../ArtBundles';
@@ -23,6 +24,7 @@ interface FarmPacks {
 
 type Button = MainPage | 'retry' | 'dismiss';
 interface FarmHost {
+    readonly pages?: PageRouter;
     readonly game: Game;
     cue?(event: GameCue, variant?: number): void;
     selectPage(page: MainPage): void;
@@ -53,10 +55,12 @@ export class FarmScreen {
     private lastPickup=-Infinity;
     private fundingDirty=false;
     private lastWorkPulse=-Infinity;
-    active=false;
+    private readonly pages: PageRouter;
+    get active() { return this.pages.current === 'farm'; }
     constructor(private readonly viewport:Viewport, private readonly play:FarmHost,
         prepare: (background: boolean, wanted: () => boolean) => Promise<void>,
         private readonly vibrate?:()=>void, private readonly packs: FarmPacks = {}) {
+        this.pages = play.pages ?? new PageRouter();
         this.base = new ArtTask(prepare, undefined, packs.releaseBase);
         this.extra = packs.extra;
         this.work = packs.work;
@@ -103,15 +107,20 @@ export class FarmScreen {
         if (this.needsWork && this.work?.state === 'idle') void this.work.load();
         if (!this.extra || this.extra.state === 'ready' || this.extra.state === 'loading') return;
         const farm=this.game.farm,{fields,player,cash}=farm;
+        if (!fields[0].open) return;
         if (this.view.needsExtraArt(farm)) {
             if (this.extra.state === 'idle') void this.extra.load();
             return;
         }
-        if (this.packs.canWarm?.() === false) return;
-        const gate=fields[1].stations.find(s=>s.action==='unlock')!;
-        const approaching=this.base.state==='ready' && distance(player,gate)<360 && fields[1].canUnlock() &&
-            spendableCash(cash,fields[0].line)>=(farm.price(gate)??Infinity);
-        if (approaching || fields.some(field => field.open && usesExtraArt(field))) void this.extra.warm();
+        if (this.base.state !== 'ready' || this.needsWork || this.packs.canWarm?.() === false) return;
+        // Keep the corn route independent. The first payment on the dairy mill
+        // gives its full-size art a head start, but never holds up construction.
+        const station = farm.funding?.station;
+        const building = station?.area === 1 && station.action === 'mill';
+        const gate = fields[1].stations.find(s => s.action === 'unlock')!;
+        const approaching = fields[1].canUnlock() && distance(player,gate) < 360 &&
+            spendableCash(cash,fields[0].line) >= (farm.price(gate) ?? Infinity);
+        if (building || approaching || fields.some(field => field.open && usesExtraArt(field))) void this.extra.warm();
     }
 
     private get height(){return H+this.viewport.extra}
@@ -119,7 +128,7 @@ export class FarmScreen {
     private get game(){return this.play.game}
 
     async enter() {
-        this.active=true;
+        this.pages.enterFarm(() => { this.hide(); this.play.persist(); });
         this.elapsed=0;
         this.dock.enter(0);
         this.extra?.keep();
@@ -194,13 +203,12 @@ export class FarmScreen {
             this.vibrate?.();
         }
         if(this.upgrades?.advance(dt))this.upgrades=undefined;
-        const station=input?.completed;
-        if(station){
-            if(station.action==='research'||station.action==='office'||(station.action==='mill'&&f.options(station).length)){
+        if(input?.completed){
+            if(input.outcome==='panel'){
                 this.cancel();
-                this.upgrades=new FarmUpgrades(station,g);
+                this.upgrades=new FarmUpgrades(input.completed,g);
                 this.play.cue?.('open');
-            }else if(f.purchase(station)){
+            }else if(input.outcome==='constructed'){
                 this.fundingDirty=false;
                 this.play.cue?.('construct');
                 this.saveChange();
@@ -288,9 +296,7 @@ export class FarmScreen {
         this.game.farm.stop();
         if(hit===undefined||hit!==this.button(x,v*this.height/H))return;
         if(hit==='board'||hit==='factory'){
-            this.hide();
-            this.play.persist();
-            this.active=false;
+            if (!this.play.pages) this.pages.show(hit);
             this.play.selectPage(hit);
             return;
         }

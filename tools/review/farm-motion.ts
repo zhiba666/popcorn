@@ -162,7 +162,7 @@ export async function farmMotion({ play, stage, paint, sequence, clear, tap }: S
             render();
         });
         farm.stop();
-        center({ x: layout.width / 2, y: layout.height / 2 }, .259);
+        center({ x: layout.width / 2, y: layout.height / 2 }, .268);
         sequence('valley', 2, 2, [0, cy - 342, 750, 684], i => {
             screen.sceneReady = i % 2 === 1;
             for (const f of farm.fields) f.open = f.line.mill = i >= 2;
@@ -250,18 +250,20 @@ export async function farmMotion({ play, stage, paint, sequence, clear, tap }: S
 
     {
         const { screen, farm, center, render } = await visit(false);
-        const field = farm.fields[0];
+        // The pasture lock and trough are rendered into both dormant surfaces.
+        farm.fields[0].open = farm.fields[0].line.mill = true;
+        const field = farm.fields[1];
         field.line.mill = true;
-        center({ x: field.plot.x - 140, y: field.plot.y }, 1.3);
+        center({ x: field.plot.x + 65, y: field.plot.y }, 1.3);
         Object.assign(farm.player, field.gate);
-        setFarmScale(screen, 1.3, { x: field.plot.x - 140, y: field.plot.y });
+        setFarmScale(screen, 1.3, { x: field.plot.x + 65, y: field.plot.y });
         const locks = sequence('field-lock', 5, 2, [234, cy - 224, 282, 372], i => {
             screen.sceneReady = i >= 5;
             field.open = i % 5 !== 0;
             screen.view.follow(farm, [.03, .08, .075, .115, .19][i % 5]);
             render();
         });
-        for (const id of ['fallowLock', 'fallowOpen', 'fallowLockPreview', 'fallowOpenPreview']) {
+        for (const id of ['milkLocked', 'milkLockedPreview', 'milkBed', 'milkRailL']) {
             if (!locks.has(id)) throw Error('Missing lock: ' + id);
         }
     }
@@ -271,10 +273,10 @@ export async function farmMotion({ play, stage, paint, sequence, clear, tap }: S
         screen.sceneReady = true;
         const fence = sequence('fences', 6, 2, [135, cy - 178, 480, 282], i => {
             const row = Math.floor(i / 6), frame = i % 6;
-            const field = fields[row], {x, top} = field.plot;
+            const field = fields[row ? 1 : 2], {x, top, height} = field.plot;
             field.line.mill = true;
             if (!frame) {
-                setFarmScale(screen, 1.56, {x:x+(row ? 0 : -148), y:top-17});
+                setFarmScale(screen, 1.56, {x, y:top+height});
                 Object.assign(farm.player, field.gate);
                 screen.view.relocate(farm);
             }
@@ -282,7 +284,7 @@ export async function farmMotion({ play, stage, paint, sequence, clear, tap }: S
             screen.view.follow(farm, [.12, .08, .135, .15, .16, .39][frame]);
             render();
         });
-        for (const id of ['rgRail', 'rgWhiteRail', 'rgBrokenRail', 'rgBrokenWhiteRail']) {
+        for (const id of ['caneRailL', 'caneRailR', 'milkRailL', 'milkRailR']) {
             if (!fence.has(id)) throw Error('Missing fence: ' + id);
         }
     }

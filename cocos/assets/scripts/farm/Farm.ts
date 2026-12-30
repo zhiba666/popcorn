@@ -37,6 +37,7 @@ export type Wallet={coins:number; cash:number};
 type Snapshot=ReturnType<Farm['snapshot']>;
 type Dwell={station:FarmStation;elapsed:number;seconds:number};
 type Funding=Dwell & {amount:number;paid:number;bundle:number};
+type StationVisit={station:FarmStation;outcome:'constructed'|'panel'|'denied'};
 type Parcel={area:number;arrival:number};
 type CargoTarget=Machine|Shelf|typeof dock;
 type Cargo={target:CargoTarget;elapsed:number;next:number;parcels:Parcel[]};
@@ -266,6 +267,10 @@ export class Farm {
         return true;
     }
 
+    private construct(station:FarmStation):StationVisit {
+        return {station,outcome:this.purchase(station)?'constructed':'denied'};
+    }
+
     private fund(s:FarmStation,dt:number) {
         if(!this.funding&&!this.startFunding(s))return;
         const v=this.funding!;
@@ -277,14 +282,13 @@ export class Farm {
         if(due<=v.paid)return;
         const amount=Math.min(due-v.paid,spendableCash(this.cash,this.fields[0].line,s));
         if(amount){
+            // Commit the final payment and building together. Only partial credit is saveable.
+            if(amount===this.price(s))return this.construct(s);
             this.wallet.cash-=amount;
             this.deposits.set(s,this.paid(s)+amount);
             v.paid+=amount;
         }
-        if(v.paid===v.amount||!amount){
-            this.funding=undefined;
-            if(this.price(s)===0)return s;
-        }
+        if(v.paid===v.amount||!amount)this.funding=undefined;
     }
     upgrade(s:FarmStation,key:string) {
         const item=this.options(s).find(o=>o.key===key);
@@ -392,13 +396,14 @@ export class Farm {
         this.advanceCargo(dt,beforeLanding);
     }
 
-    private stay(target:FarmStation|CargoTarget|undefined,dt:number) {
+    private stay(target:FarmStation|CargoTarget|undefined,dt:number):StationVisit|undefined {
         if(target!==this.dwell?.station)this.dwell=undefined;
         if(this.funding&&target!==this.funding.station)this.funding=undefined;
         if(target!==this.finished)this.finished=undefined;
         if(!target||'kind' in target||this.finished===target)return;
         if(this.funding)return this.fund(this.funding.station,dt);
-        if(this.cost(target)&&!this.options(target).length){
+        const cost=this.cost(target);
+        if(cost&&!this.options(target).length){
             // Do not buy a building just by running across its pad.
             if(!this.moving&&dt>0)return this.fund(target,dt);
             return;
@@ -408,7 +413,7 @@ export class Farm {
         visit.elapsed+=dt;
         if(visit.elapsed+1e-8>=visit.seconds){
             visit.elapsed=visit.seconds;
-            return target;
+            return cost===0?this.construct(target):{station:target,outcome:'panel'};
         }
     }
 
@@ -587,7 +592,8 @@ export class Farm {
         const continuing=!!this.cargo;
         if(!continuing&&held>0&&target&&'kind' in target)this.cargo=cargoPlan(target,this);
         this.advanceCargo(continuing?dt:held,beforeLanding);
-        return {hit,harvested,completed:this.stay(target,held)};
+        const visit=this.stay(target,held);
+        return {hit,harvested,completed:visit?.station,outcome:visit?.outcome};
     }
     canWalk(x:number,y:number) {
         return walkable(x,y,this.fields)&&!this.fields.some(f=>!f.open&&insidePlot(f.plot,x,y));

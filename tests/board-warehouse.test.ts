@@ -31,7 +31,7 @@ test('first construction leaves the warehouse movable alongside the new dispense
     equal(g.board[center], null);
     ok(g.build(2));
     equal(g.warehouseIndex, home);
-    equal(g.board[center]?.kind, 'source');
+    equal(g.board.at(center)?.kind, 'source');
     equal(g.board.filter(c => !c).length, 13);
     equal(g.drag(center, home), 'swap');
     equal(g.warehouseIndex, center);

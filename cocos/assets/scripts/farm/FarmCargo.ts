@@ -17,7 +17,7 @@ export function drawCargo(p: Brush, area: number, processed: boolean, x: number,
         (processed ? packet : produce)(p, area, pos.x + offset, pos.y, size * .78);
     }
     // Return the woven front lip to the foreground, tucking the first layer inside.
-    const offset = size * .20;
+    const offset = size * 22 / 108;
     p.image('rgBasket', x - Math.sin(tilt) * offset, y + Math.cos(tilt) * offset,
-        size, size * .6, 1, tilt, false, undefined, [0, 77, 192, 115]);
+        size, size * 64 / 108, 1, tilt, false, undefined, [0, 44, 108, 64]);
 }

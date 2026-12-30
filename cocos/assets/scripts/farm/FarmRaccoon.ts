@@ -1,31 +1,5 @@
-import type { SkinAtlas } from '../Decor';
 import { flightSeconds, harvestKinds, type Farm, type Reward, type Spot } from './Farm';
 import { harvest, playerValues } from './FarmGrowth';
-
-const page = 'raccoon';
-export const raccoonArt: SkinAtlas = {};
-
-// Front, right, back, front-right, back-right. All directions share the same
-// 192px cell and boot baseline at y=184. Left-facing views mirror these frames.
-[16, 20, 24, 58, 62].forEach((first, row) => {
-    for (let step = 0; step < 4; step++) {
-        raccoonArt['farm' + (first + step)] = {
-            page, rect: [4 + step * 200, 4 + row * 200, 192, 192],
-        };
-    }
-});
-
-for (let i = 0; i < 4; i++) {
-    raccoonArt['greet' + i] = { page, rect: [4 + i * 200, 1004, 192, 192] };
-}
-
-// In the wider poses the boot anchor is (88, 146), still 38.5 world
-// units below the centre. The extra width accommodates the pail and paws.
-for (const [row, set] of ['pail', 'berryPick', 'reach'].entries()) {
-    for (let i = 0; i < 4; i++) {
-        raccoonArt[set + i] = { page: 'picking', rect: [4 + i * 184, 4 + row * 168, 176, 160] };
-    }
-}
 
 const releaseAt = .37, landingAt = .228;
 export type Handful = Spot & { crop: Reward; side: number; release: number };

@@ -116,7 +116,7 @@ export async function auditFiles(out: string, { images, frames, grids }: Texture
             } else if (['dispensers#12', 'dispensers#13', 'icons#7', 'shop7'].includes(key)) {
                 fallback.push(key);
                 usage = 'fallback';
-            } else if (['icons#6', 'wood2', 'wood3'].includes(key)) {
+            } else if (key === 'icons#6') {
                 reserve.push(key);
                 usage = 'reserve';
             } else {

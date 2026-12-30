@@ -5,9 +5,10 @@ import sharp from 'sharp';
 import { Farm, farmToSupply, newWorker, flightSeconds, gateRadius, harvestKinds, officeStation, workerStations, loaderStation, ringDepth, unloadSeconds,
     stationVisible } from '../cocos/assets/scripts/farm/Farm';
 import { construction, harvest, loadingValues, startingCoins, startingCash } from '../cocos/assets/scripts/farm/FarmGrowth';
-import { distance, fields, gridIndex, layout, onRoad, roads } from '../cocos/assets/scripts/farm/FarmMap';
+import { distance, gridIndex, layout, onRoad, roads } from '../cocos/assets/scripts/farm/FarmMap';
 import { recipe } from '../cocos/assets/scripts/farm/FarmLine';
-import { cropSizes, sceneSlots } from '../cocos/assets/scripts/farm/FarmData';
+import { cropSizes, cropSkins, sceneFarmPages } from '../cocos/assets/scripts/farm/FarmData';
+import { mapTiles } from '../cocos/assets/scripts/farm/FarmRenders';
 import type { FarmStation, Field } from '../cocos/assets/scripts/farm/Farm';
 import { Game, offlineLimit } from '../cocos/assets/scripts/Game';
 import { ArtTask, workFarmPages } from '../cocos/assets/scripts/ArtBundles';
@@ -196,6 +197,7 @@ test('crop reactions use bounded atlas parts and distinct paths from the plant t
                 ok(u>=0 && v>=0 && a>0 && b>0 && u+a<=width && v+b<=height,id);
                 if(angle)parts.add(id);
             }
+            if(angle && !crop && (id==='rgHazelBare'||id==='rgCocoaBare'))parts.add(id);
             if(id==='cowBody'||(id==='cowSmile'&&angle))parts.add(id);
             if(id==='farm50'||id==='farm55'||(id==='caneChip'&&angle))parts.add(id);
         },
@@ -224,7 +226,7 @@ test('crop reactions use bounded atlas parts and distinct paths from the plant t
             equal(start.length,1);equal(motion.length,1);
             ok(motion[0].y<start[0].y && at(.17)[0].y>start[0].y);
         }else if(kind==='nut'||kind==='cocoa'){
-            ok(parts.has(fields[i].crop.cut));
+            ok(parts.has(cropSkins[kind].cut));
             equal(motion.length,1);
             ok(at(.19)[0].y>start[0].y);
             // The pod swings with its branch before dropping. The first nut drops immediately.
@@ -261,7 +263,7 @@ test('all eight areas require separate mill and gate visits, with no upgrade or 
     equal(f.cash,startingCash);
     for(const [area,field] of f.fields.entries()){
         if(area===1)g.cash=1e6;
-        const before=f.cash;
+        const before:number=f.cash;
         const next=f.fields[area+1];
         ok(field.canBuild()&&!field.canUnlock());
         if(next)ok(!next.canBuild()&&!next.canUnlock());
@@ -295,7 +297,7 @@ test('a starter with exactly the cost of a mill can open corn at zero balance',(
     equal(f.control(1.4).completed,undefined);
     f.interruptDwell();
     equal(f.control(.2).completed,undefined);
-    ok(f.purchase(f.control(1.31).completed!));
+    equal(f.control(1.31).outcome,'constructed');
     equal(f.cash,0);
     const restored=new Game(game.save());
     ok(!restored.loadFailed);
@@ -304,7 +306,7 @@ test('a starter with exactly the cost of a mill can open corn at zero balance',(
     stand(farm,0,'unlock');
     equal(farm.price(farm.station!),0);
     equal(farm.control(1.49).completed,undefined);
-    ok(farm.purchase(farm.control(.01).completed!));
+    equal(farm.control(.01).outcome,'constructed');
     equal(farm.cash,0);
     ok(farm.fields[0].open&&farm.fields[1].canBuild());
     equal(farm.control(2).completed,undefined);
@@ -1627,16 +1629,101 @@ test('a warning can drop speculative work and distant fields but cannot erase vi
     await screen.enter();
     await extra.load();
     screen.view.relocate(farm);
-    ok(drawFarm(screen).images.has('rgTurf'));
+    ok(drawFarm(screen).images.has('milkBed'));
     ok(!screen.view.needsExtraArt(farm));
     screen.trimOptional();
     equal(extra.state, 'ready');
     Object.assign(farm.player, farm.fields[4].gate);
     screen.view.relocate(farm);
-    ok(!drawFarm(screen).images.has('rgTurf'));
+    ok(!drawFarm(screen).images.has('milkBed'));
     screen.trimOptional();
     equal(extra.state, 'idle');
-    ok(screen.ready && work.state === 'ready');
+    ok(screen.ready);
+    equal(work.state, 'ready');
+});
+
+test('dairy construction swaps resolutions independently of the map and can survive a trim', async () => {
+    const play = host(), farm = play.game.farm;
+    play.game.cash = 10000;
+    openCorn(farm);
+    stand(farm, 1, 'mill');
+    farm.player.x -= 100; // The ring icon is hidden while standing on the pad.
+    let finish!: () => void;
+    const pending = new Promise<void>(resolve => { finish = resolve; });
+    const extra = new ArtTask(background => {
+        ok(background);
+        return pending;
+    });
+    const screen = new FarmScreen(new Viewport(), play, async () => {}, undefined, { extra });
+    await screen.enter();
+    equal(extra.state, 'idle');
+    screen.sceneReady = false;
+    const site = drawFarm(screen).images;
+    ok(site.has('milkSitePreview') && site.has('rgLandPreview') && site.has('cropMill1Preview'));
+    stand(farm, 1, 'mill');
+    screen.view.relocate(farm);
+    screen.tick(.05);
+    equal(extra.state, 'loading');
+    screen.tick(1.5);
+    screen.tick(.3);
+    ok(screen.ready && farm.fields[1].line.mill && !farm.fields[1].open);
+    const cuts = () => {
+        const parts: {id:string; shape:number[]; crop:number[]}[] = [];
+        screen.render({
+            ...recorder(farmArt).stage,
+            image(id, x, y, w, h, _a, _angle, _flip, _slice, crop) {
+                if (id.startsWith('cropMill1') && crop) parts.push({id, shape:[x,y,w,h], crop});
+            },
+        });
+        return parts;
+    };
+    const before = cuts();
+    equal(before.length, 3);
+    ok(before.every(part => part.id === 'cropMill1Preview'));
+    deepStrictEqual(before.map(part => part.crop), [[0,98,138,40],[0,46,138,52],[0,0,138,46]]);
+    finish();
+    await extra.load();
+    const after = cuts();
+    ok(after.every(part => part.id === 'cropMill1'));
+    deepStrictEqual(after.map(part => part.shape), before.map(part => part.shape));
+    ok(drawFarm(screen).images.has('rgLandPreview'));
+    screen.sceneReady = true;
+    screen.trimOptional();
+    equal(extra.state, 'idle');
+    ok(drawFarm(screen).images.has('rgLandNW'));
+    deepStrictEqual(cuts(), before);
+});
+
+test('a returning player can see all seven machines and cargo without the scenery or crop downloads', async () => {
+    const play = host(), farm = play.game.farm;
+    const extra = new ArtTask(async () => {});
+    const screen = new FarmScreen(new Viewport(), play, async () => {}, undefined, {extra, canWarm: () => false});
+    for (const field of farm.fields) {
+        field.open = field.line.mill = true;
+        field.line.input = 10;
+    }
+    for (let i = 1; i < farm.fields.length; i++) {
+        stand(farm, i, 'mill');
+        screen.sceneReady = false;
+        await screen.enter();
+        ok(screen.ready);
+        const cold = drawFarm(screen).images;
+        for (const id of cold.keys()) {
+            const page = farmArt[id]?.page;
+            if (page) ok(!extraFarmPages.has(page) && !sceneFarmPages.has(page), id);
+        }
+        await extra.load();
+        screen.sceneReady = true;
+        const full = drawFarm(screen).images;
+        for (const id of ['cropMill' + i, 'hopperRim' + i]) {
+            ok(cold.has(id + 'Preview') && full.has(id), id);
+            deepStrictEqual(cold.get(id + 'Preview'), full.get(id), id);
+        }
+        const raw = harvestKinds[i] + 'Raw';
+        ok(cold.has(raw), raw);
+        deepStrictEqual(cold.get(raw), full.get(raw), raw);
+        extra.drop();
+    }
 });
 
 test('pasture art preloads on unlock and never blocks the distant corn field or navigation',async()=>{
@@ -1668,7 +1755,7 @@ test('pasture art preloads on unlock and never blocks the distant corn field or 
     await demo.enter();
     ok(!demo.ready && drawFarm(demo).labels.includes('合 成'));
     finish();await loading;
-    ok(demo.ready && drawFarm(demo).images.has('rgTurf'));
+    ok(demo.ready && drawFarm(demo).images.has('milkBed'));
     equal(loads,1);
     Object.assign(f.player, f.fields[1].plants[0]);
     advance(play.game,1.2);
@@ -1696,9 +1783,9 @@ test('a slow field download preserves the first unlock animation without delayin
     ok(demo.ready);
     demo.tick(.12);
     const reveal=drawFarm(demo).images;
-    ok(reveal.has('fallowTrough') && reveal.has('rgCow') && reveal.has('farm44'));
+    ok(reveal.has('milkLocked') && reveal.has('rgCow') && reveal.has('farm44'));
     demo.tick(1);
-    ok(!drawFarm(demo).images.has('fallowTrough'));
+    ok(!drawFarm(demo).images.has('milkLocked'));
 });
 
 test('failed pasture download allows retry and can be left via the workshop tab',async t=>{
@@ -1779,7 +1866,7 @@ test('farm pages fit the real texture bounds, with an exit available even on loa
         if (!/\.(png|jpg|webp)$/.test(name)) continue;
         const path = 'cocos/assets/'+dir+'/'+name;
         const page = name.split('.')[0];
-        equal(dir, extraFarmPages.has(page) ? 'farm-extra' : sceneSlots[page] ? 'farm-scene' :
+        equal(dir, extraFarmPages.has(page) ? 'farm-extra' : sceneFarmPages.has(page) ? 'farm-scene' :
             workFarmPages.has(page) ? 'farm-work' : 'farm', name);
         const meta = JSON.parse(readFileSync(path+'.meta','utf8'));
         const {width,height}=await sharp(path).metadata();
@@ -1793,14 +1880,21 @@ test('farm pages fit the real texture bounds, with an exit available even on loa
         dimensions.set(page,[width,height]);
     }
     deepStrictEqual(new Set(dimensions.keys()), new Set(Object.values(farmArt).map(frame => frame.page)));
-    deepStrictEqual(dimensions.get('ring-land'), [530, 530]);
-    deepStrictEqual(dimensions.get('ring-ground'), [400, 400]);
+    deepStrictEqual(dimensions.get('ring-land'), [884, 1024]);
+    ok(!dimensions.has('farm-land'));
+    for (const corner of ['nw','ne','sw','se'])
+        deepStrictEqual(dimensions.get('farm-land-' + corner), [1088,1256]);
     deepStrictEqual(dimensions.get('bear-crew'), [672, 1176]);
-    deepStrictEqual(dimensions.get('ring-houses'), [316, 208]);
-    deepStrictEqual(dimensions.get('production-line'), [1032, 1080]);
-    deepStrictEqual(dimensions.get('raccoon'), [800, 1200]);
-    deepStrictEqual(dimensions.get('duck-pond'), [386, 142]);
-    deepStrictEqual(dimensions.get('scene-preview'), [1220, 492]);
+    deepStrictEqual(dimensions.get('production-line'), [1540,1042]);
+    deepStrictEqual(dimensions.get('mill-preview'), [1022,363]);
+    deepStrictEqual(dimensions.get('corn-land'), [844,953]);
+    ok(!dimensions.has('ingredients'));
+    deepStrictEqual(dimensions.get('raccoon'), [800,1200]);
+    deepStrictEqual(dimensions.get('stead'), [864,796]);
+    deepStrictEqual(dimensions.get('district-land'), [1398,1447]);
+    deepStrictEqual(dimensions.get('field-harvest'), [1558,1505]);
+    deepStrictEqual(dimensions.get('fallow'), [1398,1251]);
+    deepStrictEqual(dimensions.get('scene-preview'), [711,638]);
     for(const [id,{page,rect:[x,y,w,h]}] of Object.entries(farmArt)){
         const [width,height] = dimensions.get(page)!;
         ok(x>=0 && y>=0 && w>0 && h>0 && x+w<=width && y+h<=height,id);
@@ -1829,9 +1923,9 @@ test('farm pages fit the real texture bounds, with an exit available even on loa
     await demo.enter();
     demo.render(draw);
     ok(!labels.has('地图') && !labels.has('拖动摇杆，自动收割'));
-    for(const id of ['rgLand','fallowStraw','farm16','farm34'])ok(painted.has(id),id);
+    for(const id of ['rgLandNW','rgLandSW','cornLocked','farm16','farm34'])ok(painted.has(id),id);
     // Visit each landmark from the nearby road so off-screen objects remain culled.
-    for(const [point,id] of [[layout.dispatch,'harvestPlaza'],[layout.truck,'rgLand'],[layout.fields[0].mill,'cornApron']] as const){
+    for(const [point,id] of [[layout.dispatch,'rgLandSW'],[layout.truck,'truckBody'],[layout.fields[0].mill,'cornSite']] as const){
         Object.assign(f.player,{x:point.x,y:point.y});
         demo.view.relocate(f);
         painted.clear();demo.render(draw);
@@ -1842,7 +1936,7 @@ test('farm pages fit the real texture bounds, with an exit available even on loa
         Object.assign(f.player,field.gate);
         await demo.enter();painted.clear();demo.render(draw);
         if(field.plot.kind==='rice')ok(painted.has('riceBed')&&!painted.has('riceBoardwalk'));
-        ok(painted.has('farm16')&&painted.has('farm34')&&painted.has('rgLand'));
+        ok(painted.has('farm16') && painted.has('farm34') && mapTiles.some(tile => painted.has(tile.id)));
     }
 });
 
@@ -1949,7 +2043,9 @@ test('switching away from farm training closes the panel without moving the play
     screen.down(375,H-60);screen.up(375,H-60);
     ok(!screen.active&&!screen.upgradeOpen);
     await screen.enter();
-    deepStrictEqual(drawFarm(screen).images.get('rgLand'),original.get('rgLand'));
+    const restored = drawFarm(screen).images;
+    ok(original.has('rgLandSW'));
+    for (const tile of mapTiles) deepStrictEqual(restored.get(tile.id),original.get(tile.id));
     deepStrictEqual(f.player,pos);equal(f.coins,startingCoins);
 });
 

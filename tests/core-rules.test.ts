@@ -55,8 +55,8 @@ test('purchasing a production machine cannot reroll the day or create extra orde
     deepStrictEqual(g.current(), dayOrders(3));
 });
 
-test('the save key matches the current format and invalid states are rejected', () => {
-    equal(saveKey, 'popcorn-economy-v' + saveVersion);
+test('the installed save key remains stable and invalid states are rejected', () => {
+    equal(saveKey, 'popcorn-economy-v15');
     const data = JSON.parse(new Game().save());
     equal(data.v, saveVersion);
     for (const change of [{v: undefined}, {v: saveVersion - 1}, {genes: -1}, {day: 0}, {coins: -1}, {cash: -1}, {cash: 0.3}, {at: -10}, {cash: 2 ** 54}])
@@ -88,6 +88,7 @@ test('a full board blocks a new dispenser without charging either currency or co
     }
     g.farm.fields[1].open = g.farm.fields[2].open = true;
     const slot = g.board.indexOf(null);
+    ok(slot >= 0);
     g.board = g.board.map(c => c ?? { kind: 'goods', product: 0, level: 1 });
     const before = [g.cash, g.coins];
     ok(!g.build(3));
@@ -95,7 +96,7 @@ test('a full board blocks a new dispenser without charging either currency or co
     g.board[slot] = null;
     ok(g.build(3));
     deepStrictEqual([g.cash, g.coins], before);
-    equal(g.board[slot]?.kind, 'source');
+    equal(g.board.at(slot)?.kind, 'source');
     equal(g.factory.info(1).stock, 0);
     ok(!new Game(g.save()).loadFailed);
 });

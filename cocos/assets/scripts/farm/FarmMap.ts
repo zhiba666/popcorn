@@ -1,4 +1,3 @@
-import { terrain } from './FarmData';
 import type { Point } from '../Paint';
 
 export type Spot = {x:number; y:number};
@@ -14,27 +13,26 @@ export const distance = (a:Spot,b:Spot) => Math.hypot(a.x-b.x,(a.y-b.y)/depth);
 const aisleY=990;
 const millColumns=[680,1170,1660,2150];
 const northEdge=aisleY-550,southEdge=aisleY+550;
-type Site = {
-    source:number; offset?:number; width:number; height:number; cols:number; rows:number;
-};
-const sites:Site[]=[
-    {source:0,width:320,height:300,cols:8,rows:6},
-    {source:1,width:450,height:308,cols:3,rows:4},
-    {source:2,width:256,height:186,cols:4,rows:6},
-    {source:3,width:384,height:268,cols:6,rows:4},
-    {source:0,width:320,height:300,cols:8,rows:6},
-    {source:4,width:490,height:362,cols:4,rows:3,offset:40},
-    {source:5,width:246,height:216,cols:4,rows:6},
-    {source:6,width:540,height:378,cols:4,rows:3},
+// Site order is shared with saved plant slots. Both staple fields use the same grid.
+const grain={width:320,height:300,cols:8,rows:6};
+const sites=[
+    {name:'玉米田',...grain},
+    {name:'奶牛牧场',width:450,height:308,cols:3,rows:4},
+    {name:'甘蔗田',width:256,height:186,cols:4,rows:6},
+    {name:'草莓园',width:384,height:268,cols:6,rows:4},
+    {name:'水稻田',...grain},
+    {name:'坚果林',width:490,height:362,cols:4,rows:3,offset:40},
+    {name:'小麦田',width:246,height:216,cols:4,rows:6},
+    {name:'可可园',width:540,height:378,cols:4,rows:3},
 ];
 const dispatch={x:320,y:aisleY},truck={x:288,y:620};
 export const fields=sites.map((site,area)=>{
-    const asset=terrain.fields[site.source],{width,height,cols,rows}=site;
+    const {width,height,cols,rows,name}=site;
     const x=millColumns[area%4]+(site.offset??0);
     const top=area<4?northEdge-height:southEdge, y=top+height/2;
     const dx=width/cols,dy=height/rows;
     const plot={x,y,cols,rows,width,height,left:x-width/2,top,dx,dy,oddRowShiftX:dx*.22};
-    return {...asset,area,plot,units:1,name:area===4?'水稻田':asset.name};
+    return {name,plot,area,units:1};
 });
 
 // Measure from the whole footprint, including its rounded interaction corners.

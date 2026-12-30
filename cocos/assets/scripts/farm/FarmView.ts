@@ -2,23 +2,23 @@ import { cashFlightSeconds, clamp, distance, dock, Farm, gateRadius, officeStati
 import { workerValues } from './FarmGrowth';
 import { layout } from './FarmMap';
 import { valley, pondDepth, plotGround, revealPlot, valleyArt } from './FarmValley';
-import { machineArt, machineIcon, packet, machines } from './FarmMachines';
-import { truckArt } from './FarmTruck';
+import { machineIcon, packet, machines } from './FarmMachines';
 import { FarmMotion } from './FarmMotion';
 import { glints, buildSeconds } from './FarmConstruction';
-import { farmArt as terrainArt, pageOffsets, sceneSlots } from './FarmData';
-import { defaultFarmScale, farmBrush, fieldArt } from './FarmFieldArt';
-import { greeting, pickingPose, raccoonArt } from './FarmRaccoon';
-import { crewArt, CrewMotion, drawWorker } from './FarmCrew';
+import { farmArt as terrainArt, sceneFarmPages } from './FarmData';
+import { defaultFarmScale, extraFarmPages, farmBrush, fieldArt } from './FarmFieldArt';
+import { greeting, pickingPose } from './FarmRaccoon';
+import { boot, mapBounds, renderArt } from './FarmRenders';
+import { CrewMotion, drawWorker } from './FarmCrew';
 import { cargoTop, drawCargo } from './FarmCargo';
 import { cashIcon, meter } from '../Ui';
 import { controlArt, sign } from './FarmControls';
 import { panelArt } from './FarmPanel';
-import { drawInstitute, instituteRoof, instituteSize, researchArt } from './FarmResearch';
+import { drawInstitute, instituteRoof, instituteSize } from './FarmResearch';
 import { millMarker } from './FarmUpgrades';
 import type { Game } from '../Game';
 import type { FarmStation, Field, Spot, Worker } from './Farm';
-import { anchored, produce, shadow, spark, sprite } from './FarmSprites';
+import { anchored, frameHeight, produce, shadow, spark, sprite } from './FarmSprites';
 import type { Brush } from './FarmSprites';
 import { carryFruit, crops, drawTool, harvestEffects } from './FarmHarvest';
 import { goldRight, tabTop } from '../ui/Navigation';
@@ -27,27 +27,12 @@ import { H, headerY, W, type Viewport } from '../Viewport';
 export { defaultFarmScale };
 export type Stick = Spot & { dx: number; dy: number };
 type UpgradeView = {progress: number; top: number; size: number; millArea?: number; research?: boolean};
-export const farmArt = { ...terrainArt, ...fieldArt, ...machineArt, ...valleyArt,
-    ...raccoonArt, ...crewArt, ...controlArt, ...panelArt, ...truckArt, ...researchArt };
-// The base bundle can draw the same scene while the detailed textures load.
-const previews = new Set<string>();
-for (const [id, entry] of Object.entries(valleyArt)) {
-    const slot = sceneSlots[entry.page];
-    if (!slot) continue;
-    const [left, ratio] = slot, [x, y, w, h] = entry.rect;
-    if (ratio !== 1) farmArt[id] = {page:entry.page, rect:[
-        Math.round(x*ratio), Math.round(y*ratio), Math.round(w*ratio), Math.round(h*ratio)]};
-    previews.add(id);
-    farmArt[id + 'Preview'] = {page:'scene-preview', rect:[
-        left + Math.round(x/4), Math.round(y/4), Math.round(w/4), Math.round(h/4)]};
-}
-// Shift only the final texture lookup. Crop and nine-slice coordinates stay local.
-for (const [id, frame] of Object.entries(farmArt)) {
-    const offset = pageOffsets[frame.page];
-    if (!offset) continue;
-    const [page, left, top] = offset, [x, y, w, h] = frame.rect;
-    farmArt[id] = { ...frame, page, rect: [x + left, y + top, w, h] };
-}
+export const farmArt = { ...terrainArt, ...fieldArt, ...valleyArt, ...renderArt, ...controlArt, ...panelArt };
+// Scenery and machinery can arrive or be evicted independently.
+const previewIds = Object.keys(renderArt).filter(id => renderArt[id + 'Preview']);
+const allPreviews = new Set(previewIds);
+const scenePreviews = new Set(previewIds.filter(id => sceneFarmPages.has(renderArt[id].page)));
+const millPreviews = new Set(previewIds.filter(id => extraFarmPages.has(renderArt[id].page)));
 const paper = '#fff2d2';
 const pad = 34, knob = 35, ring = 36;
 const basket = 'rgBasket', cloud = 'soilDust';
@@ -227,7 +212,7 @@ function fundingFlight(p:Brush,game:Game,ox:number,oy:number,scale:number,row?:V
 
 const farmerSize = 84;
 // All directional frames share one foot anchor, 184 px down the 192 px sprite.
-const farmerFoot = 38.5;
+const farmerFoot = farmerSize * (boot.y / boot.cell - .5);
 function farmer(p: Brush, farm: Farm, motion: FarmMotion, x: number, y: number,
                 height: number, width: number, upgrading: boolean, extraReady: boolean) {
     const { moving, steps, facing, visualClock: clock } = farm;
@@ -279,9 +264,9 @@ function farmer(p: Brush, farm: Farm, motion: FarmMotion, x: number, y: number,
         sprite(p, picking.id, bodyX, bodyY, 176 * unit, 160 * unit, 1, lean, left);
     } else if (depth) {
         // Quantise the waterline to four source crops. This keeps the Cocos frame cache bounded.
-        const cut = Math.ceil(depth * 4) * 8, trim = farmerSize * cut / 192;
+        const cut = Math.ceil(depth * 4) * 8, trim = farmerSize * cut / boot.cell;
         p.image(body, bodyX, bodyY - trim/2, farmerSize, farmerSize - trim, 1, lean, left, undefined,
-            [0, 0, 192, 192 - cut]);
+            [0, 0, boot.cell, boot.cell - cut]);
         const span = 74 + 7 * Math.sin(clock * 5);
         p.image('pondRipple', x, y, span, 17, depth);
         if (moving) p.image('pondSplash', x + stride * 10, y - 4, 61, 13 + 21 * Math.abs(stride), depth * .92);
@@ -348,7 +333,7 @@ function direction(p: Brush, farm: Farm, ox: number, oy: number, scale: number, 
     p.text(label, cx + 39, cy - 1, 24, color, true, 'center', 105);
 }
 
-const sideMargin=158, verticalMargin=620, upgradeScale=1.32;
+const sideMargin=-mapBounds.left, verticalMargin=-mapBounds.top, upgradeScale=1.32;
 
 export function usesExtraArt({plot}: Field) {
     return plot.area !== 0;
@@ -412,7 +397,7 @@ export class FarmView {
         });
     }
 
-    private framing(farm: Farm, height: number, bleed: number, drawer?: UpgradeView) {
+    private framing(farm: Farm, height: number, bleed: number, drawer?: UpgradeView, menuRow?: Viewport['menuRow']) {
         const t=this.walkBlend;
         const walk=t*t*(3-2*t);
         let scale=defaultFarmScale*(1-.06*walk);
@@ -421,7 +406,8 @@ export class FarmView {
         const fieldY=clamp(stickY(height)-104-458*defaultFarmScale,height*.4,height*.52);
         // On short screens show both the institute roof and the staff counter at spawn.
         // Ease back to field framing before reaching either row of plots.
-        const homeY=160+(layout.spawn.y-layout.instituteBuilding.y+instituteRoof)*defaultFarmScale;
+        const homeY=Math.max(H/2+(layout.spawn.y-mapBounds.startFocusY)*defaultFarmScale,
+            (menuRow ? 160 : 100)+(layout.spawn.y-layout.instituteBuilding.y+instituteRoof)*defaultFarmScale);
         const u=clamp(1-Math.abs(this.camera.y-layout.spawn.y)/(layout.spawn.y-layout.fields[0].gate.y),0,1);
         const focusY=fieldY+Math.max(0,homeY-fieldY)*u*u*(3-2*u);
         const right=layout.width+sideMargin, bottom=layout.height+verticalMargin;
@@ -465,8 +451,10 @@ export class FarmView {
 
     draw(p: Brush, game: Game, screenHeight: number, bleed: number, stick: Stick | undefined,
          row?: Viewport['menuRow'], extraReady=true, sceneReady=true, drawer?: UpgradeView) {
-        const {scale,ox,oy,height}=this.framing(game.farm,tabTop(screenHeight-H,row),bleed,drawer);
-        const world=farmBrush(p,{scale,ox,oy,height,bleed,previews:sceneReady?undefined:previews});
+        const {scale,ox,oy,height}=this.framing(game.farm,tabTop(screenHeight-H,row),bleed,drawer,row);
+        const previews = sceneReady ? (extraReady ? undefined : millPreviews) : (extraReady ? scenePreviews : allPreviews);
+        const world=farmBrush(p,{scale,ox,oy,height,bleed,previews});
+        valley(world,ox,oy,W/scale,height/scale,bleed/scale,game.farm.visualClock,game.farm.player,sceneReady);
         this.drawWorld(world,game,W/scale,height/scale,ox,oy,bleed/scale,extraReady,!!drawer);
         const controls=farmBrush(p);
         if(drawer)return backpack(controls,game,this.motion,row);
@@ -503,7 +491,6 @@ export class FarmView {
                 if(age<buildSeconds)glints(p,x,y+42,115,age/buildSeconds);
             }
         };
-        valley(p,ox,oy,viewWidth,height,bleed,t,fields,visible,place,player);
         place('researchInstitute',layout.instituteBuilding.x,layout.instituteBuilding.y,instituteSize);
         // Cull each field and its mill independently.
         fields.forEach((field,i)=>{
@@ -513,7 +500,7 @@ export class FarmView {
             if(plot.left+ox+plot.width>=-190 && plot.left+ox<=viewWidth+190 &&
                 plot.top+oy+plot.height>=-bleed-190 && plot.top+oy<=height+230){
                 const showCrops=open && (extraReady || !usesExtraArt(field));
-                plotGround(p,field,i,ox,oy,place,t,fx.opened,showCrops);
+                plotGround(p,field,ox,oy,place,t,showCrops);
                 if(showCrops) {
                     if(usesExtraArt(field))this.showingExtra=true;
                     crops(p,farm,field,i,ox,oy,-bleed,height,viewWidth);
@@ -584,7 +571,8 @@ export class FarmView {
                 continue;
             }
             const {id,size}=prop;
-            const fade=y>player.y && y-player.y<size && Math.abs(player.x-x)<size*.55+34;
+            const reach=id==='researchInstitute'?size:frameHeight(id,size);
+            const fade=y>player.y && y-player.y<reach && Math.abs(player.x-x)<size*.55+34;
             if(id==='researchInstitute')drawInstitute(p,game,X,Y,fade);
             else anchored(p,id,X,Y,size,fade?.14:1);
         }

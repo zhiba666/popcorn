@@ -1,8 +1,7 @@
 import { machineProducts } from '../../cocos/assets/scripts/Config';
 import { Game } from '../../cocos/assets/scripts/Game';
 import { controlsAt, expansionSeconds, screen, stations } from '../../cocos/assets/scripts/workshop/FactoryMap';
-import { ringCenter } from '../../cocos/assets/scripts/workshop/WorkshopLayout';
-import { maxSpeed } from '../../cocos/assets/scripts/workshop/Factory';
+import { halls } from '../../cocos/assets/scripts/workshop/FactoryRenders';
 import { tabTop } from '../../cocos/assets/scripts/ui/Navigation';
 import { hall } from './scenes';
 import type { Sequences } from './motion';
@@ -17,17 +16,14 @@ export function factoryMotion({ play, paint, sequence, clear, tap, labels }: Seq
         return p;
     };
     {
-        const p = visit(new Game()), camera = p.floor.camera;
-        const origin = screen(camera.view(bottom, 0), 151, 410);
-        camera.zoomAt(bottom, 3, origin, [375, 602]);
-        let time = 0;
-        const frames = sequence('mechanic', 5, 2, [153, 414, 420, 359], i => {
-            const at = [.24, 1.07, 1.24, 1.415, 1.65, 2.41, 2.62, 3.34, 3.95, 4.5][i];
-            p.tick(at - time);
-            time = at;
+        const p=visit(hall(2)), f=p.game.factory;
+        f.state.supplies.fill(30);
+        if (!f.fill(2,3)) throw Error('No early batch');
+        const frames=sequence('supply',5,2,[110,195,530,590],i=>{
+            p.tick(i ? .47 : .04);
             p.render(paint);
         });
-        if (!frames.has('works/tech6') || !frames.has('uiDrop')) throw Error('Missing mechanic stroke');
+        if (![...frames].some(id=>id.startsWith('works/supplyStart_'))) throw Error('Missing supply trip');
     }
     {
         const g = new Game();
@@ -42,55 +38,34 @@ export function factoryMotion({ play, paint, sequence, clear, tap, labels }: Seq
     }
     {
         const p = visit(hall(30)), camera = p.floor.camera;
-        const axle = screen(camera.view(bottom, 3), 0, ringCenter - 167);
-        camera.zoomAt(bottom, 2.35, axle, [375, 595]);
-        const frames = sequence('clockworks', 3, 2, [78, 208, 594, 747], i => {
-            p.tick([.18, .42, 2.85, 7.3, 9.1, 15.14][i]);
+        const axle = screen(camera.view(bottom, 3), ...halls[3].clock!);
+        camera.zoomAt(bottom, 3, axle, [375, 595]);
+        const frames = sequence('clockworks', 3, 2, [78, 208, 594, 747], () => {
+            p.tick(2);
             p.render(paint);
         });
-        for (const id of ['powerTower', 'towerWheel', 'clockHand', 'puff']) {
-            if (!frames.has('works/' + id)) throw Error('Missing clock tower part: ' + id);
-        }
+        if ([...frames].filter(k=>k.startsWith('works/clock_')).length!==6) throw Error('Missing clock poses');
     }
     {
-        const p = visit(hall(30)), camera = p.floor.camera, f = p.game.factory;
-        const aim = (x: number) => {
-            const view = camera.view(bottom, 3);
-            camera.zoomAt(bottom, 1.48 / view.scale, screen(view, x, -245), [375, 560]);
-        };
-        aim(633);
-        const boiler = sequence('pressure', 3, 2, [124, 223, 502, 557], i => {
-            if (i === 1) {
-                f.state.supplies.fill(2000);
-                for (let id = 2; id < 14; ++id) f.fill(id, 9);
-            }
-            p.tick([.27, .09, .19, .25, .37, .45][i]);
+        const p=visit(hall(30)), f=p.game.factory;
+        for (const packer of [14,15]) f.state.units[packer].job={id:packer===14?2:8,rank:1,progress:.97};
+        const frames=sequence('delivery',4,2,[68,421,612,536],i=>{
+            p.tick([.06,.245,.29,.53,.64,.39,.62,.7][i]);
             p.render(paint);
         });
-        if (!boiler.has('works/pressureDial') || !boiler.has('works/pressureHand')) throw Error('Missing gauge');
-        aim(-630);
-        const flues = sequence('chimneys', 3, 2, [62, 123, 626, 624], i => {
-            p.tick(i ? .157 : .1);
-            p.render(paint);
-        });
-        if (!flues.has('works/flueLip') || !flues.has('works/puff')) throw Error('Missing exhaust');
-        aim(0);
-        const high = sequence('skylight', 3, 1, [68, 151, 614, 467], () => {
-            p.tick(.23);
-            p.render(paint);
-        });
-        if (!high.has('works/skyPop')) throw Error('Missing popcorn crest');
+        for (const key of ['case0_','case1_','delivery0_','delivery1_','shipping_7'])
+            if (![...frames].some(id=>id.startsWith('works/'+key))) throw Error('Missing delivery: '+key);
     }
     {
         const g = hall(26);
         for (const order of g.current()) {
             if (!g.prepareTicket(order) || !g.deliver(order)) throw Error('Missing order ' + order.id);
         }
-        if (!g.confirmDay() || g.blueprint !== 7) throw Error('No circular extension');
+        if (!g.confirmDay() || g.blueprint !== 7) throw Error('No final extension');
         const p = visit(g);
         tap(p, '使用蓝图');
         if (p.game.factory.state.stage !== 3 || p.floor.panel?.id !== 7) throw Error('Missing machine 7');
-        sequence('circular-build', 4, 2, [0, 119, 750, 1086], i => {
+        sequence('final-build', 4, 2, [0, 119, 750, 1086], i => {
             p.tick([.02, .22, .19, .16, .22, .115, .075, .14][i]);
             p.render(paint);
         });
@@ -160,8 +135,9 @@ export function factoryMotion({ play, paint, sequence, clear, tap, labels }: Seq
             p.tick([.13, .35, .035, .092, .11, .28][i]);
             p.render(paint);
         });
-        for (const item of ['willow', 'grainBin', 'spark', 'plainRice', 'plainPopcorn'])
+        for (const item of ['willow', 'grainBin', 'plainRice', 'plainPopcorn'])
             if (!arrived.has('works/' + item)) throw Error('Missing inventory art ' + item);
+        if (!arrived.has('uiSpark')) throw Error('Missing arrival animation');
         if (f.state.supplies[4] !== before + 5) throw Error('Missing fresh fruit');
     }
     {
@@ -215,40 +191,25 @@ export function factoryMotion({ play, paint, sequence, clear, tap, labels }: Seq
         p.tick(.32);
         // Pull back from the closer entry view to include both edge machines.
         p.floor.camera.zoomAt(bottom, .1, [375, 600]);
-        // Sample each housing in its actual hall orientation. Hold a parcel on
-        // the lip at each grade, including grades from older saves.
-        sequence('motors-' + day, 2, 3, [0, 142, 750, 890], i => {
-            for (const [id, unit] of f.state.units.entries()) {
-                if (!f.state.open[id]) continue;
-                unit.speed = Math.min(i * 2, maxSpeed);
-                if (id >= 14 && id < 16) unit.job = { id: id === 14 ? 2 : 8, rank: 1, progress: .7 };
-                if (unit.job && id >= 2 && id < 14) {
-                    unit.job.progress = .985;
-                    unit.job.rank = i + 1;
-                }
-            }
+        sequence('production-' + day, 2, 3, [0, 142, 750, 890], () => {
+            p.tick(1.25);
             p.render(paint);
         });
     }
     {
         const p = visit(hall(30)), f = p.game.factory;
         p.floor.camera.expand(bottom, 2, 3);
-        sequence('rotunda', 3, 2, [0, 145, 750, 917], i => {
+        sequence('hall-expansion', 3, 2, [0, 145, 750, 917], i => {
             p.tick(i ? expansionSeconds * .2 : .005);
             p.render(paint);
         });
         for (const id of [2, 7, 8, 13]) {
             const unit = f.state.units[id];
-            unit.speed = 1;
             unit.job = { id, rank: 1, progress: .15 };
             p.floor.camera.focus(bottom, 3, id);
             p.floor.camera.zoomAt(bottom, 1.45, [375, 600]);
             sequence('motor-' + id, 4, 2, [175, 334, 400, 470], i => {
                 if (i === 1) p.floor.motion.tap(id);
-                if (i === 2) {
-                    p.floor.motion.install(id, 'speed', unit.speed);
-                    ++unit.speed;
-                }
                 p.tick([.26, .057, .068, .15, .14, .17, .14, .25][i]);
                 p.render(paint);
             });

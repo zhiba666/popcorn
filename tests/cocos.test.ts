@@ -2,25 +2,24 @@ import { test } from 'node:test';
 import { equal, ok, deepStrictEqual, throws } from 'node:assert/strict';
 import { createHash } from 'node:crypto';
 import { readFileSync, readdirSync } from 'node:fs';
-import sharp from 'sharp';
+import sharp, { type Sharp } from 'sharp';
 import { Game } from '../cocos/assets/scripts/Game';
 import { Play } from '../cocos/assets/scripts/Play';
 import { counterPaint, texturePages, type SkinAtlas } from '../cocos/assets/scripts/Decor';
-import { bundleOf, decodeMiB, grids, groupAtlas, PageArt, type ArtName, type ArtGroup } from '../cocos/assets/scripts/ArtBundles';
-import { atlas, goodsFrame, goodsScale, portrait, supplyIcon, factoryGoodsArt } from '../cocos/assets/scripts/Paint';
+import { ArtTask, decodeMiB, factoryBundles, grids, hallBundles, PageArt, type ArtName } from '../cocos/assets/scripts/ArtBundles';
+import { atlas, goodsFrame, portrait, supplyIcon, factoryGoodsArt } from '../cocos/assets/scripts/Paint';
 import { defaultFarmScale, farmArt } from '../cocos/assets/scripts/farm/FarmView';
 import { FarmScreen } from '../cocos/assets/scripts/farm/FarmScreen';
 import { layout as farmMap } from '../cocos/assets/scripts/farm/FarmMap';
 import { boardArt, bundleArt, index, recorder, workshopArt } from './cocosDrawing';
 import { DockMotion, drawTabs, tabCenter, tabTop } from '../cocos/assets/scripts/ui/Navigation';
 import { Viewport, W, H } from '../cocos/assets/scripts/Viewport';
-import { controlsAt, FactoryCamera, screen, stations } from '../cocos/assets/scripts/workshop/FactoryMap';
+import { controlsAt, FactoryCamera, stations } from '../cocos/assets/scripts/workshop/FactoryMap';
 import type { Point, Scenery } from '../cocos/assets/scripts/workshop/FactoryMap';
 import { cx, cy } from '../cocos/assets/scripts/board/BoardMotion';
 import { WorkshopMotion } from '../cocos/assets/scripts/workshop/WorkshopMotion';
-import { Factory, spacing } from '../cocos/assets/scripts/workshop/Factory';
 import { PackingFeedback } from '../cocos/assets/scripts/workshop/PackingFeedback';
-import { beltPath, benchTurn, cargoHeight, cargoPath, depthScale, feedRamp, flavour, housingFlip, machineModel, maxLevel, stationPoint } from '../cocos/assets/scripts/workshop/WorkshopLayout';
+import { machineModel } from '../cocos/assets/scripts/workshop/WorkshopLayout';
 import { center, customerCodes, maxGoodsLevel, productTitles } from '../cocos/assets/scripts/Config';
 import { checkPacking } from '../tools/review/textures';
 
@@ -130,7 +129,9 @@ async function frameReader(bundle: ArtName, page: string) {
     const { data, info } = await sharp('cocos/assets/' + bundle + '/' + page + '.png')
         .ensureAlpha().raw().toBuffer({ resolveWithObject: true });
     equal(info.channels, 4);
-    return (label: string, [x,y,w,h] = [0,0,info.width,info.height], [cols,rows] = [1,1], slot = 0) => {
+    return (label: string, [x,y,w,h] = [0,0,info.width,info.height], grid: readonly number[] = [1,1], slot = 0) => {
+        equal(grid.length, 2, label);
+        const [cols, rows] = grid;
         const width = w / cols, height = h / rows;
         const left = x + slot % cols * width, top = y + Math.floor(slot / cols) * height;
         ok([left, top, width, height, slot].every(Number.isInteger) && slot >= 0 && slot < cols * rows, label);
@@ -149,13 +150,14 @@ async function frameReader(bundle: ArtName, page: string) {
     };
 }
 
-test('both product series have distinct playable frames for every grade and motor tier', async () => {
+test('both product series have distinct playable frames for every grade and machine', async () => {
     const harvest = bundleArt.production.harvest;
     const popcorn = await frameReader('production', harvest.page);
     const rice = await frameReader('board-rice', 'riceCakes');
     const motors = {
         moving0: await frameReader('workshop', 'moving0'),
         moving1: await frameReader('workshop-extra', 'moving1'),
+        moving2: await frameReader('workshop-late', 'moving2'),
     };
     const [grades, flavours] = atlas.riceCakes;
     equal(grades, maxGoodsLevel);
@@ -170,17 +172,14 @@ test('both product series have distinct playable frames for every grade and moto
             ok(!seen.has(pixels), label);
             seen.add(pixels);
         }
-        for (let tier = 1; tier <= maxLevel; tier++) {
-            const key = machineModel(id + 2, (tier - 1) * 2);
-            equal(key, (id < flavours ? 'machine' : 'press') + row + '-' + tier);
-            const entry = workshopArt['works/' + key];
-            ok(entry && (entry.page === 'moving0' || entry.page === 'moving1'), key);
-            const pixels = motors[entry.page](key, entry.rect);
-            ok(!seen.has(pixels), key);
-            seen.add(pixels);
-        }
+        const key = machineModel(id + 2);
+        const entry = workshopArt['works/' + key];
+        ok(entry && (entry.page === 'moving0' || entry.page === 'moving1' || entry.page === 'moving2'), key);
+        const pixels = motors[entry.page](key, entry.rect);
+        ok(!seen.has(pixels), key);
+        seen.add(pixels);
     }
-    equal(seen.size, productTitles.length * (maxGoodsLevel + maxLevel));
+    equal(seen.size, productTitles.length * (maxGoodsLevel + 1));
 });
 
 test('the compact icon grid preserves the cash sprite and updated popcorn shop landmark', async () => {
@@ -191,9 +190,10 @@ test('the compact icon grid preserves the cash sprite and updated popcorn shop l
         '1b85467856b3', 'b155d645ac60', 'a933eb95b824', 'b45246577db9'];
     for (const [i, pixels] of expected.entries())
         equal(icon('icon ' + i, rect, atlas.icons, i), pixels, i === 1 ? 'cash' : 'icon ' + i);
-    const stations = sharp('cocos/assets/farm/farm-controls.png');
     for (const id of ['farm36', 'stationActive', 'rgBasket']) {
-        equal(bundleArt.farm[id].page, 'farm-controls');
+        const page = id === 'rgBasket' ? 'corn-land' : 'farm-controls';
+        equal(bundleArt.farm[id].page, page);
+        const stations = sharp('cocos/assets/farm/' + page + '.png');
         const [left, top, width, height] = bundleArt.farm[id].rect;
         ok((await stations.clone().extract({ left, top, width, height })
             .extractChannel('alpha').raw().toBuffer()).some(Boolean), id);
@@ -201,8 +201,8 @@ test('the compact icon grid preserves the cash sprite and updated popcorn shop l
 });
 
 // Compare at display size to allow for the independent palettes of the packed pages.
-async function matchArt(a: sharp.Sharp, b: sharp.Sharp, label: string, size?: [number, number]) {
-    const preview = (image: sharp.Sharp) => (size ?
+async function matchArt(a: Sharp, b: Sharp, label: string, size?: [number, number]) {
+    const preview = (image: Sharp) => (size ?
         image.resize(size[0], size[1], { fit: 'fill' }) : image.resize(48, 48)).flatten({ background: '#fff3ce' }).raw().toBuffer();
     const [actual, expected] = await Promise.all([preview(a), preview(b)]);
     equal(actual.length, expected.length);
@@ -243,21 +243,21 @@ test('factory supplies use the eight farm icons in stock order and keep the farm
     equal(visible.size, 80);
 });
 
-test('all factory rice cake grades match the same flavours and levels on the board', async () => {
-    const board = sharp('cocos/assets/board-rice/riceCakes.png');
-    const hud = sharp('cocos/assets/workshop/hud0.png');
+test('the stock card shares every rice cake grade with the board without duplicate HUD cells', () => {
+    const r = recorder();
     for (let row = 0; row < 6; row++) for (let level = 1; level <= 6; level++) {
-        const sprite = 'works/rice' + row + '-' + level;
-        const [left, top, width, height] = workshopArt[sprite].rect;
-        await matchArt(hud.clone().extract({ left, top, width, height }),
-            board.clone().extract({ left: (level - 1) * 160, top: row * 160, width: 160, height: 160 }), sprite);
+        ok(!workshopArt['works/rice' + row + '-' + level]);
+        r.clear();
+        factoryGoodsArt(r.p, row + 8, level, 100, 100, 80);
+        deepStrictEqual(r.images, ['riceCakes' + goodsFrame(row, level)]);
     }
 });
 
 test('the first farm stays playable at the same scale before and after scenery loads', async () => {
     equal(defaultFarmScale, .768);
     const host = { game: new Game(), cue() {}, persist() {}, selectPage() {} };
-    const screen = new FarmScreen(new Viewport(), host, async () => {});
+    const extra = new ArtTask(async () => {});
+    const screen = new FarmScreen(new Viewport(), host, async () => {}, undefined, {extra});
     screen.sceneReady = false;
     await screen.enter();
     const r = recorder({ ...bundleArt.farm, ...bundleArt['farm-work'] });
@@ -290,29 +290,30 @@ test('the first farm stays playable at the same scale before and after scenery l
     screen.tick(.1);
     ok(farm.fields[0].open && farm.fields[1].canBuild());
     equal(farm.cash, 20);
-    // The top edge of the corn field keeps the hills in the same frame.
+    // Keep the full river bank aligned during the background detail swap.
     const {x, y} = farm.fields[0].plants[0];
     Object.assign(farm.player, {x, y});
     await screen.enter();
     for (let i=0; i<36; ++i) screen.tick(1/30);
     ok(farm.pack > 0);
     draw();
-    ok(r.images.includes('valleyHillsPreview'));
+    ok(r.images.includes('rgLandPreview'));
     screen.sceneReady = true;
     const full = recorder(farmArt);
     screen.render(full.stage, full.p);
-    ok(full.images.includes('valleyHills') && !full.images.includes('valleyHillsPreview'));
+    // At the first corn stalk only the north-west tile intersects the viewport.
+    deepStrictEqual(full.images.filter(id => id.startsWith('rgLand')), ['rgLandNW']);
     deepStrictEqual(full.sprites.find(s => s.sprite === 'farm16'), r.sprites.find(s => s.sprite === 'farm16'));
 });
 
 test('hall textures arrive on demand and an expansion retains just the previous floor', async t => {
     t.mock.method(console, 'warn', () => {});
-    const calls: ArtGroup[] = [], released: ArtGroup[] = [];
-    const loaded = new Set<ArtGroup>();
+    const calls: ArtName[] = [], released: ArtName[] = [];
+    const loaded = new Set<ArtName>();
     let fail = true;
     const pages = new PageArt(async name => {
         calls.push(name);
-        if (name === 'ground1' && fail) throw Error('offline');
+        if (name === 'workshop-1' && fail) throw Error('offline');
         ok(!loaded.has(name), name);
         loaded.add(name);
     }, () => {}, name => {
@@ -323,14 +324,14 @@ test('hall textures arrive on demand and an expansion retains just the previous 
     ok(pages.waitFor(true, 0));
     await Promise.resolve();
     equal(pages.waitFor(true, 0), undefined);
-    deepStrictEqual(active(), ['ground0', 'production', 'workshop']);
+    deepStrictEqual(active(), ['production', 'workshop', 'workshop-0']);
     await pages.preload('farm-scene');
     ok(pages.sceneReady);
     pages.releaseInactive('factory');
     equal(pages.sceneReady, false);
     deepStrictEqual(released.splice(0), ['farm-scene']);
     await pages.preload('workshop-extra');
-    ok(!calls.includes('ground1') && !calls.includes('ring'));
+    ok(!calls.includes('workshop-1') && !calls.includes('workshop-late'));
     calls.length = 0;
     ok(pages.waitFor(true, 1, 0));
     await Promise.resolve();
@@ -340,20 +341,20 @@ test('hall textures arrive on demand and an expansion retains just the previous 
     blocked.retry();
     await Promise.resolve();
     equal(pages.waitFor(true, 1, 0), undefined);
-    deepStrictEqual(calls.splice(0), ['ground1', 'ground1']);
-    deepStrictEqual(active(), ['ground0', 'ground1', 'production', 'workshop', 'workshop-extra']);
+    deepStrictEqual(calls.splice(0), ['workshop-1', 'workshop-1']);
+    deepStrictEqual(active(), ['production', 'workshop', 'workshop-0', 'workshop-1', 'workshop-extra']);
     for (let stage = 1; stage <= 3; stage++) {
         if (stage > 1) {
             ok(pages.waitFor(true, stage, stage - 1));
             await Promise.resolve();
             equal(pages.waitFor(true, stage, stage - 1), undefined);
-            ok(loaded.has(stage === 2 ? 'ground1' : 'ground2'));
+            ok(loaded.has(hallBundles[stage - 1]));
         }
         equal(pages.waitFor(true, stage), undefined);
-        equal(loaded.has('ring'), stage === 3);
-        deepStrictEqual(active().filter(k => k.startsWith('ground')), ['ground' + stage]);
+        equal(loaded.has('workshop-late'), stage > 1);
+        deepStrictEqual(active().filter(k => /^workshop-\d$/.test(k)), [hallBundles[stage]]);
     }
-    deepStrictEqual(released.splice(0), ['ground0', 'ground1', 'ground2']);
+    deepStrictEqual(released.splice(0), ['workshop-0', 'workshop-1', 'workshop-2']);
     pages.releaseInactive('board');
     deepStrictEqual(active(), ['production']);
     calls.length = 0;
@@ -364,19 +365,19 @@ test('hall textures arrive on demand and an expansion retains just the previous 
     ok(pages.waitFor(true, 3));
     await Promise.resolve();
     equal(pages.waitFor(true, 3), undefined);
-    deepStrictEqual(calls.sort(), ['ground3', 'ring', 'workshop', 'workshop-extra']);
+    deepStrictEqual(calls.sort(), ['workshop', 'workshop-3', 'workshop-extra', 'workshop-late']);
     equal(pages.waitFor(true, 0)?.failed, false);
     await Promise.resolve();
     pages.releaseInactive('factory');
-    deepStrictEqual(active(), ['ground0', 'production', 'workshop']);
+    deepStrictEqual(active(), ['production', 'workshop', 'workshop-0']);
 });
 
 test('a late download is released after a memory warning unless the hall is active again', async () => {
     for (const back of [false, true]) {
         let finish!: () => void;
         const gate = new Promise<void>(resolve => { finish = resolve; });
-        const released: ArtGroup[] = [];
-        const pages = new PageArt(name => name === 'ring' ? gate : Promise.resolve(),
+        const released: ArtName[] = [];
+        const pages = new PageArt(name => name === 'workshop-late' ? gate : Promise.resolve(),
             () => {}, name => released.push(name));
         ok(pages.waitFor(true, 3));
         pages.releaseInactive('farm');
@@ -387,19 +388,20 @@ test('a late download is released after a memory warning unless the hall is acti
             equal(pages.waitFor(true, 3), undefined);
             deepStrictEqual(released, []);
         } else {
-            deepStrictEqual(released.sort(), ['ground3', 'ring', 'workshop', 'workshop-extra']);
+            deepStrictEqual(released.sort(), ['workshop', 'workshop-3', 'workshop-extra', 'workshop-late']);
         }
     }
 });
 
 test('workshop atlas groups partition textures and keep late artwork out of early halls', () => {
     const owners = new Set<string>();
-    const groups = ['workshop', 'workshop-extra', 'ground0', 'ground1', 'ground2', 'ground3', 'ring'] as const;
+    const groups = ['workshop', 'workshop-extra', ...hallBundles, 'workshop-late'] as const;
     for (const group of groups) {
-        const subset = groupAtlas(group, bundleArt[bundleOf(group)]);
+        const subset = bundleArt[group];
         const frames = texturePages(subset);
-        const expected = group === 'workshop' ? ['horizon', 'hud0', 'meadow', 'moving0']
-            : group === 'workshop-extra' ? ['moving1'] : [group];
+        const expected = group === 'workshop' ? ['cargo0','hud0','lawn','moving0','storage']
+            : group === 'workshop-extra' ? ['cargo1','moving1']
+            : group === 'workshop-late' ? ['moving2'] : ['ground' + group.slice(-1), 'tracks' + group.slice(-1)];
         deepStrictEqual(Array.from(frames).sort(), expected);
         for (const id in subset) {
             ok(!owners.has(id), id);
@@ -407,24 +409,22 @@ test('workshop atlas groups partition textures and keep late artwork out of earl
         }
     }
     deepStrictEqual(Array.from(owners).sort(), Object.keys(workshopArt).sort());
-    for(const id of ['track2','track2Right','cast-track2','cast-track2Right','powerTower','towerWheel','cast-powerTower'])
-        equal(workshopArt['works/'+id].page, 'ring');
+    for (const id of ['belt_3_16_0','belt_3_17_0','front3','clock_0'])
+        equal(workshopArt['works/'+id].page, 'tracks3');
 });
 
-test('first hall supports every initial motor tier without advanced equipment or floors', () => {
-    const base = bundleArt.workshop, expansion = bundleArt['workshop-extra'];
-    for (const id of [0,2,3,14]) for (let speed=0; speed<=10; ++speed)
-        ok(base['works/' + machineModel(id,speed)]);
-    for (const id of [4,5,6,7,8,9,10,11,12,13]) for (let speed=0; speed<=10; ++speed)
-        ok(expansion['works/' + machineModel(id,speed)]);
-    for(const key of ['ground0','front0','track0','cast-track0','undercarriage','windowLight'])
-        ok(base['works/'+key],key);
-    for(const key of ['dispatch','duct'])ok(!workshopArt['works/'+key],key);
-    for(const id of [0,2,3,14]) for(let speed=0;speed<=10;++speed) {
-        const shadow= housingFlip(id,benchTurn(0,id)) ? 'works/reverseCast-' : 'works/cast-';
-        ok(base[shadow+machineModel(id,speed)]);
+test('starter equipment is independent of the late decode and the rice package', () => {
+    const base = bundleArt.workshop;
+    const starter = bundleArt['workshop-0'];
+    for (const id of [0,2,3,14]) {
+        ok(base['works/' + machineModel(id)]);
+        for (let i=0;i<12;i++) ok(base['works/run'+id+'_'+i]);
     }
-    for (const stage of [1,2,3]) ok(expansion['works/ground'+stage]);
+    for (const id of [1,4,5,6,7,8,9,10,11,12,13,15]) ok(!base['works/'+machineModel(id)]);
+    for (const key of ['ground0','front0','belt_0_16_0','bin0_0','supplyStart_0'])
+        ok(starter['works/'+key],key);
+    for (const key of ['powerTower','towerWheel','press0-1','popperDeluxe','spur','undercarriage'])
+        ok(!workshopArt['works/'+key],key);
 });
 
 test('each Douyin art bundle contains just the textures it loads', () => {
@@ -436,9 +436,9 @@ test('each Douyin art bundle contains just the textures it loads', () => {
 });
 
 test('decode reservations cover every texture and enabled mip before the first upload', async () => {
-    for (const group of Object.keys(decodeMiB) as ArtGroup[]) {
-        const name = bundleOf(group), folder = 'cocos/assets/' + name + '/';
-        const pages = texturePages(groupAtlas(group, bundleArt[name]), grids[name]);
+    for (const name of Object.keys(decodeMiB) as ArtName[]) {
+        const folder = 'cocos/assets/' + name + '/';
+        const pages = texturePages(bundleArt[name], grids[name]);
         let bytes = 0;
         for (const page of pages) {
             const file = folder + readdirSync(folder).find(f => f === page + '.png' || f === page + '.jpg');
@@ -452,7 +452,7 @@ test('decode reservations cover every texture and enabled mip before the first u
                 height = Math.max(1, height >> 1);
             }
         }
-        equal(decodeMiB[group], Math.ceil(bytes * 10 / 1048576) / 10, group);
+        equal(decodeMiB[name], Math.ceil(bytes * 10 / 1048576) / 10, name);
     }
 });
 
@@ -540,9 +540,12 @@ test('all bundles can share a Cocos stage without replacing frames or sampling o
     for (const id of ['shop5', 'shop8', 'tile7', 'shade', 'sun']) ok(!(id in index), id);
     ok(!Object.keys(index).some(id => /^(fit\d+|book[012])$/.test(id)));
     for (const id of ['shop6', 'shop7', 'book3']) ok(index[id], id);
-    const oldClip = await sharp('cocos/assets/production/harvest.png')
-        .extract({left: 1264, top: 134, width: 204, height: 118}).extractChannel('alpha').raw().toBuffer();
-    ok(!oldClip.some(Boolean));
+    deepStrictEqual(Object.keys(bundleArt.production).sort(), ['book3', 'harvest', 'shadow', 'shop7']);
+    const gridTop = bundleArt.production.harvest.rect[1];
+    equal(gridTop, 194);
+    const oldTrim = await sharp('cocos/assets/production/harvest.png')
+        .extract({left: 962, top: 0, width: 638, height: gridTop}).extractChannel('alpha').raw().toBuffer();
+    ok(!oldTrim.some(Boolean));
     for (const id of ['balance', 'bar', 'build', 'pin', 'progress', 'lit', 'tile', 'rice6-1', 'grain',
         'm4', 'm7', 'maxed', 'icon10', 'icon15', 'barrier', 'boxes', 'warehouse', 'settings', 'settingsSmall'])
         ok(!('works/' + id in workshopArt), id);
@@ -552,13 +555,12 @@ test('all bundles can share a Cocos stage without replacing frames or sampling o
         'plainPopcorn', 'plainRice', 'speedDial', 'tapHand', 'parcelBelt'])
         equal(workshopArt['works/' + id].page, 'hud0', id);
     for (let i = 0; i < 6; i++) for (let level = 1; level <= 6; level++) {
-        equal(workshopArt['works/rice' + i + '-' + level].page, 'hud0');
-        ok(workshopArt['works/machine' + i + '-' + level]);
-        ok(workshopArt['works/press' + i + '-' + level]);
+        ok(!workshopArt['works/rice' + i + '-' + level]);
+        ok(!workshopArt['works/machine' + i + '-' + level]);
+        ok(!workshopArt['works/press' + i + '-' + level]);
     }
-    for (const id of ['ground0', 'ground1', 'ground2', 'ground3', 'horizon', 'meadow', 'selection', 'glint',
-        'granary', 'shipping', 'base0_4', 'base1_4', 'base0_-4', 'base1_-4', 'deluxe0_4',
-        'bucketPack', 'ricePack', 'track0', 'track1', 'track2', 'spur'])
+    for (const id of ['ground0','ground1','ground2','ground3','front0','front1','front2','front3','lawn',
+        'granary','shipping_0','bin0_0','bin1_0','machine14','machine15','chute_02_0','clock_11'])
         ok(workshopArt['works/' + id], id);
     ok(!Object.keys(workshopArt).some(id => /^works\/(pot|site|spine|storageEarly)\d/.test(id)));
     const sizes = new Map<string, Point>();
@@ -635,7 +637,7 @@ test('the native board, workshop, dialog and tabs remain live on short and tall 
         ok(images.includes('tray') && images.some(k => k.startsWith('tile')));
         tap(75, 1275+pad);
         ok(play.inWorkshop);
-        for (const id of ['works/horizon', 'works/meadow', 'works/ground0', 'works/machine0-1', 'works/bucketPack', 'works/granaryIso', 'works/shippingIso'])
+        for (const id of ['works/ground0', 'works/front0', 'works/machine2', 'works/machine14', 'works/granary', 'works/shipping_0'])
             ok(images.includes(id), id);
         tap(686,45);
         ok(labels.has('设置') && images.includes('book3'));
@@ -898,11 +900,11 @@ test('tabs work before the farm finishes loading and during workshop retries', a
     equal(loads, 1);
 });
 
-test('the factory and its stock panels can render before the board and customers download', () => {
+test('the factory and its stock panels need no board layout or customer download', () => {
     const play = new Play({ save() {}, music() {}, sound() {} }, Game.preset('complete').save());
     play.openFarm = () => {};
     const r = recorder();
-    const bundles = ['resources', 'production', 'workshop', 'workshop-extra'] as const;
+    const bundles = ['resources', 'production', 'workshop', 'workshop-extra', 'workshop-late', 'workshop-3', 'board-rice'] as const;
     const sheets = new Set<string>(bundles.flatMap(name => [...grids[name]]));
     const frames = new Set(bundles.flatMap(name => Object.keys(bundleArt[name])));
     function draw() {
@@ -945,18 +947,18 @@ test('an empty dispenser stays on the board and a manual factory visit can recov
     equal(play.floor.panel, undefined);
 });
 
-test('the delivery crate in the small halls stays separate from the supply panel', () => {
-    equal(workshopArt['works/crate'].page, 'meadow');
+test('the dispatch warehouse in the small halls stays separate from the supply panel', () => {
+    equal(workshopArt['works/shipping_0'].page, 'storage');
     equal(workshopArt['works/grainBin'].page, 'hud0');
     equal(workshopArt['works/willow'].page, 'hud0');
     const play = new Play({ save() {}, music() {}, sound() {} }), r = recorder();
     play.selectPage('factory');
     play.render(r.p);
-    ok(r.images.includes('works/crate') && !r.images.includes('works/grainBin'));
+    ok(r.images.includes('works/shipping_0') && !r.images.includes('works/grainBin'));
     play.floor.panel = { id: 18 };
     r.clear();
     play.render(r.p);
-    ok(r.images.includes('works/crate') && r.images.includes('works/grainBin'));
+    ok(r.images.includes('works/shipping_0') && r.images.includes('works/grainBin'));
 });
 
 test('factory icons preserve the two base products and the twelve board product IDs', () => {
@@ -970,7 +972,7 @@ test('factory icons preserve the two base products and the twelve board product 
         r.clear();
         factoryGoodsArt(r.p, 2 + i, 6, 100, 100, 80);
         factoryGoodsArt(r.p, 8 + i, 6, 100, 100, 80);
-        deepStrictEqual(r.images, ['harvest' + (12 * i + 5), 'works/rice' + i + '-6']);
+        deepStrictEqual(r.images, ['harvest' + (12 * i + 5), 'riceCakes' + (12 * i + 5)]);
     }
 });
 
@@ -1120,40 +1122,23 @@ test('construction replaces the plan with the right machine and selects the curr
             motion: new WorkshopMotion(), packing: new PackingFeedback(), beltTravel: [0, 0] };
         r.clear();
         r.p.workshop!(scene);
-        const pages = new Set(['ground' + stage, 'hud0', 'moving0', 'horizon', 'meadow']);
-        if (stage > 0) pages.add('moving1');
-        if (stage === 3) pages.add('ring');
+        const allowed=Object.assign({},...factoryBundles[stage].map(name=>bundleArt[name]));
         for (const id of r.images) if (id.startsWith('works/'))
-            ok(pages.has(workshopArt[id].page), 'unexpected texture in hall ' + stage + ': ' + id);
+            ok(allowed[id], 'unexpected texture in hall ' + stage + ': ' + id);
         deepStrictEqual(r.images.filter(k => k.startsWith('works/ground')), ['works/ground' + stage]);
-        const belts = Number(factory.state.open[16]) + Number(factory.state.open[17]);
-        const path = 'works/track' + Math.max(0, stage - 1);
-        const tracks=r.images.filter(id=>id.startsWith('works/track'));
-        equal(tracks.length,belts);
-        deepStrictEqual(tracks,[path,path+'Right'].filter((_,s)=>factory.state.open[16+s]));
-        for(const key of ['powerTower','towerWheel','cast-powerTower'])
-            equal(r.images.includes('works/'+key),stage===3);
-        const lifts=scene.stations.filter(m=>!m.pending && m.id>=2 && m.id<14 &&
-            (stage===3 ? [7,10,11,12,13].includes(m.id) : [2,3].includes(flavour(m.id)))).length;
-        equal(r.images.filter(id => id === 'works/lift').length,lifts);
-        const slides=scene.stations.filter(m=>stage!==3 && !m.pending && (m.id===2 || m.id===3)).length;
-        equal(r.images.filter(id => id === 'works/slide').length,slides);
-        equal(r.images.filter(id => id === 'works/receiver').length,slides);
-        equal(r.images.filter(id => id === 'works/spur').length,g.deepCount-lifts-slides);
-        // Only the individual machines have ramps. Both warehouses stand free.
-        ok(!r.images.includes('works/duct') && !r.images.includes('works/dispatch'));
-        equal(r.images.filter(id => id === 'works/undercarriage').length,g.deepCount);
-        for(const st of scene.stations) {
-            if(st.pending || st.id>=18)continue;
-            const model=machineModel(st.id,factory.state.units[st.id].speed);
-            const flip=housingFlip(st.id,benchTurn(stage,st.id));
-            const shade=r.images.indexOf((flip?'works/reverseCast-':'works/cast-')+model);
-            ok(shade>=0 && shade<r.images.indexOf('works/'+model));
-        }
+        const tracks=r.images.filter(id=>id.startsWith('works/belt_'));
+        deepStrictEqual(tracks,[16,17].filter(id=>factory.state.open[id]).map(id=>'works/belt_'+stage+'_'+id+'_0'));
+        equal(r.images.includes('works/clock_0'),stage===3);
+        equal(r.images.filter(id=>id.startsWith('works/chute_')).length,g.deepCount);
         const rail=r.images.indexOf('works/front'+stage);
-        for(const store of ['shipping','granary']) {
-            const idx=r.images.indexOf('works/'+store+'Iso');
+        for (const store of ['shipping_0','granary']) {
+            const idx=r.images.indexOf('works/'+store);
             ok(idx>=0 && rail>idx);
+        }
+        for (const st of scene.stations) {
+            if(st.id>=18)continue;
+            const key='works/'+machineModel(st.id);
+            ok(r.images.includes(key)||r.images.some(name=>name.startsWith('works/run'+st.id+'_')),key);
         }
         seen.add(stage);
     }
@@ -1166,20 +1151,14 @@ test('construction replaces the plan with the right machine and selects the curr
             if (id === 7 && previous === 2) equal(planned, undefined);
             else ok(planned?.pending);
             render(id);
-            equal(r.images.includes('works/plan'), !!planned);
+            equal(r.images.includes('works/'+machineModel(id)), !!planned);
             ok(g.build(id));
             render();
             ok(!r.images.includes('works/plan'));
             const installed = stations(factory).find(s => s.id === id)!;
             ok(!installed.pending);
-            if (id===0) {
-                // The opening blueprint is displayed in the aisle, then installed at the inlet.
-                const [x,y]=stationPoint(previous,id);
-                deepStrictEqual(planned,{id,x:x-130,y:y-22,pending:true});
-                deepStrictEqual(installed,{id,x,y,pending:false});
-            } else if (previous === factory.state.stage) deepStrictEqual(installed, { ...planned, pending: false });
-            const sprite = machineModel(id, 0);
-            ok(r.images.includes('works/' + sprite), sprite);
+            if (previous === factory.state.stage) deepStrictEqual(installed, { ...planned, pending: false });
+            ok(r.images.includes('works/'+machineModel(id)) || r.images.includes('works/run'+id+'_0'));
         }
         for (const order of g.current()) {
             if (!g.ready(order)) ok(g.prepareTicket(order));
@@ -1189,194 +1168,4 @@ test('construction replaces the plan with the right machine and selects the curr
     }
     deepStrictEqual([...seen], [0, 1, 2, 3]);
     equal(g.deepCount, 12);
-});
-
-test('a stalled parcel stays on the mouth, slides over its receiver and rejoins the real queue', () => {
-    const factory=new Factory(), r=recorder(), packing=new PackingFeedback();
-    const view=new FactoryCamera().view(1211,0);
-    for(const id of [2,3])ok(factory.build(id));
-    const scene:Scenery={factory,view,packing,stations:stations(factory),time:0,
-        motion:new WorkshopMotion(),beltTravel:[0,0]};
-    for(const id of [2,3]) for(const tier of [0,2,5]) {
-        const key='harvest'+goodsFrame(flavour(id),1), unit=factory.state.units[id];
-        unit.speed=tier*2;
-        const ramp=feedRamp(0,id,unit.speed)!;
-        const draw=(time:number)=>{
-            scene.time=time;
-            r.clear();
-            r.p.workshop!(scene);
-            const goods=r.sprites.filter(s=>s.sprite===key);
-            equal(goods.length,1);
-            const [rx,ry]=screen(view,...ramp.receiver!);
-            const roller=r.sprites.findIndex(s=>s.sprite==='works/receiver' && s.x===rx && s.y===ry);
-            ok(roller>=0 && r.images.indexOf(key)>roller);
-            return goods[0];
-        };
-        unit.job={id,rank:1,progress:1};
-        const [x,y]=screen(view,ramp.sx,ramp.sy-cargoHeight);
-        const held=draw(0);
-        equal(held.x,x);
-        equal(held.y,y);
-        unit.job=undefined;
-        const item={id,rank:1,distance:beltPath(0,0).ports[flavour(id)]};
-        factory.state.lanes[0].push(item);
-        packing.events(0).release(item);
-        const [bx,by]=screen(view,ramp.bx,ramp.by-cargoHeight);
-        for(const time of [.052,.108,.194,.204,.31]) {
-            const pos=draw(time);
-            ok(Math.abs(pos.x-x+(pos.y-y)*Math.tan(ramp.angle))<.001);
-            if(time<.204)ok(pos.y>y && pos.y<by);
-            else ok(Math.hypot(pos.x-bx,pos.y-by)<.001);
-        }
-        factory.state.lanes[0].pop();
-    }
-});
-
-test('at 1x, 4x and 16x a moving parcel clears the chute before turning onto the belt', () => {
-    const view=new FactoryCamera().view(1211,0), r=recorder();
-    for(const speed of [1,4,16]) for(const id of [2,3]) {
-        const factory=new Factory(), packing=new PackingFeedback();
-        ok(factory.build(id));
-        const scene:Scenery={factory,view,packing,stations:stations(factory),time:0,
-            motion:new WorkshopMotion(),beltTravel:[0,0]};
-        factory.state.units[id].job={id,rank:1,progress:.95};
-        ok(packing.boost(factory,id,0));
-        const line=cargoPath(0,0,0,0), ramp=feedRamp(0,id,0,line)!;
-        const [sx,sy]=screen(view,ramp.sx,ramp.sy-cargoHeight);
-        const [bx,by]=screen(view,ramp.bx,ramp.by-cargoHeight);
-        let last=sy, sliding=false, joined=false;
-        for(let frame=1;frame<=20;frame++) {
-            scene.time=frame/60;
-            factory.advance(speed/60);
-            const item=factory.state.lanes[0][0];
-            r.clear();
-            r.p.workshop!(scene);
-            const pos=r.sprites.find(s=>s.sprite==='harvest'+goodsFrame(flavour(id),1))!;
-            // The slide heads down-left, then the belt runs down-right.
-            ok(pos.y>=last-3*view.scale-.001);
-            last=pos.y;
-            if(pos.y<by-.001) {
-                ok(pos.x<=sx+.001 && pos.x>=bx-.001);
-                ok(Math.abs(pos.x-sx+(pos.y-sy)*Math.tan(ramp.angle))<.001);
-                sliding=true;
-            } else {
-                ok(pos.y>=by-3*view.scale-.001);
-                const [x,y]=screen(view,...line.at(line.length-item.distance));
-                if(Math.abs(x-pos.x)<.001 && Math.abs(y-cargoHeight*view.scale-pos.y)<=3*view.scale+.001) {
-                    joined=true; break;
-                }
-            }
-        }
-        ok(sliding && joined);
-    }
-});
-
-test('mixed housings keep a full queue legible while the receiver changes position', () => {
-    const factory=new Factory(), motion=new WorkshopMotion(), r=recorder();
-    for(const id of [2,3])ok(factory.build(id));
-    const view=new FactoryCamera().view(1211,0);
-    const scene:Scenery={factory,view,packing:new PackingFeedback(),stations:stations(factory),
-        time:0,motion,beltTravel:[0,0]};
-    const {units,lanes}=factory.state;
-    units[2].speed=10;
-    motion.install(2,'speed',9);
-    const [a,b]=beltPath(0,0).ports;
-    for(let distance=a;distance<=b;distance+=spacing)lanes[0].push({id:3,rank:1,distance});
-    for(const dt of [0,.23,.3]) {
-        motion.advance(factory,dt,1);
-        const tier=motion.slideTier(2,10);
-        if(dt===.23)ok(tier>4 && tier<5);
-        else equal(tier,dt===0 ? 4 : 5);
-        r.clear();
-        r.p.workshop!(scene);
-        const queue=r.sprites.filter(s=>s.sprite==='harvest'+goodsFrame(1,1));
-        equal(queue.length,lanes[0].length);
-        const [x]=screen(view,...cargoPath(0,0,tier,0).slides![0].receiver);
-        ok(r.sprites.some(s=>s.sprite==='works/receiver' && Math.abs(s.x-x)<.001));
-        for(let i=1;i<queue.length;i++)
-            ok(queue[i-1].x-queue[i].x>(queue[i-1].width+queue[i].width)*.4);
-    }
-});
-
-test('the projected clock wheel turns on a fixed axle on the left face', () => {
-    const r=recorder(), factory=Game.preset('complete').factory;
-    const view=new FactoryCamera().view(1211,3);
-    const scene:Scenery={factory,view,packing:new PackingFeedback(),stations:stations(factory),
-        time:0,motion:new WorkshopMotion(),beltTravel:[0,0]};
-    const frames=new Set<number>(), image=r.stage.image;
-    r.stage.image=function(...args) {
-        const [key,,,,,,angle,,,crop]=args;
-        if(key==='works/towerWheel'){
-            equal(angle,0);
-            ok(crop && crop[1]===0 && crop[2]===crop[3]);
-            frames.add(crop[0]);
-        }
-        image.apply(this,args);
-    };
-    for(let i=0;i<=10;i++){
-        r.clear();
-        scene.time=(i+.5)/12;
-        r.p.workshop!(scene);
-        const tower=r.sprites.find(s=>s.sprite==='works/powerTower')!;
-        const wheel=r.sprites.find(s=>s.sprite==='works/towerWheel')!;
-        ok(Math.abs(wheel.x-tower.x+56*view.scale)<1e-5);
-        ok(Math.abs(wheel.y-tower.y-79*view.scale)<1e-5);
-        const hands = r.sprites.filter(s => s.sprite === 'works/clockHand');
-        equal(hands.length, 2);
-        for (const hand of hands) {
-            const dx = hand.x - tower.x + 61 * view.scale;
-            const dy = hand.y - tower.y + 32 * view.scale;
-            ok(Math.abs(Math.hypot(dx, dy) / hand.width - (.5 - 17 / 158)) < 1e-5);
-        }
-    }
-    equal(frames.size,10);
-});
-
-test('cargo enters the belt at its outlet and the sealed carton stays at each packer', () => {
-    const factory=Game.preset('complete').factory, r=recorder();
-    const view=new FactoryCamera().view(1211,3), packing=new PackingFeedback();
-    const scene:Scenery={factory,view,packing,stations:stations(factory),time:0,
-        motion:new WorkshopMotion(),beltTravel:[0,0]};
-    const draw=(t:number)=>{
-        scene.time=t;
-        r.clear();
-        r.p.workshop!(scene);
-    };
-    for(const id of [2,5,7]){
-        const unit=factory.state.units[id], key='harvest'+goodsFrame(flavour(id),1);
-        const housing='works/'+machineModel(id,unit.speed);
-        const ramp=feedRamp(3,id,unit.speed)!;
-        unit.job={id,rank:1,progress:1};
-        draw(0);
-        const pos=()=>r.sprites.find(s=>s.sprite===key)!;
-        const [sx,sy]=screen(view,ramp.sx,ramp.sy-9);
-        equal(pos().x,sx);
-        equal(pos().y,sy);
-        if(ramp.forward)ok(r.images.indexOf(key)>r.images.indexOf('works/spur'));
-        unit.job=undefined;
-        const item={id,rank:1,distance:beltPath(3,0).ports[flavour(id)]};
-        factory.state.lanes[0].push(item);
-        packing.events(0).release(item);
-        draw(.102);
-        const mx=(ramp.sx+ramp.bx)/2, my=(ramp.sy+ramp.by)/2;
-        ok(Math.abs(pos().x-screen(view,mx,my)[0])<.001);
-        ok(Math.abs(pos().width-51*view.scale*depthScale(my)*goodsScale(id-2,1))<.001);
-        equal(r.images.indexOf(key)>r.images.indexOf(housing),ramp.forward);
-        draw(.31);
-        deepStrictEqual([pos().x,pos().y],screen(view,ramp.bx,ramp.by-9));
-        factory.state.lanes[0].pop();
-    }
-    const carton=()=>r.sprites.find(s=>s.sprite==='works/bundle')!;
-    for(const id of [14,15]) {
-        packing.events(id).deposit(id);
-        draw(id+.13);
-        const start=carton(), [x,y]=screen(view,...stationPoint(3,id));
-        ok(Math.abs(start.x-x)<20*view.scale && Math.abs(start.y-y)<100*view.scale);
-        draw(id+.36);
-        equal(carton().x,start.x);
-        ok(Math.abs(carton().y-start.y)<4*view.scale);
-        ok(packing.door(19,id+.36)>0);
-        draw(id+.46);
-        ok(!carton());
-    }
 });

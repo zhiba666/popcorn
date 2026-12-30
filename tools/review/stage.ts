@@ -1,4 +1,4 @@
-import { GlobalFonts, Path2D, StrokeCap, StrokeJoin, type Canvas } from '@napi-rs/canvas';
+import { createCanvas, GlobalFonts, Path2D, StrokeCap, StrokeJoin, type Canvas } from '@napi-rs/canvas';
 import { readFileSync } from 'node:fs';
 import { createFont } from 'fonteditor-core';
 import { decorated, type Drawing } from '../../cocos/assets/scripts/Decor';
@@ -6,6 +6,8 @@ import { H, W } from '../../cocos/assets/scripts/Viewport';
 import type { Point } from '../../cocos/assets/scripts/Paint';
 import type { FarmScreen } from '../../cocos/assets/scripts/farm/FarmScreen';
 import type { Farm, Spot } from '../../cocos/assets/scripts/farm/Farm';
+import { mapBounds } from '../../cocos/assets/scripts/farm/FarmRenders';
+import { tabTop } from '../../cocos/assets/scripts/ui/Navigation';
 import type { Textures } from './textures';
 
 const uiFont = readFileSync('cocos/assets/resources/PopcornUI.ttf');
@@ -21,6 +23,24 @@ export function setFarmScale(screen: FarmScreen, scale: number, focus?: Spot) {
             return { scale, ox: W / (2 * scale) - x, oy: height / (2 * scale) - y, height };
         },
     });
+}
+
+// The contact sheet can zoom out further than gameplay. Keep close-ups on the
+// map and crop the full landscape between the HUD and joystick.
+export function farmPhoto(screen: FarmScreen, stage: Drawing, canvas: Canvas, point: Spot, zoom: number | 'map') {
+    const {left, top, width, height} = mapBounds;
+    const scale = zoom === 'map' ? W / width : zoom;
+    const rx = W / (2 * scale), ry = tabTop(0) / (2 * scale);
+    const margin = 92;
+    setFarmScale(screen, scale, {
+        x: Math.max(left + rx, Math.min(point.x, left + width - rx)),
+        y: zoom === 'map' ? top + ry - margin / scale : Math.max(top + ry, Math.min(point.y, top + height - ry)),
+    });
+    screen.render(stage, decorated(stage));
+    if (zoom !== 'map') return canvas;
+    const photo = createCanvas(W, Math.floor(height * scale));
+    photo.getContext('2d').drawImage(canvas, 0, -margin);
+    return photo;
 }
 
 function path(points: Point[]) {

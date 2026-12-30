@@ -1,26 +1,12 @@
 import { meter } from '../Ui';
-import type { SkinAtlas } from '../Decor';
 import type { Field, Worker } from './Farm';
 import { layout, type Spot } from './FarmMap';
-import { assemble, millHeight, millSkins, millWidth, type BuildTimes } from './FarmConstruction';
+import { assemble, millSkins, type BuildTimes } from './FarmConstruction';
 import { sign } from './FarmControls';
 import { balanceText } from '../Paint';
 import { recipe } from './FarmLine';
 import { produce, shadow, spark, sprite } from './FarmSprites';
 import type { Brush } from './FarmSprites';
-
-const page = 'production-line';
-export const machineArt: SkinAtlas = {
-    linenBag: { page, rect: [692, 724, 234, 243] },
-    millLight: { page, rect: [785, 55, 92, 9] },
-};
-millSkins.forEach(({id, lip}, i) => {
-    const x = 4 + i % 3 * (millWidth + 8), y = 4 + Math.floor(i / 3) * (millHeight + 8);
-    machineArt[id] = { page, rect: [x, y, millWidth, millHeight] };
-    // Cut the near lip from the exact hopper the player is looking at.
-    machineArt[lip] = { page, rect: [x + 72, y + 46, 192, 49] };
-});
-
 export type MachineMotion = { milled: number; fed: number };
 const still: MachineMotion = { milled: Infinity, fed: Infinity };
 
@@ -31,19 +17,12 @@ function ease(t: number, start: number, end: number) {
 
 // Carried goods, dock cargo and machine stock use the same ingredient as the original pickup.
 export function packet(p: Brush, i: number, x: number, y: number, w: number, angle = 0) {
-    sprite(p, 'linenBag', x, y, w, w * 1.04, 1, angle);
+    sprite(p, 'linenBag', x, y, w, w * 112 / 96, 1, angle);
     produce(p, i, x - w * .21 * Math.sin(angle), y + w * .21 * Math.cos(angle), w * .5);
 }
 
-// Keep the round badge centred on the enamel body at both HUD and world sizes.
-function millBody(p: Brush, i: number, x: number, y: number, w: number, h: number, alpha = 1) {
-    const { id, badgeX, badgeY } = millSkins[i];
-    sprite(p, id, x, y, w, h, alpha);
-    produce(p, i, x + w * badgeX, y + h * badgeY, w * .226, alpha);
-}
-
 export function machineIcon(p: Brush, i: number, kind: 'mill', x: number, y: number, size: number) {
-    if (kind === 'mill') millBody(p, i, x, y, size, size);
+    if (kind === 'mill') sprite(p, millSkins[i].id + (i ? 'Preview' : ''), x, y, size);
 }
 
 // The workers' rendered positions trail the simulation slightly. Check their
@@ -123,8 +102,9 @@ export function topPacket({line}: Field, age: number) {
     const pop = age < duration ? 0 : bounce(age - duration, line.millSeconds - duration);
     // The bag leaves the slot, crosses the gap and settles on this exact
     // shelf. An immediate pickup can intercept it anywhere along the arc.
-    return { x: dx + (mill.x - shelf.x - dx) * (1 - u),
-        y: dy + (mill.y + 79 - shelf.y - dy) * (1 - u) - 288 * arc - 12 * pop, pop, scale: .74 + .26 * u + arc * .35 };
+    const port = millSkins[line.area];
+    return { x: dx + (mill.x + port.outletX - shelf.x - dx) * (1 - u),
+        y: dy + (mill.y + port.outlet - shelf.y - dy) * (1 - u) - 288 * arc - 12 * pop, pop, scale: .74 + .26 * u + arc * .35 };
 }
 
 function display(p: Brush, x: number, y: number, i: number, field: Field, age: number, covered: boolean) {
@@ -132,7 +112,7 @@ function display(p: Brush, x: number, y: number, i: number, field: Field, age: n
     const landing = topPacket(field, age);
     const settle = line.output ? landing.pop : 0;
     sprite(p, shadow, x, y + 47, 171, 33, .71);
-    sprite(p, 'produceStand', x, y + 2 + 2 * settle, 161, 92 - 2 * settle);
+    sprite(p, 'produceStand', x, y + 2 + 2 * settle, 162, 116 - 2 * settle);
     if (!open) return;
     const n = line.output, full = n >= recipe.capacity;
     if (n) {
@@ -159,7 +139,7 @@ function display(p: Brush, x: number, y: number, i: number, field: Field, age: n
 function hopper(p: Brush, x: number, y: number, i: number, {line}: Field, fed: number) {
     // The simulation keeps the active batch in input until the mill finishes.
     // Refill a visible slot only from stock in excess of that batch.
-    const count = Math.min(4, line.input);
+    const skin = millSkins[i], count = Math.min(skin.span < 65 ? 2 : 4, line.input);
     if (!count) return;
     for (let n = 0; n < count; n++) {
         const start = .08 + n * .12;
@@ -170,12 +150,11 @@ function hopper(p: Brush, x: number, y: number, i: number, {line}: Field, fed: n
         const entry = refill ? ease(line.millProgress, start + .29, start + .50)
             : n === count - 1 ? .72 + .28 * ease(fed, 0, .16) : 1;
         const drop = refill ? 0 : fall;
-        const dx = (n - (count - 1) / 2) * 30;
-        const cy = y - 83 - n % 2 * 3 + 28 * drop - 12 * (1 - entry);
-        produce(p, i, x + dx * (1 - drop * .34), cy, (31 + 11 * entry) * (1 - .42 * drop), entry);
+        const dx = (n - (count - 1) / 2) * Math.min(30, skin.span / count);
+        const cy = y + skin.inlet - n % 2 * 3 + 28 * drop - 12 * (1 - entry);
+        produce(p, i, x + skin.inletX + dx * (1 - drop * .34), cy, (31 + 11 * entry) * (1 - .42 * drop), entry);
     }
-    sprite(p, millSkins[i].lip, x, y + 13 + (70.5 / millHeight - .5) * 223,
-        249 * 192 / millWidth, 223 * 49 / millHeight);
+    sprite(p, skin.lip, x + skin.rimX, y + skin.rimY, skin.rimW, skin.rimH);
 }
 
 function mill(p: Brush, x: number, y: number, i: number, field: Field, t: number,
@@ -185,15 +164,16 @@ function mill(p: Brush, x: number, y: number, i: number, field: Field, t: number
     const working = !full && line.millProgress > 0;
     const lift = working ? Math.sin(t * 24) * 1.5 : 0;
     sprite(p, shadow, x, y + 115, 266, 47, .74);
-    millBody(p, i, x, y + 13 + lift, 249, 223);
+    const skin = millSkins[i];
+    sprite(p, skin.id, x, y + lift, skin.width, skin.height);
     if (working) {
-        // The light travels through the three ventilation slots on each side.
-        for (let n = 0; n < 3; n++) {
+        // Only the corn machine has paired ventilation slots.
+        if (i === 0) for (let n = 0; n < 3; n++) {
             const heat = Math.sin(t * 12 - n * 2);
             if (heat <= 0) continue;
             const width = 9 + heat * 13;
             for (const side of [-1, 1])
-                sprite(p, 'millLight', x + side * 57, y + 21 + n * 8.4 + lift, width, 4, heat * .94);
+                sprite(p, 'millLight', x + side * 64, y + 40 + n * 6.7 + lift, width, 4, heat * .94);
         }
         for (let plume = 0; plume < 2; ++plume) {
             const q = (t * 1.3 + i * .71 + plume * .5) % 1;
@@ -205,9 +185,10 @@ function mill(p: Brush, x: number, y: number, i: number, field: Field, t: number
     hopper(p, x, y + lift, i, field, motion.fed);
 }
 
-function ghost(p: Brush, area: number, x: number, y: number) {
+function constructionSite(p: Brush, area: number, x: number, y: number) {
     sprite(p, shadow, x, y + 115, 248, 43, .36);
-    millBody(p, area, x, y + 12, 249, 222, .53);
+    const skin = millSkins[area];
+    sprite(p, skin.site, x, y, skin.width, skin.height);
     sign(p, 'signTimber', x, y + 92, 130, 51);
     p.text('加工机', x, y + 92, 25, '#fff7c7');
 }
@@ -215,7 +196,7 @@ function ghost(p: Brush, area: number, x: number, y: number) {
 export function machines(p: Brush, field: Field, i: number, ox: number, oy: number, t: number,
                          motion: MachineMotion = still, build?: BuildTimes, player?: Spot, crew?: Crew) {
     const {mill: m, intake: entry, shelf} = layout.fields[i];
-    if (!field.line.mill) return ghost(p, i, m.x + ox, m.y + oy);
+    if (!field.line.mill) return constructionSite(p, i, m.x + ox, m.y + oy);
     if (assemble(p, 'mill', i, ox, oy, build)) return;
     mill(p, m.x + ox, m.y + oy, i, field, t, motion);
     if (field.open) intake(p, entry.x + ox, entry.y + oy, field, freeSide(entry, field, player, crew));

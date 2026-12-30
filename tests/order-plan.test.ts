@@ -82,10 +82,15 @@ function purchase(g: Game, area: number, action: Exclude<FarmStation['action'], 
     const hire = action === 'worker' || action === 'loader';
     hold(hire ? officeStation : site);
     equal(f.funding, undefined);
-    equal(f.price(site), hire ? price : 0);
-    const before = g.cash;
-    ok(f.purchase(site), 'Failed to buy ' + area + ' ' + action);
-    equal(g.cash, before - (hire ? price : 0));
+    if (hire) {
+        equal(f.price(site), price);
+        const before = g.cash;
+        ok(f.purchase(site), 'Failed to hire ' + area + ' ' + action);
+        equal(g.cash, before - price);
+    } else {
+        equal(f.paid(site), 0);
+        equal(f.price(site), undefined);
+    }
     work(g, layout.spawn);
 }
 

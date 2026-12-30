@@ -4,6 +4,8 @@ import { Game } from '../cocos/assets/scripts/Game';
 import { Play } from '../cocos/assets/scripts/Play';
 import { center } from '../cocos/assets/scripts/Config';
 import { cx, cy } from '../cocos/assets/scripts/board/BoardMotion';
+import { FarmScreen } from '../cocos/assets/scripts/farm/FarmScreen';
+import { Viewport } from '../cocos/assets/scripts/Viewport';
 import { recorder } from './cocosDrawing';
 
 function screen(raw?: string) {
@@ -52,6 +54,47 @@ test('new main sessions enter the farm, except when a paid day still requires co
     equal(next.play.game.day, 2);
     equal(next.play.game.blueprint, undefined);
     equal(next.play.game.reward().blueprint, 1);
+});
+
+test('a failed farm exit save is reported on the destination, even after a slow board load', t => {
+    for (const page of ['board', 'factory'] as const) {
+        const { play, host, r, draw } = screen();
+        const farm = new FarmScreen(new Viewport(), play, async () => {});
+        play.startFarm(() => { void farm.enter(); });
+        const write = t.mock.method(host, 'save', () => { throw Error('storage full'); });
+        play.selectPage(page);
+        equal(write.mock.callCount(), 1);
+        if (page === 'board') {
+            play.render(r.p, { failed: false, retry() {} });
+            play.tick(3);
+        }
+        draw();
+        ok(r.labels.has('存档未成功，请检查本地储存空间'));
+        play.tick(2.2);
+        draw();
+        ok(!r.labels.has('存档未成功，请检查本地储存空间'));
+    }
+});
+
+test('opening settlement preserves the final delivery save warning and allows a successful retry', t => {
+    const { play, host, draw, label, r, writes } = screen();
+    const g = play.game;
+    g.farm.fields[0].open = true;
+    ok(g.build(0) && g.build(2) && g.prepareTicket(g.current()[0]));
+    draw();
+    const write = t.mock.method(host, 'save', () => { throw Error('storage full'); });
+    label('交付');
+    ok(g.settling && r.labels.has('存档未成功，请检查本地储存空间'));
+    equal(write.mock.callCount(), 1);
+    write.mock.restore();
+    play.tick(1.5);
+    draw();
+    label('领取并进入第 2 天');
+    equal(writes.length, 1);
+    const saved = new Game(writes[0]);
+    equal(saved.day, 2);
+    equal(saved.coins, 120);
+    ok(!r.labels.has('存档未成功，请检查本地储存空间'));
 });
 
 test('background cancels held shots, preserves audio preferences and settles pending production once', t => {

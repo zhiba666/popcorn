@@ -1,20 +1,25 @@
-import { clamp } from './Farm';
+import { clamp, harvestKinds } from './Farm';
 import { layout } from './FarmMap';
-import { produce, shadow, spark, sprite, type Brush } from './FarmSprites';
+import { shadow, spark, sprite, type Brush } from './FarmSprites';
+import { machineFrames, millSize } from './FarmRenders';
 
 export type BuildTimes = { mill: number };
 export const buildSeconds = .78;
 
-// Cut only on the existing housing seams. All crops are fixed so Creator can
-// cache the same handful of frames throughout the animation.
-export const millWidth = 336, millHeight = 352;
-const width = 249, height = 223, seams = [0, 101, 235, millHeight];
-export const millSkins = layout.fields.map((_, i) => ({
-    id: 'cropMill' + i, lip: 'hopperRim' + i,
-    // Centres of the ivory badges on the eight painted housings.
-    badgeX: i === 0 || i >= 5 ? .002 : 0,
-    badgeY: i === 0 || i >= 5 ? .023 : .017,
-}));
+// The built-in badges and foundations move with their respective housings.
+// Both delivery paths and the shelf use this same set of sprite-local ports.
+const width = 264, scale = width / millSize;
+const local = (v:number) => (v - millSize/2) * scale;
+export const millSkins = harvestKinds.map((kind, i) => {
+    const {rim:[u,v,w,h], inlet, outlet, span} = machineFrames[kind];
+    return {
+        id:'cropMill' + i, site:kind + 'Site', lip:'hopperRim' + i, width, height:width,
+        rimX:local(u+w/2), rimY:local(v+h/2), rimW:w*scale, rimH:h*scale,
+        inletX:local(inlet[0]), inlet:local(inlet[1]), span:span*scale,
+        outletX:local(outlet[0]), outlet:local(outlet[1]),
+    };
+});
+const seams = [0, 100, 212, millSize];
 
 function landing(age: number, delay: number) {
     const t = (age - delay) / .32;
@@ -39,8 +44,8 @@ export function assemble(p: Brush, kind: keyof BuildTimes, area: number, ox: num
     const age = times?.[kind] ?? Infinity;
     if (age >= buildSeconds || age < 0) return false;
     const { mill: origin } = layout.fields[area];
-    const { id, badgeX, badgeY } = millSkins[area];
-    const x = origin.x + ox, y = origin.y + oy + 13;
+    const { id, width, height } = millSkins[area];
+    const x = origin.x + ox, y = origin.y + oy;
     sprite(p, shadow, x, y + 101, width * 1.06, 45, .4 + .32 * Math.min(1, age * 3));
     for (let j = 2; j >= 0; j--) {
         const elapsed = age - (2 - j) * .1;
@@ -49,9 +54,8 @@ export function assemble(p: Brush, kind: keyof BuildTimes, area: number, ox: num
         const sy = seams[j], sh = seams[j + 1] - sy;
         const alpha = clamp(elapsed / .115, 0, 1);
         const cy = y - height / 2 + height * (sy + sh / 2) / seams[3] - dy;
-        p.image(id, x, cy, width, height * sh / seams[3] + .35, alpha, 0, false, undefined, [0, sy, millWidth, sh]);
-        if (j === 1)
-            produce(p, area, x + width * badgeX, y + height * badgeY - dy, width * .226, alpha);
+        p.image(id, x, cy, width, height * sh / seams[3] + .35, alpha, 0, false, undefined,
+            [0, sy, millSize, sh]);
     }
     const dust = (age - .32) / .35;
     if (dust > 0 && dust < 1) {

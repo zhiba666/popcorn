@@ -4,7 +4,9 @@ import { storePlacement } from './FactoryMap';
 import type { View } from './FactoryMap';
 
 type Delivery = { id: number; amount: number; at: number; last: number; opening: number };
+type Cart = { at:number; next?:number };
 const rise = .12, fall = .2, doorDuration = .55, batchDuration = .85;
+const tripDuration = 3.2;
 
 function doorPosition(e: Delivery, time: number) {
     return Math.max(0, Math.min(1, (time - e.opening) / rise, (e.last + doorDuration - time) / fall));
@@ -20,28 +22,57 @@ export class PackingFeedback {
     private deliveries: Delivery[] = [];
     private releases = new WeakMap<Parcel, number>();
     private seals = new Map<number, number>();
+    private departures = new Map<number, Cart>();
 
     clear() {
         this.deliveries.length = 0;
         this.releases = new WeakMap();
         this.seals.clear();
+        this.departures.clear();
     }
 
     boost(factory: Factory, id: number, time: number) {
         return factory.boost(id, this.events(time));
     }
 
-    released(item: Parcel, time: number) {
-        return elapsed(this.releases.get(item), time, .30);
+    released(item: Parcel, time: number, duration = .30) {
+        return elapsed(this.releases.get(item), time, duration);
     }
 
     packed(id: number, time: number) {
         return elapsed(this.seals.get(id), time, .45);
     }
 
+    // Cases sealed while a cart is away share its next trip. Sampling a
+    // pose never consumes a delivery, even if the scene is drawn twice.
+    private departure(id:number, time:number) {
+        const cart=this.departures.get(id);
+        if (cart?.next!==undefined && time>=cart.next) return cart.next;
+        return cart?.at;
+    }
+
+    trip(id:number, time:number) {
+        const age=elapsed(this.departure(id,time),time,tripDuration);
+        if (age!==undefined) return age/tripDuration;
+    }
+
+    handoff(id:number, time:number) {
+        const at=this.departure(id,time);
+        if (at!==undefined) return elapsed(at+.08,time,.20);
+    }
+
+    waiting(id:number, time:number) {
+        const next=this.departures.get(id)?.next;
+        return next!==undefined && time<next+.08;
+    }
+
     door(id: number, time: number) {
         const e = this.deliveries.find(d => d.id === id);
-        const t = e ? doorPosition(e, time) : 0;
+        let t = e ? doorPosition(e, time) : 0;
+        if (id === 19) for (let packer = 14; packer <= 15; packer++) {
+            const phase = this.trip(packer, time);
+            if (phase !== undefined) t = Math.max(t, Math.min(1, (phase - .39) * 10, (.67 - phase) * 10));
+        }
         return t * t * (3 - 2 * t);
     }
 
@@ -50,7 +81,13 @@ export class PackingFeedback {
             release: item => this.releases.set(item, time),
             deposit: source => {
                 // Let the current carton finish forming during a rush.
-                if (source >= 14 && this.packed(source, time) === undefined) this.seals.set(source, time);
+                if (source >= 14 && this.packed(source, time) === undefined) {
+                    this.seals.set(source, time);
+                    const at=this.departure(source,time);
+                    if (at===undefined || time>=at+tripDuration)
+                        this.departures.set(source,{at:time+.17});
+                    else this.departures.set(source,{at,next:Math.max(at+tripDuration,time+.17)});
+                }
                 this.deposit(source < 2 ? 18 : 19, time);
             },
         };

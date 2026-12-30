@@ -1,4 +1,4 @@
-import { flavour, lineLayout, seriesOf } from './WorkshopLayout';
+import { flavour, lineLayout, seriesOf } from './FactoryRoutes';
 
 export type Job = { id: number; rank: number; progress: number };
 export type Unit = { speed: number; click: number; queued: number; job?: Job };
